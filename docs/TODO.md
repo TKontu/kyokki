@@ -8,6 +8,87 @@
 > MVP-P3 in this file. Its wave H0 is MVP work and runs before the acceptance week; wave H1
 > repairs MVP-R1b/R2 matching behaviour; H2 to H4 follow MVP-P3 and precede the agent track.
 
+## Current frontier
+
+> **Priority (operator, 2026-12-13):** first make what exists work well - receipt review, adding items,
+> matching, Finnish. Only then expand: recipes, shopping lists, messages about shopping. This section
+> decides what is next; it replaces the priority rules above and the order of "Post-MVP frontier".
+> Everything below it is detail and history. Found in source on 2026-12-13 unless marked otherwise.
+
+### Phase 1 - The system works well
+
+Phase 1 is done when, on the iPad in Finnish, a normal weekly receipt of known foods is confirmed with
+one tap on Confirm plus one tap per line that really needs a decision, and no English text is seen.
+
+| ID | What | Size | Status |
+| --- | --- | --- | --- |
+| OP1 | Operator: merge #209 and #208, deploy `main`, then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), suggestions and rename (#205, #207), the fridge scene (Q40-Q42, #206) | - | operator |
+| RV0 | Measure review effort and matching on the real receipts, so RV1 fixes what is actually wrong. [`items/RV0.md`](items/RV0.md) | S | ready |
+| FI1 | Category and product names in Finnish on review, add, products and Gone. [`items/FI1.md`](items/FI1.md) | M | ready |
+| CL8-S1 | Splitting under one of the source's old names moves that name. [`items/CL8-S1.md`](items/CL8-S1.md) | S | ready |
+| RV1 | Matching: fewer wrong and missing matches, fewer lines that ask | M | blocked: RV0, ruling D1 |
+| RV2 | Review screen: one decision per line, one Confirm | M | blocked: D1, D2; after FI1 (same files) |
+| RV3 | One way to add an item, the same on Quick Add and for a missed receipt line | M | after RV2 |
+| FI2 | Errors, toasts and status messages in Finnish | M | after FI1 (same files) |
+| FI3 | A test that fails on new untranslated text, then one operator wording pass over all open "Wording pass" lists | S | after FI2 |
+
+**What is wrong today**
+- **Review asks twice (RV2).** A suggested line needs Accept (or "Accept all") and then Confirm. A new
+  line whose name already exists is only refused after Confirm (409), then needs "Use" or a rename, and
+  a second Confirm. Every row also always shows its category, re-analyse and search controls, so a line
+  that needs nothing looks like one that does. Direction: split the list into "check these" and "ready"
+  (folded), show the name clash on the row before Confirm, and open a row's controls only on a tap.
+- **Matching (RV1).** Since CL8 L1 only an exact key joins, so a known food printed differently, or
+  bought at another chain, always asks. How many lines that is, and how many suggestions are wrong, is
+  not measured; RV0 comes first. The rule against near-miss joins stays.
+- **Adding differs by place (RV3).** Quick Add is search, then a second step for category, location and
+  date. A missed receipt line is another form with name, category, amount and unit, and no product search.
+- **Finnish (FI1, FI2).** Category names come from the API in English only. The review row shows English
+  product names instead of the product's Finnish display name. API error messages are shown as sent, in
+  English, in about 20 places. Failed-action labels ("Consume", "Bought"), two stock toasts ("Could not
+  update ...") and the crash screens are hardcoded English.
+
+**Rulings needed (operator)**
+- **D1 - which suggestions may be pre-selected?** Today none (ruling of 2026-10-07). Recommended:
+  pre-select a line only when a cook already confirmed the same printed text: an alias at this chain
+  that is not yet verified, or a verified one from another chain. Confirm then approves it. A product
+  picked by the model keeps its own tap: that is how the stew joined the pies.
+- **D2 - a new line whose name already exists (Q43, #209).** Recommended: keep the rule that nothing
+  joins silently, but show "Use X" or rename on the row when the receipt opens, so Confirm is not refused.
+
+### Phase 2 - Expand
+
+Starts when Phase 1 is done. The three tracks touch mostly separate code, so they can share rounds.
+
+| ID | What | Size | Status |
+| --- | --- | --- | --- |
+| RC1 | Recipe model and API (`recipes_TODO.md`; holds the round's migration lane) | L | next; question: pieces against weight |
+| RC2-RC4 | Recipe import, what can be cooked now, cook with undo | L | after RC1 |
+| RC7 | Recipes on the iPad, in Finnish from the start | L | after RC1's contract |
+| SH1 | Ticking an item bought offers to add it to stock | M | ruling D3 |
+| RC5 | Missing recipe ingredients to the shopping list | M | after RC3 |
+| MS1 | Telegram bot replies and commands in Finnish (all replies are English today) | S | ready to detail |
+| MS2 | Plain messages about shopping: "lisää maitoa ja leipää", "mitä kauppalistalla on?", "ostin maidon" | M | ruling D4; after MS1 |
+| MS3 | Plain questions about stock: "onko meillä maitoa?", "mikä vanhenee?" | M | after MS2 |
+| CL1 | Confirm a fully matched receipt from Telegram | M | after RV1, ruling D5 |
+| RC6, AG8 | Substitutions; recipe commands for the agent | M | after RC3-RC5 |
+
+**Already there:** the shopping screen, generate from low stock and run-out, restock ticks items bought,
+and the bot's `/list`, `/add`, `/bought` and `/used`.
+
+**Rulings needed (operator)**
+- **D3** Does ticking "bought" add stock, or does the receipt cover it? Recommended: offer it, never
+  automatically, because the receipt would add the same food again.
+- **D4** May the bot use the local model to understand plain messages? Recommended: yes, for choosing
+  one of the existing commands only. It repeats what it understood, changes the list at once with an
+  undo, and asks when a name is unclear. Product names still resolve by exact key. Telegram is assumed
+  to be the channel.
+- **D5** May the bot confirm a receipt where every line matched by an exact key, without the iPad?
+
+### Not now
+Android (on hold), Q18-S3 icons, CL4 shared catalog, barcode and GS1 scanning, meal plans, meal
+sections, analytics, and the hardening left in H2-H4 except where a Phase 1 item needs it.
+
 ## 🎯 Milestone: MVP live on the iPad
 
 ### What "MVP" means here
@@ -872,6 +953,9 @@ Report keys: Processing = `pipeline-receipt-processing.md`, Confirm = `pipeline-
 F1 = `pipeline-foundations.md`, F2 = `pipeline-foundations-2.md`, F3 = `pipeline-foundations-3.md`.
 
 ### Post-MVP frontier (do not start before MVP-P3)
+
+> Order superseded 2026-12-13 by "Current frontier" at the top; the entries below are detail.
+
 **Agent interface track, started early on 2026-09-25** (`docs/agent_TODO.md`, AG0–AG7, planned
 2026-09-14). A Hermes Agent or OpenClaw agent adds and consumes stock, creates generic products
 and aliases, explores and cooks recipes, and builds shopping lists through the HTTP API, a
@@ -2714,8 +2798,9 @@ audit answer.
   the moved lines, re-learns both shelf lives, seeds a new product from the line's estimates, and
   records everything for an exact undo. **Used in production 2026-10-07:** the operator moved the
   rice pies to a new "Karjalan piirakka" (`6ffa991c`); "Karelian stew" keeps only `KARJALANPAISTI`.
-  - [ ] Low: `name_exists` also fires when the new name is a non-canonical name of the *source* (a
-    renamed product keeps its old name); it should move that name to the new product instead.
+  - [ ] **CL8-S1 (S), ready, [`docs/items/CL8-S1.md`](items/CL8-S1.md).** `name_exists` also fires
+    when the new name is a non-canonical name of the *source* (a renamed product keeps its old
+    name); it should move that name to the new product instead.
   - [ ] Low: a split forgets matching model names even when items staying on the source share them.
   - [ ] Later: un-merge (merge does not record a reassignment yet).
 - **CL8 audit (#196):** `GET /api/audit/product-joins`. Production 2026-10-07: 5 products flagged,
@@ -2742,6 +2827,8 @@ the freshest product, and a save writes into the cached lists.
 - **Ratio:** 2 forward : 1 maintenance (audit).
 
 #### Operator visual notes — the fridge scene (2026-10-18)
+
+Merged 2026-10-20 (#206); the boxes stay open until the operator has seen it on the iPad (OP1).
 
 One increment, one frontend lane (`feat/q40-q42-fridge-scene`). All three touch only the Cielo
 drawing, `components/fridge/CieloFridge.tsx` (with `parts.tsx`) and the `--fridge-*` tokens in

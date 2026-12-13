@@ -113,7 +113,8 @@ class TestOpensThePack:
         assert not opens_the_pack(current, "partial")
 
 
-SEALED_EXPIRY = date(2026, 12, 1)
+# Relative, so the sealed date is always later than an opened one (a fixed date expired)
+SEALED_EXPIRY = date.today() + timedelta(days=60)
 
 
 class TestOpenedClock:
