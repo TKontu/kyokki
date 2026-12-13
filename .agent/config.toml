@@ -1,0 +1,16 @@
+# Reconcile-loop settings for Kyokki. Protocol: SPEC.md. Project rules: CLAUDE.md.
+[project]
+architecture = "docs/ARCHITECTURE.md"
+backlog = "docs/TODO.md"          # start at "Current frontier"; per-area docs/*_TODO.md hold detail
+item_details = "docs/items"
+decisions = "docs/TODO.md"        # section "Decisions Log"; product identity: docs/PRODUCT_IDENTITY_SPEC.md
+default_branch = "main"
+
+[verification]
+command = ["bash", "scripts/gate.sh"]
+environment = """local and offline: the script starts its own throwaway PostgreSQL and Redis and never
+touches the dev database. Tests marked requires_mineru, requires_vllm or requires_ollama are not run.
+One stage: bash scripts/gate.sh backend | cli | frontend"""
+
+[policy]
+merge_authority = "the operator merges every PR; planner and executors never merge (raw gh pr merge is denied)"

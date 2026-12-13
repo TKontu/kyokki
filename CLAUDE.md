@@ -75,7 +75,8 @@ frontend/app/      Next.js routes, layout, providers
 frontend/components/ ui/ (presentational) and inventory/ (domain)
 frontend/hooks/    TanStack Query hooks   frontend/lib/api/  fetch client + typed endpoints
 frontend/types/    TS types mirroring backend schemas
-docs/              ARCHITECTURE.md, specs, TODO.md and per-area *_TODO.md
+docs/              ARCHITECTURE.md, specs, TODO.md and per-area *_TODO.md, items/ (ready work)
+.agent/ scripts/   round workflow: config, step procedures, round.py, gate.sh
 ```
 
 ## Architecture conventions
@@ -114,7 +115,7 @@ docs/              ARCHITECTURE.md, specs, TODO.md and per-area *_TODO.md
 - [ ] `typecheck` clean
 - [ ] New env vars documented in `.env.example`; migrations included for model changes
 - [ ] No secrets, credentials, or personal data added
-- [ ] `docs/TODO.md` (or the area `*_TODO.md`) and `HANDOFF.md` updated when the plan changed
+- [ ] `docs/TODO.md` (or the area `*_TODO.md`) updated when the plan changed
 
 ## Model routing for subagents
 
@@ -133,9 +134,33 @@ to Opus rather than re-sending it to the cheap type with more instructions.
 
 ## Work tracking
 
-Planned work lives in `docs/TODO.md` plus per-area `docs/*_TODO.md`; session state lives in
-`HANDOFF.md`. Commands that expect `docs/backlog.md` should use these files instead until a
-backlog is bootstrapped with `/takeoff`.
+Planned work lives in `docs/TODO.md`, where **"Current frontier"** at the top decides what is next, plus
+per-area `docs/*_TODO.md`; commands that expect
+`docs/backlog.md` use these files instead. Details of an item that is ready to execute live in
+`docs/items/<ID>.md`, linked from its backlog row.
+
+## Round workflow (Reconcile-loop)
+
+Work runs in rounds: `/takeoff`, `/plan-round`, `/execute-task` (one agent per task, own worktree),
+`/review-round`, `/merge-round`, `/reconcile`, `/handoff`, then a fresh session. The rules are in
+`SPEC.md`, the steps in `.agent/commands/`, the paths and the gate in `.agent/config.toml`, and a
+worked example in `examples/one-round.md`. Where those files say `AGENTS.md`, this file is meant.
+
+- **Roles.** The planner owns selection, dependencies, shared resources and reconciliation. Executors
+  own only their assignment, in an isolated checkout at the pinned base. A target or scope conflict
+  goes back to the planner; a design change needs a recorded decision (`docs/TODO.md`, "Decisions Log").
+- **Records.** Round state is `.agent-runs/` (ignored, written by `scripts/round.py`). `HANDOFF.md` is
+  ignored and advisory. Anything that must last goes in the backlog, the item file or the PR.
+- **Local gate first.** Run `bash scripts/gate.sh` before every PR. Green CI does not show that a live
+  model, MinerU, the homelab or the iPad was exercised. A skipped check is reported as skipped.
+- **Done means seen.** Behaviour is done only with `seen: <run, receipt or on-device check>`. Merged
+  but not exercised stays open and names the check that will show it.
+- **Connections and scale.** A new public symbol names its production caller, or the item that will
+  wire it. Loops over large inputs bound their batch and transaction size, or record the gap.
+- **Shared resources.** At most one migration lane per round (it owns the `tests/db/` only-head and
+  table-count tests) and one lane owning `frontend/lib/i18n`. Local GPU or model work needs a `gq` lease.
+- **Merging.** The operator merges every PR; agents never do. A `/pr-verdict` is advisory and may be
+  posted as a PR comment. Review lenses follow the model routing table above.
 
 ## Pull requests
 

@@ -13,6 +13,9 @@ ignore = ["E501", "B008", "UP046"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app", "tests"]
+# The root scripts/ (round workflow) would otherwise make backend/scripts imports sort as
+# first-party; keep them where they have always been.
+known-third-party = ["scripts"]
 
 # pytest is configured in backend/pytest.ini, which is where the suite is run from.
 # A second copy here shadowed it for anyone running pytest from the repo root, and

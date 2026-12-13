@@ -37,6 +37,11 @@ Most food inventory apps fail because managing the system is more work than the 
 - 🍳 Recipe integration
 - 📅 Meal planning
 
+## Development workflow
+
+Agents work in rounds: see "Round workflow" in [`CLAUDE.md`](../CLAUDE.md) and the
+[worked example](../examples/one-round.md).
+
 ## Quick Start
 
 ### Prerequisites
