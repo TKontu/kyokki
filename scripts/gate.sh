@@ -55,10 +55,10 @@ for stage in "${stages[@]}"; do
     backend)
       need_python
       start_services
+      # From the root and uncached, as CI does: a cached pass hid a real failure once
+      (cd "$root" && "$py" -m ruff check --no-cache backend && "$py" -m ruff format --no-cache --check backend)
       (
         cd "$root/backend"
-        "$py" -m ruff check .
-        "$py" -m ruff format --check .
         "$py" -m scripts.check_mypy_baseline
         "$py" -m scripts.check_vocabularies
         "$py" -m alembic upgrade head
@@ -70,8 +70,8 @@ for stage in "${stages[@]}"; do
       need_python
       (
         cd "$root"
-        "$py" -m ruff check cli
-        "$py" -m ruff format --check cli
+        "$py" -m ruff check --no-cache cli
+        "$py" -m ruff format --no-cache --check cli
         "$py" -m mypy --config-file cli/pyproject.toml cli/kyokki
         PYTHONPATH="$root/cli" "$py" -m pytest cli/tests -q
       )
