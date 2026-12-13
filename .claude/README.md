@@ -1,5 +1,10 @@
 # Claude Code scaffold kit
 
+> **In this repo the round workflow is Reconcile-loop** (`SPEC.md`, `.agent/`; see "Round workflow" in
+> `CLAUDE.md`). `/takeoff`, `/status`, `/plan-round`, `/review-round`, `/pr-verdict`, `/merge-round`,
+> `/reconcile` and `/handoff` now point there. Contract 2, `docs/conventions.md` and the round,
+> handoff, executor and orchestrator templates below are superseded.
+
 A portable set of commands, skills, and templates for driving a project with Claude Code —
 including a multi-agent "round" workflow. **Nothing here is tied to a particular project or
 language.** Anything stack-specific lives in a *profile* you pick per project.

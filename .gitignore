@@ -69,5 +69,12 @@ samples/
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
 
-# Round planning artefacts (/plan-round); the specs travel inside the executor prompts
+# Agent worktrees
+.claude/worktrees/
+
+# Round workflow (Reconcile-loop): local round records and the advisory handoff
+.agent-runs/
 .rounds/
+HANDOFF.md
+*.pid
+*.sock

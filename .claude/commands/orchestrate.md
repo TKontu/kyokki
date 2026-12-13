@@ -3,16 +3,16 @@
 Run the full loop: plan from canonical sources, dispatch bounded executors, review, merge,
 reconcile, hand off.
 
-1. Follow `CLAUDE.md`, `docs/conventions.md` if present, and
-   `.claude/templates/CLAUDE-orchestrator.md`.
+1. Follow `CLAUDE.md`, `SPEC.md` and `.agent/config.toml`. Each step's procedure is in
+   `.agent/commands/`.
 
 2. The loop, one step at a time — each has its own command, and each stops for the operator:
 
    ```
    /takeoff       orient; bootstrap anything missing
    /status        (optional) tally and feasibility check
-   /plan-round n  select parallel-safe items, write specs, emit prompts
-                  → operator pastes each prompt into a fresh executor
+   /plan-round n  select parallel-safe items, write specs, write packets
+                  → operator gives each packet to a fresh executor (/execute-task)
    /review-round  review every PR; fix small things, route large ones back
    /merge-round   merge the ready PRs, one at a time
    /reconcile     record results, re-point the frontier, write HANDOFF.md
