@@ -2,10 +2,12 @@
 
 Products are generic (operator ruling 2026-09-14): SNELLMAN and ATRIA NAUDAN JAUHELIHA are
 both "Ground beef". A confirmed item names an existing product (``product_id``), or a **new**
-product by name. A name that already belongs to a product (a canonical or cook name) is never
-joined silently: the whole confirm answers ``NameExists`` (409 ``name_exists``) listing every
-such item, and the cook chooses (CL8, `docs/PRODUCT_IDENTITY_SPEC.md`). Each printed receipt
-name is learned as a store alias, so the next receipt from that store arrives pre-matched.
+product by name; a name that already belongs to a product (a canonical or cook name) joins it.
+Confirm is the approval: every item goes in as the screen showed it
+(`docs/PRODUCT_IDENTITY_SPEC.md`, rulings of 2026-12-14). Each printed receipt name is learned
+as a store alias, so the next receipt from that store arrives pre-matched - but only what the
+cook picked or typed is verified at once. An uncertain match they left alone stays a
+suggestion until it has been confirmed untouched on a second receipt.
 
 Everything is written in one transaction; any invalid item rolls the whole confirm back.
 """
@@ -32,6 +34,7 @@ from app.schemas.receipt import (
     ConfirmedItemCreate,
     ReceiptStatus,
     ServedIdentity,
+    served_generic_name,
     served_identity,
 )
 from app.services.broadcast_helpers import (
@@ -45,12 +48,17 @@ from app.services.generic_products import (
 )
 from app.services.matching_service import normalize_receipt_name
 from app.services.non_food import forget_non_food, remember_non_food
-from app.services.product_identity import JoinSource, decide_name
+from app.services.product_identity import JoinSource
 from app.services.store_chain import normalize_store_chain
 
 logger = get_logger(__name__)
 
 UNKNOWN_CHAIN = "unknown"
+
+# `store_product_alias.source` for an uncertain match confirmed once without being touched.
+# It marks the first confirmation, so the second can tell it from an unverified alias that
+# came about any other way (a served name that joined, rows from before H14).
+UNTOUCHED_SOURCE = "untouched_suggestion"
 
 # A sane cap for a printed line, stored alongside the index so the item's sheet reads
 # right even if `ocr_structured` is later re-read differently (Q26).
@@ -67,44 +75,6 @@ class ReceiptNotConfirmable(Exception):
 
 class InvalidConfirmItem(ValueError):
     """An item cannot be resolved to a product; nothing was written."""
-
-
-@dataclass(frozen=True)
-class NameClash:
-    """An item whose new-product name already belongs to a product (CL8)."""
-
-    position: int
-    line_id: str | None
-    index: int | None
-    name: str
-    product_id: UUID
-    product_name: str
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "position": self.position,
-            "line_id": self.line_id,
-            "index": self.index,
-            "name": self.name,
-            "product_id": str(self.product_id),
-            "product_name": self.product_name,
-        }
-
-
-class NameExists(Exception):
-    """One or more items name a product that already exists; nothing was written.
-
-    The endpoint answers 409 ``name_exists`` with every clash, so the client can ask the
-    cook, for each, "use the existing product, or name this one differently?".
-    """
-
-    def __init__(self, clashes: Sequence[NameClash]):
-        self.clashes = list(clashes)
-        count = len(self.clashes)
-        super().__init__(
-            f"{count} line{'s' if count != 1 else ''} "
-            f"name{'s' if count == 1 else ''} a product that already exists"
-        )
 
 
 @dataclass
@@ -176,41 +146,30 @@ class _Confirmation:
         return item.index, line
 
     @staticmethod
-    def _name_for(item: ConfirmedItemCreate, line: dict[str, Any]) -> str | None:
-        """The new product's name: typed, else the line's generic name, else printed."""
-        return item.name or line.get("generic_name") or line.get("name")
+    def _served_name(line: dict[str, Any]) -> str | None:
+        """What the review row calls a new product until the cook edits it."""
+        return served_generic_name(line) or line.get("name")
 
-    async def clashes(self, items: Sequence[ConfirmedItemCreate]) -> list[NameClash]:
-        """Every item whose new-product name is already a product's key (CL8).
+    @classmethod
+    def _name_for(cls, item: ConfirmedItemCreate, line: dict[str, Any]) -> str | None:
+        """The new product's name: the client's, else the one the line was served with."""
+        return item.name or cls._served_name(line)
 
-        Checked for all items before anything is written. A name the model taught is not
-        a key (`decide_name`), so it never blocks. An item with no receipt line (neither
-        `line_id` nor `index`: a hand-added "missed" item the cook typed) is a typed name
-        like quick add and joins its key instead (CONTRACT §2 amendment, 2026-10-18).
-        """
-        found: list[NameClash] = []
-        for position, item in enumerate(items):
-            if item.product_id is not None:
-                continue
-            if item.line_id is None and item.index is None:
-                continue
-            line_index, line = self.line(position, item)
-            name = self._name_for(item, line)
-            joined = await decide_name(self.db, name)
-            if joined is None:
-                continue
-            line_id = line.get("line_id") if line else None
-            found.append(
-                NameClash(
-                    position=position,
-                    line_id=str(line_id or item.line_id or "") or None,
-                    index=line_index if line_index is not None else item.index,
-                    name=str(name),
-                    product_id=cast(UUID, joined.product.id),
-                    product_name=str(joined.product.canonical_name),
-                )
-            )
-        return found
+    @classmethod
+    def _typed(cls, item: ConfirmedItemCreate, line: dict[str, Any]) -> bool:
+        """Whether the cook edited the name; the iPad sends the served one back as is."""
+        return item.name is not None and normalize_product_name(
+            item.name
+        ) != normalize_product_name(cls._served_name(line))
+
+    def _joined_by_name(
+        self, product: ProductMaster, item: ConfirmedItemCreate
+    ) -> bool:
+        """The item named a new product, and the name was already this product's."""
+        return (
+            item.product_id is None
+            and product.id not in self.result.created_product_ids
+        )
 
     async def product(
         self, position: int, item: ConfirmedItemCreate, line: dict[str, Any]
@@ -257,22 +216,42 @@ class _Confirmation:
         return str(suggestion.get("product_id") or "") == str(product.id)
 
     @classmethod
-    def _provenance(
+    def _untouched(
         cls, line: dict[str, Any], product: ProductMaster, item: ConfirmedItemCreate
+    ) -> bool:
+        """Whether this is a pre-selected uncertain match the cook left alone (RV1).
+
+        The client's word is enough, even when the line no longer serves this product: the
+        flag only ever weakens what is learned. A certain match is not a suggestion.
+        """
+        return (
+            item.untouched_suggestion
+            and item.product_id is not None
+            and not cls._kept(line, product)
+        )
+
+    def _provenance(
+        self, line: dict[str, Any], product: ProductMaster, item: ConfirmedItemCreate
     ) -> tuple[str, bool]:
-        """How the cook's choice relates to what was served (spec §3.4, CL8).
+        """How the cook's choice relates to what was served (spec §3.4, CL8, RV1).
 
         Returns the alias `source` and whether it is verified memory. A kept key is
-        reinforced with its own provenance; an accepted suggestion is `cook_accepted`;
-        anything else - a search pick, a new product - is the cook's own word.
+        reinforced with its own provenance; an untouched suggestion is remembered but not
+        verified; an accepted one is `cook_accepted`; a served name nobody edited that
+        turned out to be a product's is only a `name` match; anything else - a search
+        pick, a typed name, a new product - is the cook's own word.
         """
-        if cls._kept(line, product):
-            served = cls._served(line)
+        if self._kept(line, product):
+            served = self._served(line)
             if served.match_source == "alias":
                 return served.alias_source or "cook", served.verified
             return "name", served.verified
-        if cls._accepted(line, product, item):
+        if self._untouched(line, product, item):
+            return UNTOUCHED_SOURCE, False
+        if self._accepted(line, product, item):
             return "cook_accepted", True
+        if self._joined_by_name(product, item) and not self._typed(item, line):
+            return "name", False
         return "cook", True
 
     def _join(
@@ -284,7 +263,6 @@ class _Confirmation:
             key = normalize_product_name(self._name_for(item, line)) or None
             if product.id in self.result.created_product_ids:
                 return "created", key
-            # Only a line-less item gets here: its typed name joined a key.
             return "name", key
         cls = type(self)
         if cls._kept(line, product):
@@ -294,7 +272,7 @@ class _Confirmation:
             return "name", served.join_key or normalize_product_name(
                 str(line.get("name") or "")
             ) or None
-        if cls._accepted(line, product, item):
+        if cls._untouched(line, product, item) or cls._accepted(line, product, item):
             return "accepted_suggestion", printed or None
         return "cook_pick", printed or None
 
@@ -310,11 +288,19 @@ class _Confirmation:
         named the product, or typed the name. Keeping a served key or accepting a
         suggestion says nothing about the model's generic name for the line, so that is
         learned as the model's (H51, CL8): a model name is never learned as the cook's
-        from an untouched suggestion.
+        from an untouched suggestion. A name that joined is a key already, so it teaches
+        nothing.
         """
-        untouched = self._kept(line, product) or self._accepted(line, product, item)
-        cook_acted = item.name is not None or not untouched
-        learned = item.name or line.get("generic_name")
+        if self._joined_by_name(product, item):
+            return
+        generic = served_generic_name(line)
+        if self._untouched(line, product, item):
+            # Whatever name the client sent along, nobody chose it for this product
+            cook_acted, learned = False, generic
+        else:
+            untouched = self._kept(line, product) or self._accepted(line, product, item)
+            cook_acted = item.name is not None or not untouched
+            learned = item.name or generic
         if learned:
             await learn_product_name(
                 self.db, product, learned, "cook" if cook_acted else "model"
@@ -342,6 +328,16 @@ class _Confirmation:
             )
         now = datetime.now(UTC)
         source, verified = self._provenance(line, product, item)
+        first_on_receipt = receipt_name not in self.aliases
+        if (
+            source == UNTOUCHED_SOURCE
+            and alias is not None
+            and first_on_receipt
+            and str(alias.source) == UNTOUCHED_SOURCE
+            and alias.product_master_id == product.id
+        ):
+            # Left alone on an earlier receipt too: twice is the cook's word
+            source, verified = "cook_accepted", True
 
         if alias is None:
             alias = StoreProductAlias(
@@ -355,22 +351,24 @@ class _Confirmation:
                 last_seen=now,
             )
             self.db.add(alias)
-        elif receipt_name in self.aliases:
-            # The same printed name twice on one receipt: one alias, pointing at the last choice
-            alias.product_master_id = product.id
-            return
         else:
             row: Any = alias  # Column-typed model: assign plain values
             repointed = str(row.product_master_id) != str(product.id)
-            row.product_master_id = product.id
-            # Never demote memory the cook stands behind: a machine mapping must not
+            # Never demote memory the cook stands behind: an unverified mapping must not
             # overwrite a correction, and reinforcing an existing alias keeps its source.
+            if repointed and row.manually_verified and not verified:
+                return
+            row.product_master_id = product.id
             if verified or not row.manually_verified:
                 row.source = (
                     source if repointed or not row.manually_verified else row.source
                 )
                 row.manually_verified = bool(row.manually_verified) or verified
                 row.confidence_score = 1.0 if row.manually_verified else 0.5
+            if not first_on_receipt:
+                # The same printed name twice on one receipt: one alias, counted once,
+                # pointing at the last choice of the strongest kind
+                return
             row.occurrence_count = (row.occurrence_count or 0) + 1
             row.last_seen = now
         self.aliases[receipt_name] = alias
@@ -511,7 +509,6 @@ async def confirm_receipt(
         ReceiptNotFound: no such receipt.
         ReceiptNotConfirmable: already confirmed, or not ``completed``.
         InvalidConfirmItem: an item cannot be resolved; the transaction is rolled back.
-        NameExists: items name existing products by a new-product name; nothing written.
     """
     try:
         # Row lock: two confirms of one receipt cannot both pass the status check
@@ -530,10 +527,6 @@ async def confirm_receipt(
             )
 
         confirmation = _Confirmation(db, receipt)
-        # Before anything is written: a name never joins an existing product (CL8)
-        clashes = await confirmation.clashes(items)
-        if clashes:
-            raise NameExists(clashes)
         included_indexes: set[int] = set()
         for position, item in enumerate(items):
             await confirmation.add(position, item)

@@ -9,7 +9,8 @@ From here on a name joins an existing product only on an exact key:
 - K3 a ``cook`` product name equal to the normalised generic name;
 - K4 an explicit product id the cook picked (the caller's, not decided here).
 
-Everything else is at most a suggestion the cook has to accept, in this precedence:
+Everything else is at most a suggestion - the uncertain match the review screen pre-selects
+and highlights (RV1, rulings of 2026-12-14) - in this precedence:
 ``unverified_alias`` (this chain), ``other_chain_alias``, ``model_name``, ``selected`` (the
 model's pick from a shortlist, made by `ProductResolution`), ``generic_name`` (the Q37 hit:
 the generic name equals a catalog name that is not the cook's word).
@@ -80,7 +81,7 @@ class KeyJoin:
 
 @dataclass(frozen=True)
 class Suggestion:
-    """A product offered for the cook to accept; never joined by default."""
+    """An uncertain match: the review row pre-selects it, and Confirm approves it."""
 
     product: ProductMaster
     reason: SuggestionReason
@@ -246,7 +247,7 @@ async def decide_name(db: AsyncSession, name: str | None) -> KeyJoin | None:
     """A typed name's key: a ``canonical`` or ``cook`` product name, never a model one.
 
     For quick add, the agents' stock add and confirm's ``name``. A name the model taught
-    neither joins nor blocks.
+    is not a key.
     """
     key = normalize_product_name(name)
     if not key:

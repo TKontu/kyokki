@@ -98,7 +98,13 @@ TEACH_ROUTE = "POST /api/products/{product_id}/names"
 
 @router.get("", response_model=list[ProductMasterResponse])
 async def list_products(
-    search: str | None = Query(None, description="Search by product name"),
+    search: str | None = Query(
+        None,
+        description=(
+            "Search by any of a product's names: canonical, learned or display, "
+            "ignoring case"
+        ),
+    ),
     emoji_match: str | None = Query(
         None,
         description=(

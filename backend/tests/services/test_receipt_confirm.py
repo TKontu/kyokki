@@ -29,7 +29,6 @@ from app.services.product_resolution import (
 )
 from app.services.receipt_confirm import (
     InvalidConfirmItem,
-    NameExists,
     ReceiptNotConfirmable,
     ReceiptNotFound,
     confirm_receipt,
@@ -279,7 +278,7 @@ class TestProductReuse:
         self, db_session, receipt, milk
     ):
         """An item with no receipt line is a typed name, like quick add: it joins its
-        key (CONTRACT §2 amendment, 2026-10-18). A line item would answer 409."""
+        key (CONTRACT §2 amendment, 2026-10-18), as a line item does since RV1."""
         result = await confirm_receipt(
             db_session, receipt.id, [_item(name="  mILK ", category="dairy")]
         )
@@ -289,26 +288,20 @@ class TestProductReuse:
         assert item.product_master_id == milk.id
         assert (item.join_source, item.join_key) == ("name", "milk")
 
-    async def test_a_line_named_as_an_existing_product_is_name_exists(
+    async def test_a_line_named_as_an_existing_product_joins_it(
         self, db_session, receipt, milk
     ):
-        """CL8: a line's name never joins an existing product silently, whatever its
-        case; the cook is asked to use it (send its id) or name this one differently."""
-        milk_id = milk.id
-        with pytest.raises(NameExists) as caught:
-            await confirm_receipt(
-                db_session,
-                receipt.id,
-                [_item(index=3, name="  mILK ", category="dairy")],
-            )
-
-        (clash,) = caught.value.clashes
-        assert (clash.position, clash.product_id, clash.product_name) == (
-            0,
-            milk_id,
-            "Milk",
+        """RV1: the same name is the same product, whatever its case, without asking."""
+        result = await confirm_receipt(
+            db_session,
+            receipt.id,
+            [_item(index=3, name="  mILK ", category="dairy")],
         )
-        assert await _inventory(db_session) == []
+
+        assert result.products_created == 0
+        (item,) = await _inventory(db_session)
+        assert item.product_master_id == milk.id
+        assert (item.join_source, item.join_key) == ("name", "milk")
 
     async def test_two_brands_of_one_generic_product_create_one_product(
         self, db_session, receipt
@@ -1027,8 +1020,8 @@ class TestRejectedSnapAtConfirm:
     The hole: `receipt_confirm.py` defaulted `name` to the line's `generic_name` when
     the cook sent no `product_id`, and `product_for_name`'s canonical-name fallback has
     no source guard - so an unmatched row the cook simply accepted re-attached the exact
-    product selection had just rejected. CL8 closed it for every line, not just rejected
-    snaps: a name equal to an existing product answers `name_exists` (409) instead.
+    product selection had just rejected. Since RV1 a same name joins by itself, so the
+    rejected name is no longer served: the line falls back to its printed name.
     """
 
     async def test_confirming_without_a_product_creates_the_corrected_name(
@@ -1071,12 +1064,11 @@ class TestRejectedSnapAtConfirm:
         assert result.products_created == 0
         assert result.inventory_items[0][1].id == dip.id
 
-    async def test_a_corrected_name_that_matches_another_product_is_name_exists(
+    async def test_a_corrected_name_that_matches_another_product_joins_it(
         self, db_session: AsyncSession, categories
     ):
         """The corrected name happens to already be a catalog product - not the
-        rejected one. CL8: confirm neither joins it silently nor duplicates it; the
-        cook is asked."""
+        rejected one. RV1: the same name joins, unverified since nobody typed it."""
         dip = await _product(db_session, "Dip", "condiments")
         pesto = await _product(db_session, "Pesto", "condiments")
         receipt = await _receipt_with(
@@ -1087,29 +1079,28 @@ class TestRejectedSnapAtConfirm:
             _rejected(dip, corrected="Pesto"),
         )
 
-        pesto_id = pesto.id
-        with pytest.raises(NameExists) as caught:
-            await confirm_receipt(db_session, receipt.id, [_item(index=0)], [])
+        result = await confirm_receipt(db_session, receipt.id, [_item(index=0)], [])
 
-        assert [c.product_id for c in caught.value.clashes] == [pesto_id]
+        assert result.products_created == 0
+        assert result.inventory_items[0][1].id == pesto.id
+        alias = await _alias_for(db_session, "PESTO ALKU")
+        assert (alias.source, alias.manually_verified) == ("name", False)
 
-    async def test_no_corrected_name_and_the_only_name_is_the_rejected_one_is_name_exists(
+    async def test_a_rejected_name_with_no_correction_is_not_joined(
         self, db_session: AsyncSession, categories
     ):
-        """The model gave no `g` (or this is an old stored line re-read before Q37b
-        without one): the line's own generic name is still the rejected snap's name -
-        confirm must ask the cook rather than silently re-attaching Dip (409 since CL8,
-        400 before)."""
+        """The model gave no better name: the line's generic name is still the rejected
+        product's. It must not re-attach Dip, so the printed name is used."""
         dip = await _product(db_session, "Dip", "condiments")
-        dip_id = dip.id
         receipt = await _receipt_with(
             db_session, "PESTO ALKU", "Dip", "condiments", _rejected(dip)
         )
 
-        with pytest.raises(NameExists) as caught:
-            await confirm_receipt(db_session, receipt.id, [_item(index=0)], [])
+        result = await confirm_receipt(db_session, receipt.id, [_item(index=0)], [])
 
-        assert [c.product_id for c in caught.value.clashes] == [dip_id]
+        assert result.products_created == 1
+        product = result.inventory_items[0][1]
+        assert (product.canonical_name, product.id != dip.id) == ("PESTO ALKU", True)
 
     async def test_old_lines_without_the_new_keys_behave_as_before(
         self, db_session: AsyncSession, receipt, milk
@@ -1126,16 +1117,14 @@ class TestRejectedSnapAtConfirm:
 
 class TestTheGuardOnlyCoversTheServedName:
     """F1 (PR #153 review, planner ruling) said a typed name is the cook's explicit word
-    even onto the rejected product. CL8 made every name the same: typed or served, a
-    name equal to an existing product answers `name_exists`, and the cook confirms the
-    product by id instead."""
+    even onto the rejected product. CL8 refused it (409 `name_exists`); RV1 restores it:
+    the rejected name is never served, so a client that sends it typed it."""
 
-    async def test_a_typed_name_equal_to_the_rejected_product_is_name_exists(
+    async def test_a_typed_name_equal_to_the_rejected_product_joins_it(
         self, db_session: AsyncSession, categories
     ):
         """Green olives: the snap (Olive) was rejected and corrected to "Olive paste".
-        The cook types "Olive" - that names an existing product, so it is not joined
-        by the name; the client resends it with Olive's id."""
+        The cook types "Olive": that is their word, and the product's name."""
         olive = await _product(db_session, "Olive", "condiments")
         receipt = await _receipt_with(
             db_session,
@@ -1145,34 +1134,35 @@ class TestTheGuardOnlyCoversTheServedName:
             _rejected(olive, corrected="Olive paste"),
         )
 
-        olive_id = olive.id
-        with pytest.raises(NameExists) as caught:
-            await confirm_receipt(
-                db_session,
-                receipt.id,
-                [_item(index=0, name="Olive", category="condiments")],
-                [],
-            )
+        result = await confirm_receipt(
+            db_session,
+            receipt.id,
+            [_item(index=0, name="Olive", category="condiments")],
+            [],
+        )
 
-        assert [c.product_id for c in caught.value.clashes] == [olive_id]
+        assert result.products_created == 0
+        assert result.inventory_items[0][1].id == olive.id
+        alias = await _alias_for(db_session, "BARESA VIHREA OLLIVI PAP")
+        assert (alias.source, alias.manually_verified) == ("cook", True)
 
-    async def test_the_served_name_still_guards_an_old_line_with_no_correction(
+    async def test_a_typed_rejected_name_on_a_line_with_no_correction_joins_it(
         self, db_session: AsyncSession, categories
     ):
-        """The cook sends back exactly the served name ("Dip", never corrected): still
-        refused, as `name_exists` since CL8."""
+        """The line was served as "PESTO ALKU", so "Dip" can only have been typed."""
         dip = await _product(db_session, "Dip", "condiments")
         receipt = await _receipt_with(
             db_session, "PESTO ALKU", "Dip", "condiments", _rejected(dip)
         )
 
-        with pytest.raises(NameExists):
-            await confirm_receipt(
-                db_session,
-                receipt.id,
-                [_item(index=0, name="Dip", category="condiments")],
-                [],
-            )
+        result = await confirm_receipt(
+            db_session,
+            receipt.id,
+            [_item(index=0, name="Dip", category="condiments")],
+            [],
+        )
+
+        assert result.inventory_items[0][1].id == dip.id
 
     async def test_the_served_corrected_name_still_resolves_through_the_guard(
         self, db_session: AsyncSession, categories

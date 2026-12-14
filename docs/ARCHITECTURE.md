@@ -38,7 +38,8 @@
 >   similarity (H13). Names are English for now; language options come later.
 > - **Aliases:** `store_product_alias` is read by receipt matching since MVP-R1b and written by
 >   confirm since MVP-R2: each confirmed line's printed name (per chain, `unknown` without a
->   store) points at the chosen generic product. Quick add (`POST /api/inventory/quick-add`,
+>   store) points at the chosen generic product; what confirm verifies at once, and what only
+>   on a second receipt, is in §4.1. Quick add (`POST /api/inventory/quick-add`,
   MVP-S3) uses the same product rules (`services/generic_products.py`).
 >   `consumption_log` gets one row per quantity event (consume, correct, discard, restore) and
 >   is read back through `GET /api/consumption-log` since H46; waste is `?action=discard`. The
@@ -262,6 +263,25 @@ Photo or PDF
   → confirm       creates products for new items, inventory items, and alias rows
 ```
 
+**What confirm does with a line (RV1, `PRODUCT_IDENTITY_SPEC.md`, "Rulings (2026-12-14)").**
+Confirm is the approval: every line goes in as the screen showed it. A new product's name that
+is already a product's canonical or cook-taught name joins that product; a name only the model
+taught does not. The only 409 is a receipt that is already confirmed or not read yet. What is
+learned for the next receipt depends on what the cook did:
+
+| The item says | Stocked as (`join_source`) | Printed name |
+|---|---|---|
+| `product_id`, the line's certain match | `alias` or `name` | keeps its provenance |
+| `product_id`, another product: the cook's pick | `cook_pick` | verified |
+| `product_id` + `untouched_suggestion`: the uncertain match left alone | `accepted_suggestion` | unverified; verified when confirmed untouched again, to the same product, on a later receipt |
+| `name`, not yet a product's | `created` | verified |
+| `name` the cook typed, already a product's | `name` | verified |
+| the served name unedited, already a product's | `name` | unverified |
+
+An unverified mapping never moves one the cook verified. When selection rejects the product
+behind the line's generic name and has no better name, the generic name is not served either:
+the row and confirm use the printed name, so the rejected product is not joined by its name.
+
 **Extraction and line accounting (Q27).** A read must never lose lines silently, on a
 receipt from any shop, country or language, and nothing in the core knows a receipt format:
 
@@ -472,7 +492,7 @@ POST   /api/inventory/{id}/consume Log consumption
 POST   /api/inventory/reconcile    Batch update for sync recovery (planned, post-MVP)
 
 # Products
-GET    /api/products               Search
+GET    /api/products               List; ?search= matches canonical, learned and display names
 POST   /api/products               Create
 GET    /api/products/barcode/{bc}  Lookup by barcode
 POST   /api/products/enrich?barcode=  Trigger OFF lookup

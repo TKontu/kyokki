@@ -3,8 +3,11 @@
 Production, 2026-10-06: S-group line ``KARJALANPAISTI`` (Karelian stew) got the generic name
 "Karelian pie", selection picked the existing pie product, and confirm stocked the stew on
 it. From here on a name joins a product only on an exact key; everything else is a
-suggestion the cook accepts, confirm refuses a silent name join with ``name_exists``, and
-every new item records how it joined.
+suggestion, and every new item records how it joined.
+
+Since 2026-12-14 (RV1) confirm approves the whole screen: a new name that is already a
+product's joins it, and a suggestion the cook left alone is stocked but not learned as
+their word until it has been confirmed twice.
 """
 
 from datetime import UTC, date, datetime
@@ -42,7 +45,7 @@ from app.services.product_identity import (
 from app.services.product_resolution import ProductResolution, ResolvableLine
 from app.services.product_selection import SelectionResult
 from app.services.quick_add import quick_add
-from app.services.receipt_confirm import NameExists, confirm_receipt
+from app.services.receipt_confirm import confirm_receipt
 from app.services.stock import add_stock
 
 PURCHASED = date(2026, 10, 6)
@@ -422,60 +425,324 @@ async def _count(db: AsyncSession, model) -> int:
     return int(await db.scalar(select(func.count()).select_from(model)) or 0)
 
 
-class TestConfirmRefusesASilentNameJoin:
-    async def test_the_served_generic_name_answers_name_exists_and_writes_nothing(
+async def _aliases(db: AsyncSession) -> list[StoreProductAlias]:
+    return list((await db.execute(select(StoreProductAlias))).scalars().all())
+
+
+async def _joins(db: AsyncSession) -> list[tuple]:
+    rows = (await db.execute(select(InventoryItem))).scalars().all()
+    return [(i.product_master_id, i.join_source, i.join_key) for i in rows]
+
+
+class TestConfirmJoinsByName:
+    """RV1: a new-product name that is a canonical or cook name joins by itself."""
+
+    async def test_a_served_name_joins_and_is_not_the_cooks_word(
         self, db_session: AsyncSession, pie
     ) -> None:
         receipt = await _receipt(db_session, [_stew_line(pie)])
-        line_id = receipt.ocr_structured["lines"][0]["line_id"]
-        receipt_id, pie_id = receipt.id, pie.id
-        before = {
-            model: await _count(db_session, model)
-            for model in (InventoryItem, StoreProductAlias, ProductName, ProductMaster)
-        }
 
-        with pytest.raises(NameExists) as caught:
-            await confirm_receipt(db_session, receipt_id, [_item(index=0)])
+        result = await confirm_receipt(db_session, receipt.id, [_item(index=0)])
 
-        (clash,) = caught.value.clashes
-        assert clash.as_dict() == {
-            "position": 0,
-            "line_id": line_id,
-            "index": 0,
-            "name": "Karelian pie",
-            "product_id": str(pie_id),
-            "product_name": "Karelian pie",
-        }
-        assert str(caught.value) == "1 line names a product that already exists"
-        for model, count in before.items():
-            assert await _count(db_session, model) == count, model
-        status = await db_session.scalar(
-            select(Receipt.processing_status).where(Receipt.id == receipt_id)
+        assert (result.items_created, result.products_created) == (1, 0)
+        assert await _joins(db_session) == [(pie.id, "name", "karelian pie")]
+        (alias,) = await _aliases(db_session)
+        assert (alias.product_master_id, alias.source, alias.manually_verified) == (
+            pie.id,
+            "name",
+            False,
         )
-        assert status == ReceiptStatus.COMPLETED
 
-    async def test_every_clashing_item_is_listed(
+    async def test_the_served_name_sent_back_is_still_not_typed(
         self, db_session: AsyncSession, pie
+    ) -> None:
+        """The iPad always sends the row's name, edited or not."""
+        receipt = await _receipt(db_session, [_stew_line(pie)])
+
+        await confirm_receipt(
+            db_session, receipt.id, [_item(index=0, name=" karelian  PIE")]
+        )
+
+        (alias,) = await _aliases(db_session)
+        assert (alias.source, alias.manually_verified) == ("name", False)
+
+    @pytest.mark.parametrize("by_line_id", [True, False])
+    async def test_a_typed_cook_name_joins_and_is_the_cooks_word(
+        self, db_session: AsyncSession, pie, by_line_id
+    ) -> None:
+        await learn_product_name(db_session, pie, "Rice pie", "cook")
+        await db_session.commit()
+        receipt = await _receipt(
+            db_session,
+            [{"name": "RIISIP", "generic_name": "Pastry", "category": "dairy"}],
+        )
+        line_id = receipt.ocr_structured["lines"][0]["line_id"]
+        where = {"line_id": line_id} if by_line_id else {"index": 0}
+
+        result = await confirm_receipt(
+            db_session, receipt.id, [_item(name="rice PIE", **where)]
+        )
+
+        assert result.products_created == 0
+        assert await _joins(db_session) == [(pie.id, "name", "rice pie")]
+        (alias,) = await _aliases(db_session)
+        assert (alias.source, alias.manually_verified) == ("cook", True)
+
+    async def test_joining_a_product_without_a_name_row_keeps_its_name_a_key(
+        self, db_session: AsyncSession, categories
+    ) -> None:
+        """A product written without a `product_name` row is found by its canonical
+        name; a join must not turn that name into a model's word."""
+        milk = ProductMaster(
+            id=uuid4(),
+            canonical_name="Milk",
+            category="dairy",
+            storage_type="refrigerator",
+            default_shelf_life_days=4,
+            unit_type="count",
+            default_unit="pcs",
+        )
+        db_session.add(milk)
+        await db_session.commit()
+        receipt = await _receipt(
+            db_session, [{"name": "MAITO", "generic_name": "Milk", "category": "dairy"}]
+        )
+
+        await confirm_receipt(db_session, receipt.id, [_item(index=0)])
+
+        decision = await decide_line(db_session, "MILK", None, "lidl")
+        assert isinstance(decision, KeyJoin) and decision.product.id == milk.id
+
+    async def test_two_lines_with_one_new_name_give_one_product(
+        self, db_session: AsyncSession, categories
     ) -> None:
         receipt = await _receipt(
             db_session,
             [
-                _stew_line(pie),
-                {"name": "MAITO", "generic_name": "Oat drink", "category": "dairy"},
-                {"name": "PIIRAKKA", "generic_name": "Rice pie", "category": "dairy"},
+                {"name": "A", "generic_name": "X", "category": "dairy"},
+                {"name": "B", "generic_name": "Y", "category": "dairy"},
             ],
         )
 
-        with pytest.raises(NameExists) as caught:
-            await confirm_receipt(
+        result = await confirm_receipt(
+            db_session,
+            receipt.id,
+            [_item(index=0, name="Oat drink"), _item(index=1, name="oat  DRINK")],
+        )
+
+        assert (result.items_created, result.products_created) == (2, 1)
+        assert len({product for product, _, _ in await _joins(db_session)}) == 1
+
+
+class TestUntouchedSuggestion:
+    """RV1: Confirm approves the stock, but one confirm of a highlighted match nobody
+    touched does not make the printed name the cook's word."""
+
+    async def _confirm(self, db: AsyncSession, pie, *items: dict, lines: int = 1):
+        receipt = await _receipt(db, [_stew_line(pie) for _ in range(lines)])
+        return await confirm_receipt(db, receipt.id, [_item(**i) for i in items])
+
+    async def test_it_is_stocked_but_stays_unverified(
+        self, db_session: AsyncSession, pie
+    ) -> None:
+        await self._confirm(
+            db_session,
+            pie,
+            # A name alongside the product id is not the cook's word here either
+            {
+                "index": 0,
+                "product_id": pie.id,
+                "untouched_suggestion": True,
+                "name": "Stew",
+            },
+        )
+
+        assert await _joins(db_session) == [
+            (pie.id, "accepted_suggestion", "KARJALANPAISTI")
+        ]
+        (alias,) = await _aliases(db_session)
+        assert (alias.product_master_id, alias.manually_verified) == (pie.id, False)
+        assert await decide_name(db_session, "Stew") is None
+        # ...so the next receipt offers it again instead of joining by key
+        decision = await decide_line(db_session, "KARJALANPAISTI", None, "s-group")
+        assert isinstance(decision, Suggestion)
+        assert (decision.reason, decision.product.id) == ("unverified_alias", pie.id)
+
+    async def test_the_second_receipt_verifies_it(
+        self, db_session: AsyncSession, pie
+    ) -> None:
+        untouched = {"index": 0, "product_id": pie.id, "untouched_suggestion": True}
+        await self._confirm(db_session, pie, untouched)
+        await self._confirm(db_session, pie, untouched)
+
+        (alias,) = await _aliases(db_session)
+        assert (alias.source, alias.manually_verified) == ("cook_accepted", True)
+        assert alias.occurrence_count == 2
+        assert isinstance(
+            await decide_line(db_session, "KARJALANPAISTI", None, "s-group"), KeyJoin
+        )
+
+    async def test_twice_on_one_receipt_is_one_confirmation(
+        self, db_session: AsyncSession, pie
+    ) -> None:
+        await self._confirm(
+            db_session,
+            pie,
+            {"index": 0, "product_id": pie.id, "untouched_suggestion": True},
+            {"index": 1, "product_id": pie.id, "untouched_suggestion": True},
+            lines=2,
+        )
+
+        (alias,) = await _aliases(db_session)
+        assert alias.manually_verified is False
+
+    async def test_another_product_on_the_second_receipt_starts_over(
+        self, db_session: AsyncSession, pie, categories
+    ) -> None:
+        stew = await _product(db_session, "Karelian stew")
+        for product in (pie, stew):
+            await self._confirm(
                 db_session,
-                receipt.id,
-                [_item(index=0), _item(index=1), _item(index=2, name="KARELIAN pie")],
+                pie,
+                {"index": 0, "product_id": product.id, "untouched_suggestion": True},
             )
 
-        assert [(c.position, c.index) for c in caught.value.clashes] == [(0, 0), (2, 2)]
-        assert str(caught.value) == "2 lines name a product that already exists"
+        (alias,) = await _aliases(db_session)
+        assert (alias.product_master_id, alias.manually_verified) == (stew.id, False)
 
+    async def test_an_unverified_alias_from_elsewhere_is_not_a_first_confirmation(
+        self, db_session: AsyncSession, pie
+    ) -> None:
+        await _alias(
+            db_session,
+            pie,
+            "KARJALANPAISTI",
+            chain="s-group",
+            verified=False,
+            source="model",
+        )
+
+        await self._confirm(
+            db_session,
+            pie,
+            {"index": 0, "product_id": pie.id, "untouched_suggestion": True},
+        )
+
+        (alias,) = await _aliases(db_session)
+        assert alias.manually_verified is False
+
+    async def test_it_never_moves_a_name_the_cook_verified(
+        self, db_session: AsyncSession, pie, categories
+    ) -> None:
+        """Two receipts read before either was confirmed: the cook corrected the line on
+        the first, and the second still shows the old suggestion."""
+        stew = await _product(db_session, "Karelian stew")
+        await self._confirm(db_session, pie, {"index": 0, "product_id": stew.id})
+
+        result = await self._confirm(
+            db_session,
+            pie,
+            {"index": 0, "product_id": pie.id, "untouched_suggestion": True},
+        )
+
+        assert result.aliases_learned == 0
+        (alias,) = await _aliases(db_session)
+        assert (alias.product_master_id, alias.source, alias.manually_verified) == (
+            stew.id,
+            "cook",
+            True,
+        )
+
+    @pytest.mark.parametrize("pick_first", [True, False])
+    async def test_a_pick_on_the_same_receipt_wins_in_either_order(
+        self, db_session: AsyncSession, pie, categories, pick_first
+    ) -> None:
+        stew = await _product(db_session, "Karelian stew")
+        pick, untouched = (0, 1) if pick_first else (1, 0)
+        items = {
+            pick: {"index": pick, "product_id": stew.id},
+            untouched: {
+                "index": untouched,
+                "product_id": pie.id,
+                "untouched_suggestion": True,
+            },
+        }
+
+        await self._confirm(db_session, pie, items[0], items[1], lines=2)
+
+        (alias,) = await _aliases(db_session)
+        assert (alias.product_master_id, alias.source, alias.manually_verified) == (
+            stew.id,
+            "cook",
+            True,
+        )
+
+
+class TestARejectedProposal:
+    """KARJALANPAISTI end to end: selection said the line is not the pie."""
+
+    async def _read(self, db: AsyncSession, corrected: str | None) -> Receipt:
+        with patch(
+            "app.services.product_resolution.select_products",
+            new_callable=AsyncMock,
+            side_effect=lambda lines: SelectionResult(
+                {}, {lines[0].line_id: corrected} if corrected else {}
+            ),
+        ):
+            resolved = await ProductResolution(db).resolve(
+                [_line("KARJALANPAISTI", "Karelian pie")], chain="s-group"
+            )
+        return await _receipt(
+            db,
+            [
+                {
+                    "name": "KARJALANPAISTI",
+                    "generic_name": corrected or "Karelian pie",
+                    "category": "ready_meals",
+                    "resolution": resolved["KARJALANPAISTI"].as_dict(),
+                }
+            ],
+        )
+
+    # The iPad always sends the row's name; another client may send none
+    @pytest.mark.parametrize("name_sent", [True, False])
+    @pytest.mark.parametrize(
+        ("corrected", "expected"),
+        [("Karelian stew", "Karelian stew"), (None, "KARJALANPAISTI")],
+    )
+    async def test_it_is_not_served_and_the_line_becomes_a_new_product(
+        self, db_session: AsyncSession, pie, corrected, expected, name_sent
+    ) -> None:
+        receipt = await self._read(db_session, corrected)
+
+        (served,) = items_from_structured(receipt.ocr_structured)
+        assert (served.product_id, served.suggestion) == (None, None)
+        assert (served.generic_name or served.name) == expected
+
+        result = await confirm_receipt(
+            db_session,
+            receipt.id,
+            [_item(index=0, name=expected if name_sent else None)],
+        )
+
+        ((_, product),) = result.inventory_items
+        assert product.canonical_name == expected
+        assert result.created_product_ids == [product.id]
+
+    async def test_typing_the_rejected_name_is_the_cooks_word(
+        self, db_session: AsyncSession, pie
+    ) -> None:
+        receipt = await self._read(db_session, None)
+
+        await confirm_receipt(
+            db_session, receipt.id, [_item(index=0, name="Karelian pie")]
+        )
+
+        (alias,) = await _aliases(db_session)
+        assert (alias.product_master_id, alias.manually_verified) == (pie.id, True)
+
+
+class TestConfirm:
     async def test_a_free_item_typed_as_an_existing_name_joins_it(
         self, db_session: AsyncSession, pie, categories
     ) -> None:
@@ -493,21 +760,6 @@ class TestConfirmRefusesASilentNameJoin:
             "name",
             "milk",
         )
-
-    async def test_a_line_item_named_as_an_existing_name_is_name_exists(
-        self, db_session: AsyncSession, pie, categories
-    ) -> None:
-        milk = await _product(db_session, "Milk")
-        milk_id = milk.id
-        receipt = await _receipt(
-            db_session,
-            [{"name": "VALIO MAITO", "generic_name": "Milk", "category": "dairy"}],
-        )
-
-        with pytest.raises(NameExists) as caught:
-            await confirm_receipt(db_session, receipt.id, [_item(index=0)])
-
-        assert [c.product_id for c in caught.value.clashes] == [milk_id]
 
     async def test_a_free_item_never_joins_a_model_name(
         self, db_session: AsyncSession, pie
@@ -638,42 +890,32 @@ class TestConfirmRefusesASilentNameJoin:
 
 
 class TestConfirmEndpoint:
-    async def test_name_exists_is_a_409_with_every_clash(
+    async def test_an_existing_name_is_a_200_and_a_repeat_is_still_a_409(
         self, client: AsyncClient, test_db: AsyncSession, categories
     ) -> None:
         pie = await _product(test_db, "Karelian pie")
         receipt = await _receipt(test_db, [_stew_line(pie)])
-        line_id = receipt.ocr_structured["lines"][0]["line_id"]
-        pie_id = pie.id
+        url = f"/api/receipts/{receipt.id}/confirm"
+        body = {
+            "items": [
+                {
+                    "index": 0,
+                    "name": "Karelian pie",
+                    "category": "ready_meals",
+                    "quantity": 1,
+                    "unit": "pcs",
+                    "purchase_date": PURCHASED.isoformat(),
+                }
+            ]
+        }
 
-        response = await client.post(
-            f"/api/receipts/{receipt.id}/confirm",
-            json={
-                "items": [
-                    {
-                        "index": 0,
-                        "quantity": 1,
-                        "unit": "pcs",
-                        "purchase_date": PURCHASED.isoformat(),
-                    }
-                ]
-            },
-        )
+        response = await client.post(url, json=body)
 
-        assert response.status_code == 409
-        detail = response.json()["detail"]
-        assert detail["code"] == "name_exists"
-        assert detail["message"] == "1 line names a product that already exists"
-        assert detail["items"] == [
-            {
-                "position": 0,
-                "line_id": line_id,
-                "index": 0,
-                "name": "Karelian pie",
-                "product_id": str(pie_id),
-                "product_name": "Karelian pie",
-            }
-        ]
+        assert response.status_code == 200, response.text
+        assert response.json()["products_created"] == 0
+        repeat = await client.post(url, json=body)
+        assert repeat.status_code == 409
+        assert repeat.json()["detail"] == "Receipt already confirmed"
 
 
 # --- quick add and stock add ---------------------------------------------------------
