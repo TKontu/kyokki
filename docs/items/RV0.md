@@ -25,3 +25,9 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
 - **Verification:** `bash scripts/gate.sh backend`.
 - **Seen:** the operator runs it on the homelab after deploy. The totals go into RV4. Printed
   receipt names are household data: keep the full output out of the repo and the PR.
+- **Run it (homelab, deploy directory):**
+
+  ```bash
+  docker compose --env-file stack.env -f docker-compose.prod.yml run --rm kyokki-api \
+    python -m scripts.report_review_effort
+  ```

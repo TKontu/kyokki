@@ -25,6 +25,13 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier". Needs RV1's 
   - Confirm sends `untouched_suggestion: true` for a highlighted match left alone, and `product_id` alone
     for one the cook picked, including the same product picked again.
   - Skipped, household and missed-item behaviour is unchanged. Touch targets stay at 44 px or more.
+- **Confirm contract, as merged (#214).** Each item also has `line_id`, `quantity`, `unit`, `purchase_date`:
+  - certain match kept, or a product the cook picked: `product_id` alone;
+  - highlighted match left alone: `product_id` and `untouched_suggestion: true`;
+  - new product: `name` and `category`. Send the served name back unedited when the cook did not change
+    it: the server compares the two to tell a typed name from an untouched one;
+  - `generic_name` is null when selection rejected its product: fall back to `name`;
+  - 409 only means already confirmed or not read yet.
 - **In scope:** `frontend/app/receipt/[id]/page.tsx`, `components/receipts/ReceiptItemRow.tsx`,
   `components/products/ProductSearch.tsx`, `types/receipt.ts`, the i18n keys for new text in both languages,
   and tests. Quick Add uses the same picker: check it still works.
