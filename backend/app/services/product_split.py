@@ -14,7 +14,9 @@ product, in one transaction:
 3. both products re-learn their shelf life from the cook's dates they now hold, and their
    calculated expiries are recomputed;
 4. a new target is created the way quick add creates one (`ProductResolver`), and the caller
-   schedules its background pipeline (estimates, icon, emoji, display name) after commit;
+   schedules its background pipeline (estimates, icon, emoji, display name) after commit. A
+   name the source merely answers to - an old name, a synonym - moves to the new product
+   that takes it, whatever `move_keys` says; undo puts it back;
 5. everything changed is recorded in `product_reassignment`, with the previous values, so
    `undo_split` can replay it backwards exactly.
 
@@ -275,6 +277,18 @@ def _shelf_life(product: ProductMaster) -> dict[str, Any]:
     }
 
 
+def _record_name(record: dict[str, Any], name: ProductName) -> MovedKey:
+    """Note a name the split takes from the source, as `_restore_names` reads it."""
+    record["names"].append(
+        {
+            "name": str(name.name),
+            "source": str(name.source),
+            "product_master_id": str(name.product_master_id),
+        }
+    )
+    return MovedKey(kind="name", value=str(name.name))
+
+
 async def _move_keys(
     db: AsyncSession,
     source: ProductMaster,
@@ -362,14 +376,7 @@ async def _move_keys(
             .all()
         )
         for name in taught:
-            record["names"].append(
-                {
-                    "name": str(name.name),
-                    "source": str(name.source),
-                    "product_master_id": str(name.product_master_id),
-                }
-            )
-            moved.append(MovedKey(kind="name", value=str(name.name)))
+            moved.append(_record_name(record, name))
             await db.delete(name)
     await db.flush()
     return moved
@@ -401,6 +408,43 @@ async def _validate_target(
     return None, name
 
 
+def _is_own_name(product: ProductMaster, name: str) -> bool:
+    return normalize_product_name(name) == normalize_product_name(
+        str(product.canonical_name)
+    )
+
+
+async def _free_new_name(
+    db: AsyncSession, source: ProductMaster, name: str, record: dict[str, Any]
+) -> list[MovedKey]:
+    """Take the new product's name off the source, when the source only answers to it.
+
+    The row goes before the product is created, which then learns the name as its own.
+    Called with the source locked.
+
+    Raises:
+        NameExists: The name still means a product: the source's own name, or another
+            product's - even one the source's row was hiding.
+    """
+    freed: list[MovedKey] = []
+    if not _is_own_name(source, name):
+        held = (
+            await db.execute(
+                select(ProductName)
+                .where(ProductName.name == normalize_product_name(name))
+                .where(ProductName.product_master_id == source.id)
+            )
+        ).scalar_one_or_none()
+        if held is not None:
+            freed.append(_record_name(record, held))
+            await db.delete(held)
+            await db.flush()
+    named = await product_for_name(db, name, trust_model=True)
+    if named is not None:
+        raise NameExists(cast(UUID, named.id), str(named.canonical_name))
+    return freed
+
+
 async def split_items(
     db: AsyncSession,
     product_id: UUID,
@@ -420,7 +464,8 @@ async def split_items(
         UnknownProduct: The product or the existing target does not exist.
         InvalidSplit: No items, an item not on this product, the target is the source,
             an unknown category or an empty name.
-        NameExists: The new name already means a product (model-taught names included).
+        NameExists: The new name is the source's own name, or any name of another product
+            (model-taught names included).
     """
     ids = list(dict.fromkeys(item_ids))
     source = await crud_product.get_product(db, product_id)
@@ -447,7 +492,9 @@ async def split_items(
         raise InvalidSplit(f"Not items of this product: {', '.join(strays)}")
     if existing_target is None:
         named = await product_for_name(db, new_name, trust_model=True)
-        if named is not None:
+        if named is not None and (
+            named.id != product_id or _is_own_name(source, new_name)
+        ):
             raise NameExists(cast(UUID, named.id), str(named.canonical_name))
 
     try:
@@ -483,7 +530,9 @@ async def split_items(
             raise InvalidSplit("The items changed product while this was being asked")
         receipts = await _receipts(db, items)
 
+        moved_keys: list[MovedKey] = []
         if existing_target is None:
+            moved_keys += await _free_new_name(db, source, new_name, record)
             target = await _create_target(
                 db, new_name, cast(NewProduct, new), items, receipts
             )
@@ -501,9 +550,8 @@ async def split_items(
             .execution_options(synchronize_session=False)
         )
 
-        moved_keys: list[MovedKey] = []
         if move_keys:
-            moved_keys = await _move_keys(db, source, target, items, receipts, record)
+            moved_keys += await _move_keys(db, source, target, items, receipts, record)
 
         redated = await _relearn(db, [source, target])
         reassignment = await crud_reassignment.record_reassignment(
@@ -643,7 +691,7 @@ async def _broadcast(
 # --- Undo -------------------------------------------------------------------------------
 
 
-async def _restore_keys(db: AsyncSession, keys: dict[str, Any], to_id: UUID) -> None:
+async def _restore_aliases(db: AsyncSession, keys: dict[str, Any], to_id: UUID) -> None:
     for entry in reversed(keys.get("aliases") or []):
         alias: Any = await db.get(StoreProductAlias, UUID(entry["id"]))
         if alias is None:
@@ -657,7 +705,12 @@ async def _restore_keys(db: AsyncSession, keys: dict[str, Any], to_id: UUID) -> 
         alias.source = previous["source"]
         alias.manually_verified = previous["manually_verified"]
         alias.confidence_score = previous["confidence_score"]
+    await db.flush()
 
+
+async def _restore_names(db: AsyncSession, keys: dict[str, Any]) -> None:
+    """Give the source its names back. Runs once a product the split created is gone: the
+    name it was split off under is its own until then, and unique."""
     for entry in keys.get("names") or []:
         taken = (
             await db.execute(
@@ -665,7 +718,8 @@ async def _restore_keys(db: AsyncSession, keys: dict[str, Any], to_id: UUID) -> 
             )
         ).first()
         if taken is not None:
-            # Learned again since, by something else: that claim stands.
+            # Learned again since, by something else, or still the name of a created
+            # product that stays: that claim stands.
             continue
         db.add(
             ProductName(
@@ -737,7 +791,7 @@ async def undo_split(db: AsyncSession, reassignment_id: UUID) -> UndoResult:
         )
 
         keys: dict[str, Any] = dict(row.keys or {})
-        await _restore_keys(db, keys, to_id)
+        await _restore_aliases(db, keys, to_id)
         created = bool(row.target_created)
         for product in (source, target):
             if created and product is target:
@@ -752,7 +806,9 @@ async def undo_split(db: AsyncSession, reassignment_id: UUID) -> UndoResult:
         deleted = False
         if created and not await references_to_product(db, to_id):
             await db.delete(target)
+            await db.flush()
             deleted = True
+        await _restore_names(db, keys)
         crud_reassignment.mark_undone(record)
         await db.commit()
     except BaseException:
