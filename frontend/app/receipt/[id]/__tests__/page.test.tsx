@@ -180,6 +180,8 @@ const addButton = () => screen.getByRole('button', { name: /^add \d+ items?$/i }
 const dismissButton = () => screen.getByRole('button', { name: /^dismiss receipt$/i })
 const showHousehold = () => fireEvent.click(screen.getByRole('button', { name: 'Show' }))
 const rows = () => screen.getAllByRole('listitem')
+const openRow = (rowEl: HTMLElement) =>
+  fireEvent.click(within(rowEl).getByRole('button', { expanded: false }))
 
 describe('ReceiptReviewPage', () => {
   it('prefills each row from the read line', async () => {
@@ -188,11 +190,15 @@ describe('ReceiptReviewPage', () => {
 
     expect(await screen.findByText(/S-group/)).toBeInTheDocument()
     expect(screen.getByText(finnishDaysAgo(3), { exact: false })).toBeInTheDocument()
-    expect(screen.getByLabelText('Product name')).toHaveValue('Generic 0')
+    expect(screen.getByText('New: Generic 0')).toBeInTheDocument()
+    expect(within(rows()[0]).getByText(/Dairy & Eggs/)).toBeInTheDocument()
     expect(screen.getByText('PRINTED 0')).toBeInTheDocument()
     // Presence, not amounts (V2): the row names the thing; the amount goes along unseen
     expect(screen.queryByLabelText('Quantity')).not.toBeInTheDocument()
     expect(screen.queryByRole('radiogroup', { name: 'Unit' })).not.toBeInTheDocument()
+    // Controls open when the row is tapped (RV2)
+    openRow(rows()[0])
+    expect(screen.getByLabelText('Product name')).toHaveValue('Generic 0')
     expect(screen.getByLabelText('Category')).toHaveValue('dairy')
     expect(addButton()).toBeEnabled()
   })
@@ -234,6 +240,8 @@ describe('ReceiptReviewPage', () => {
     expect(within(second).getByText(/pick a category to include/i)).toBeInTheDocument()
     expect(addButton()).toHaveAccessibleName(/add 1 item$/i)
 
+    openRow(second)
+    openRow(second)
     fireEvent.change(within(second).getByLabelText('Category'), { target: { value: 'meat' } })
 
     expect(within(second).getByRole('checkbox')).toBeChecked()
@@ -260,7 +268,8 @@ describe('ReceiptReviewPage', () => {
     const confirms = mockApi(receipt())
     renderPage()
 
-    await screen.findByLabelText('Product name')
+    await screen.findByText('PRINTED 0')
+    openRow(rows()[0])
     fireEvent.change(screen.getByLabelText('Product name'), { target: { value: 'Oat drink' } })
     fireEvent.click(addButton())
 
@@ -276,7 +285,7 @@ describe('ReceiptReviewPage', () => {
     const confirms = mockApi(receipt({ purchase_date: null }))
     renderPage()
 
-    await screen.findByLabelText('Product name')
+    await screen.findByText('PRINTED 0')
     fireEvent.click(addButton())
 
     await waitFor(() => expect(confirms).toHaveLength(1))
@@ -290,7 +299,7 @@ describe('ReceiptReviewPage', () => {
     )
     renderPage()
 
-    await screen.findByLabelText('Product name')
+    await screen.findByText('PRINTED 0')
     fireEvent.click(addButton())
 
     expect(await screen.findByText('Receipt already confirmed')).toBeInTheDocument()
@@ -387,7 +396,7 @@ describe('ReceiptReviewPage', () => {
     mockApi(receipt({ purchase_date: isoDaysAgo(3) }))
     renderPage()
 
-    await screen.findByLabelText('Product name')
+    await screen.findByText('PRINTED 0')
     expect(screen.queryByText(/counted from then/i)).not.toBeInTheDocument()
   })
 
@@ -395,7 +404,7 @@ describe('ReceiptReviewPage', () => {
     mockApi(receipt({ purchase_date: null }))
     renderPage()
 
-    await screen.findByLabelText('Product name')
+    await screen.findByText('PRINTED 0')
     expect(screen.queryByText(/counted from then/i)).not.toBeInTheDocument()
   })
 
@@ -417,7 +426,7 @@ describe('ReceiptReviewPage', () => {
     )
     renderPage()
 
-    await screen.findByLabelText('Product name')
+    await screen.findByText('KG OMENA GOLDEN')
     expect(screen.queryByText(/→/)).not.toBeInTheDocument()
     fireEvent.click(addButton())
 
@@ -432,7 +441,7 @@ describe('ReceiptReviewPage', () => {
     const confirms = mockApi(receipt({}, [item(0, { quantity: 0, unit: 'pcs' })]))
     renderPage()
 
-    await screen.findByLabelText('Product name')
+    await screen.findByText('PRINTED 0')
     expect(addButton()).toBeEnabled()
     fireEvent.click(addButton())
 
@@ -457,7 +466,7 @@ describe('ReceiptReviewPage', () => {
     )
     renderPage()
 
-    await screen.findByLabelText('Product name')
+    await screen.findByText('SIKA-NAUTAJAUHELIHA 23%')
     expect(screen.queryByText(/→/)).not.toBeInTheDocument()
     fireEvent.click(addButton())
 
@@ -535,6 +544,7 @@ describe('ReceiptReviewPage', () => {
     await screen.findByText('PRINTED 0')
     showHousehold()
     // Giving it a category is how the cook says "this one really is food"
+    openRow(rows()[1])
     fireEvent.change(within(rows()[1]).getByLabelText('Category'), {
       target: { value: 'dairy' },
     })
@@ -581,9 +591,7 @@ describe('ReceiptReviewPage', () => {
     expect((confirms[0] as { items: unknown[] }).items).toEqual([])
   })
 
-  it('shows a keyed mapping as known, and a suggestion as a suggestion, not a product', async () => {
-    // CL8 L1: a product the model only proposed arrives as `suggestion`, never as
-    // `product_id` - the row starts as a new product until the cook accepts it.
+  it('shows a keyed mapping as known, and a suggestion pre-selected with Check (RV2)', async () => {
     mockApi(
       receipt({}, [
         item(0, {
@@ -601,9 +609,11 @@ describe('ReceiptReviewPage', () => {
     renderPage()
 
     await screen.findByText('→ Milk')
-    expect(within(rows()[0]).getByText('known')).toBeInTheDocument()
-    expect(within(rows()[1]).getByText('Suggested: Oat drink')).toBeInTheDocument()
-    expect(within(rows()[1]).queryByText('→ Oat drink')).not.toBeInTheDocument()
+    // Uncertain rows come first, then certain matches (RV2)
+    expect(within(rows()[0]).getByText('→ Oat drink')).toBeInTheDocument()
+    expect(within(rows()[0]).getByText('Check')).toBeInTheDocument()
+    expect(within(rows()[1]).getByText('→ Milk')).toBeInTheDocument()
+    expect(within(rows()[1]).getByText('known')).toBeInTheDocument()
   })
 
   it('lets the cook change a keyed product, and sends the one they chose', async () => {
@@ -620,6 +630,7 @@ describe('ReceiptReviewPage', () => {
     renderPage()
 
     await screen.findByText('→ Oat drink')
+    openRow(rows()[0])
     fireEvent.click(screen.getByRole('button', { name: 'Change Oat drink' }))
     search('Milk', `row-0-search`)
     fireEvent.click(await screen.findByRole('button', { name: 'Milk' }))
@@ -632,7 +643,7 @@ describe('ReceiptReviewPage', () => {
     expect(sent.product_id).toBe('p-milk')
   })
 
-  it('a product searched for on a suggested row is the cook own pick, not an accepted suggestion', async () => {
+  it('a product picked on an uncertain row is the cook own pick, not an untouched suggestion', async () => {
     const confirms = mockApi(
       receipt({}, [
         item(0, {
@@ -643,8 +654,9 @@ describe('ReceiptReviewPage', () => {
     )
     renderPage()
 
-    await screen.findByText('Suggested: Oat drink')
-    fireEvent.click(screen.getByRole('button', { name: 'Search a product for PRINTED 0' }))
+    await screen.findByText('→ Oat drink')
+    openRow(rows()[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Change Oat drink' }))
     search('Milk', `row-0-search`)
     fireEvent.click(await screen.findByRole('button', { name: 'Milk' }))
 
@@ -655,7 +667,7 @@ describe('ReceiptReviewPage', () => {
     await waitFor(() => expect(confirms).toHaveLength(1))
     const [sent] = (confirms[0] as { items: Record<string, unknown>[] }).items
     expect(sent.product_id).toBe('p-milk')
-    expect(sent.accepted_suggestion).toBeUndefined()
+    expect(sent.untouched_suggestion).toBeUndefined()
   })
 
   it('lets the cook detach a keyed product and name a new product instead', async () => {
@@ -673,6 +685,7 @@ describe('ReceiptReviewPage', () => {
     renderPage()
 
     await screen.findByText('→ Oat drink')
+    openRow(rows()[0])
     fireEvent.click(screen.getByRole('button', { name: 'Change Oat drink' }))
     search('Barista oat', `row-0-search`)
     fireEvent.click(await screen.findByRole('button', { name: 'New product: Barista oat' }))
@@ -992,6 +1005,8 @@ describe('ReceiptReviewPage completeness (Q27)', () => {
     expect(within(second).getByRole('checkbox')).not.toBeChecked()
     expect(addButton()).toHaveAccessibleName(/add 1 item$/i)
 
+    openRow(second)
+    openRow(second)
     fireEvent.change(within(second).getByLabelText('Category'), { target: { value: 'meat' } })
     expect(within(second).getByRole('checkbox')).toBeChecked()
     // Once it has a category there is nothing left to ask for
@@ -1054,7 +1069,8 @@ describe('ReceiptReviewPage missed items (Q27)', () => {
     await screen.findByText('PRINTED 0')
     const name = screen.getByLabelText('Missed item name')
     expect(document.querySelector(`label[for="${name.id}"]`)).toHaveTextContent('Missed item name')
-    // The read rows' own fields still resolve to exactly one element each
+    // Once expanded, the read row's own fields still resolve to exactly one element each
+    openRow(rows()[0])
     expect(screen.getByLabelText('Category')).toHaveValue('dairy')
     expect(screen.getByLabelText('Product name')).toHaveValue('Generic 0')
   })
@@ -1288,6 +1304,7 @@ describe('ReceiptReviewPage re-analyse (Q38)', () => {
     renderPage()
     await screen.findByText('PRINTED 0')
 
+    openRow(rows()[0])
     fireEvent.click(screen.getByRole('button', { name: 'Re-analyse' }))
     fireEvent.change(screen.getByPlaceholderText(/what is it/i), {
       target: { value: 'cashew nuts' },
@@ -1307,6 +1324,7 @@ describe('ReceiptReviewPage re-analyse (Q38)', () => {
     renderPage()
     await screen.findByText('PRINTED 0')
 
+    openRow(rows()[0])
     fireEvent.change(screen.getByLabelText('Product name'), {
       target: { value: 'My own name' },
     })
@@ -1325,6 +1343,7 @@ describe('ReceiptReviewPage re-analyse (Q38)', () => {
     renderPage()
     await screen.findByText('PRINTED 0')
 
+    openRow(rows()[0])
     fireEvent.change(screen.getByLabelText('Product name'), {
       target: { value: 'My own name' },
     })
@@ -1342,6 +1361,8 @@ describe('ReceiptReviewPage re-analyse (Q38)', () => {
     renderPage()
     await screen.findByText('PRINTED 0')
 
+    openRow(rows()[0])
+    openRow(rows()[1])
     const nameFields = screen.getAllByLabelText('Product name')
     fireEvent.change(nameFields[1], { target: { value: 'Row 1 edit' } })
 
@@ -1367,6 +1388,7 @@ describe('ReceiptReviewPage re-analyse (Q38)', () => {
     renderPage()
     await screen.findByText('PRINTED 0')
 
+    openRow(rows()[0])
     fireEvent.click(screen.getByRole('button', { name: 'Re-analyse' }))
     fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
 
@@ -1393,6 +1415,8 @@ describe('ReceiptReviewPage: display language (Post-MVP frontier item 13, phase 
     expect(screen.getByText(/1 tuote luettu, 0 jo tiedossa/)).toBeInTheDocument()
     // The printed receipt line is data, never translated (operator ruling).
     expect(screen.getByText('PRINTED 0')).toBeInTheDocument()
+    expect(screen.getByText('Uusi: Generic 0')).toBeInTheDocument()
+    openRow(rows()[0])
     expect(screen.getByLabelText('Tuotteen nimi')).toHaveValue('Generic 0')
     expect(screen.getByLabelText('Kategoria')).toHaveValue('dairy')
     expect(screen.getByRole('button', { name: /^lisää 1 tuote$/i })).toBeEnabled()
@@ -1487,14 +1511,16 @@ describe('ReceiptReviewPage: display language (Post-MVP frontier item 13, phase 
   })
 })
 
-describe('ReceiptReviewPage suggestions (CL8 L1)', () => {
-  const suggestedItems = () => [
-    item(0, {
+describe('ReceiptReviewPage uncertain matches, ordering and confirm contract (RV2)', () => {
+  const mixedItems = () => [
+    item(0, { product_id: 'p-milk', product_name: 'Milk', match_source: 'alias', verified: true }),
+    item(1, { generic_name: 'Sourdough bread' }),
+    item(2, {
       generic_name: 'Karelian stew',
       match_source: 'none',
       suggestion: { product_id: 'p-pie', product_name: 'Karelian pie', reason: 'selected' },
     }),
-    item(1, {
+    item(3, {
       match_source: 'none',
       suggestion: {
         product_id: 'p-oat',
@@ -1503,165 +1529,146 @@ describe('ReceiptReviewPage suggestions (CL8 L1)', () => {
         store_chain: 'lidl',
       },
     }),
-    item(2, { product_id: 'p-milk', product_name: 'Milk', match_source: 'alias', verified: true }),
-    item(3),
   ]
-  const acceptAll = () => screen.queryByRole('button', { name: /^Accept all suggestions/ })
 
-  it('sends un-accepted suggested rows as new products, by name and category', async () => {
-    const confirms = mockApi(receipt({}, suggestedItems()))
+  it('orders uncertain lines first, then new products, then certain matches, and never moves rows while editing', async () => {
+    mockApi(receipt({}, mixedItems()))
     renderPage()
 
-    await screen.findByText('Suggested: Karelian pie')
+    await screen.findByText('→ Karelian pie')
+    const order = () => rows().map((el) => el.textContent ?? '')
+    expect(order()[0]).toContain('→ Karelian pie')
+    expect(order()[1]).toContain('→ Oat drink')
+    expect(order()[2]).toContain('New: Sourdough bread')
+    expect(order()[3]).toContain('→ Milk')
+
+    // Detaching the first uncertain row to a new product must not move it down into the new-products group
+    openRow(rows()[0])
+    fireEvent.click(within(rows()[0]).getByRole('button', { name: 'Not this: new product' }))
+    expect(order()[0]).toContain('New: Karelian stew')
+    expect(order()[1]).toContain('→ Oat drink')
+    expect(order()[2]).toContain('New: Sourdough bread')
+    expect(order()[3]).toContain('→ Milk')
+  })
+
+  it('has no Accept or Accept all buttons and sends untouched suggestions with untouched_suggestion: true', async () => {
+    const confirms = mockApi(receipt({}, mixedItems()))
+    renderPage()
+
+    await screen.findByText('→ Karelian pie')
+    expect(screen.queryByRole('button', { name: /accept/i })).not.toBeInTheDocument()
+
     fireEvent.click(addButton())
 
     await waitFor(() => expect(confirms).toHaveLength(1))
     const sent = (confirms[0] as { items: Record<string, unknown>[] }).items
-    expect(sent[0]).toEqual({
-      index: 0, line_id: 'line-0', name: 'Karelian stew', category: 'dairy',
-      quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3),
-    })
-    expect(sent[1]).toMatchObject({ name: 'Generic 1', category: 'dairy' })
-    expect(sent[1].product_id).toBeUndefined()
-    expect(sent[2]).toEqual({
-      index: 2, line_id: 'line-2', product_id: 'p-milk',
-      quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3),
-    })
+    expect(sent).toEqual([
+      {
+        index: 0, line_id: 'line-0', product_id: 'p-milk',
+        quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3),
+      },
+      {
+        index: 1, line_id: 'line-1', name: 'Sourdough bread', category: 'dairy',
+        quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3),
+      },
+      {
+        index: 2, line_id: 'line-2', product_id: 'p-pie', untouched_suggestion: true,
+        quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3),
+      },
+      {
+        index: 3, line_id: 'line-3', product_id: 'p-oat', untouched_suggestion: true,
+        quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3),
+      },
+    ])
   })
 
-  it('Accept all accepts every suggested row and sends them as accepted', async () => {
-    const confirms = mockApi(receipt({}, suggestedItems()))
-    renderPage()
-
-    await screen.findByText('Suggested: Karelian pie')
-    fireEvent.click(acceptAll() as HTMLElement)
-
-    expect(screen.getByText('→ Karelian pie')).toBeInTheDocument()
-    expect(screen.getByText('→ Oat drink')).toBeInTheDocument()
-    expect(acceptAll()).not.toBeInTheDocument()
-
-    fireEvent.click(addButton())
-    await waitFor(() => expect(confirms).toHaveLength(1))
-    const sent = (confirms[0] as { items: Record<string, unknown>[] }).items
-    expect(sent[0]).toEqual({
-      index: 0, line_id: 'line-0', product_id: 'p-pie', accepted_suggestion: true,
-      quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3),
-    })
-    expect(sent[1]).toMatchObject({ product_id: 'p-oat', accepted_suggestion: true })
-    // A keyed row and a plain new row are not suggestions
-    expect(sent[2].accepted_suggestion).toBeUndefined()
-    expect(sent[3]).toMatchObject({ name: 'Generic 3', category: 'dairy' })
-  })
-
-  it('counts the suggestions left, and accepting one by one brings it down', async () => {
-    mockApi(receipt({}, suggestedItems()))
-    renderPage()
-
-    await screen.findByText('Suggested: Karelian pie')
-    expect(acceptAll()).toHaveAccessibleName('Accept all suggestions (2)')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Accept Karelian pie' }))
-
-    expect(acceptAll()).toHaveAccessibleName('Accept all suggestions (1)')
-  })
-
-  it('leaves a skipped suggested row alone', async () => {
-    const confirms = mockApi(receipt({}, suggestedItems()))
-    renderPage()
-
-    await screen.findByText('Suggested: Karelian pie')
-    fireEvent.click(within(rows()[1]).getByRole('checkbox'))
-    expect(acceptAll()).toHaveAccessibleName('Accept all suggestions (1)')
-    fireEvent.click(acceptAll() as HTMLElement)
-
-    expect(within(rows()[1]).queryByText('→ Oat drink')).not.toBeInTheDocument()
-    fireEvent.click(addButton())
-    await waitFor(() => expect(confirms).toHaveLength(1))
-    const sent = (confirms[0] as { items: { index: number }[] }).items
-    expect(sent.map((i) => i.index)).toEqual([0, 2, 3])
-  })
-
-  it('offers no Accept all when nothing is suggested', async () => {
-    mockApi(receipt({}, [item(0)]))
-    renderPage()
-
-    await screen.findByText('PRINTED 0')
-    expect(acceptAll()).not.toBeInTheDocument()
-  })
-
-  it('turns 409 name_exists into a choice on each listed row, and Use re-submits by product', async () => {
-    let calls = 0
+  it('sends product_id alone when the cook explicitly picks the same suggested product again', async () => {
     const confirms = mockApi(
       receipt({}, [
-        item(0, { generic_name: 'Karelian pie' }),
-        item(1, { generic_name: 'Milk', line_id: null }),
-      ]),
-      () => {
-        calls += 1
-        if (calls > 1) {
-          return HttpResponse.json({
-            success: true, items_created: 2, products_created: 1, aliases_learned: 2, error: null,
-          })
-        }
-        return HttpResponse.json(
-          {
-            detail: {
-              code: 'name_exists',
-              message: '2 lines name a product that already exists',
-              items: [
-                {
-                  position: 0, line_id: 'line-0', index: 0, name: 'Karelian pie',
-                  product_id: 'p-pie', product_name: 'Karelian pie',
-                },
-                {
-                  position: 1, line_id: null, index: 1, name: 'Milk',
-                  product_id: 'p-milk', product_name: 'Milk',
-                },
-              ],
-            },
-          },
-          { status: 409 }
-        )
-      }
+        item(0, {
+          match_source: 'none',
+          suggestion: { product_id: 'p-milk', product_name: 'Milk', reason: 'selected' },
+        }),
+      ])
     )
     renderPage()
 
-    await screen.findByText('PRINTED 0')
+    await screen.findByText('→ Milk')
+    expect(screen.getByText('Check')).toBeInTheDocument()
+    openRow(rows()[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Change Milk' }))
+    // Full catalog is listed before typing: pick Milk directly
+    fireEvent.click(await screen.findByRole('button', { name: 'Milk' }))
+
+    expect(screen.queryByText('Check')).not.toBeInTheDocument()
     fireEvent.click(addButton())
 
-    expect(
-      await screen.findByText('Some lines name a product that already exists. Choose for each one.')
-    ).toBeInTheDocument()
-    expect(screen.queryByText('2 lines name a product that already exists')).not.toBeInTheDocument()
-    expect(push).not.toHaveBeenCalled()
-    expect(within(rows()[0]).getByText(/Karelian pie already exists/)).toBeInTheDocument()
-    expect(within(rows()[1]).getByText(/Milk already exists/)).toBeInTheDocument()
-
-    fireEvent.click(within(rows()[0]).getByRole('button', { name: 'Use Karelian pie' }))
-    expect(within(rows()[0]).getByText('→ Karelian pie')).toBeInTheDocument()
-    fireEvent.change(within(rows()[1]).getByLabelText('Product name'), {
-      target: { value: 'Oat milk' },
+    await waitFor(() => expect(confirms).toHaveLength(1))
+    const [sent] = (confirms[0] as { items: Record<string, unknown>[] }).items
+    expect(sent).toEqual({
+      index: 0, line_id: 'line-0', product_id: 'p-milk',
+      quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3),
     })
-    expect(within(rows()[1]).queryByText(/already exists/)).not.toBeInTheDocument()
-
-    fireEvent.click(addButton())
-    await waitFor(() => expect(confirms).toHaveLength(2))
-    const sent = (confirms[1] as { items: Record<string, unknown>[] }).items
-    expect(sent[0]).toMatchObject({ index: 0, product_id: 'p-pie' })
-    expect(sent[0].accepted_suggestion).toBeUndefined()
-    expect(sent[0].name).toBeUndefined()
-    expect(sent[1]).toMatchObject({ index: 1, name: 'Oat milk', category: 'dairy' })
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/'))
+    expect(sent.untouched_suggestion).toBeUndefined()
   })
 
-  it('reads the suggestion chrome in Finnish', async () => {
-    window.localStorage.setItem('kyokki.language', 'fi')
-    mockApi(receipt({}, suggestedItems()))
+  it('detaching an uncertain match via "Not this: new product" sends name and category', async () => {
+    const confirms = mockApi(
+      receipt({}, [
+        item(0, {
+          generic_name: 'Karelian stew',
+          suggested_category: 'meat',
+          match_source: 'none',
+          suggestion: { product_id: 'p-pie', product_name: 'Karelian pie', reason: 'selected' },
+        }),
+      ])
+    )
     renderPage()
 
-    expect(
-      await screen.findByRole('button', { name: 'Hyväksy kaikki ehdotukset (2)' })
-    ).toBeInTheDocument()
+    await screen.findByText('→ Karelian pie')
+    openRow(rows()[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Not this: new product' }))
+    fireEvent.click(addButton())
+
+    await waitFor(() => expect(confirms).toHaveLength(1))
+    const [sent] = (confirms[0] as { items: Record<string, unknown>[] }).items
+    expect(sent).toEqual({
+      index: 0, line_id: 'line-0', name: 'Karelian stew', category: 'meat',
+      quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3),
+    })
+  })
+
+  it('falls back to printed name when generic_name is null (rejected selection)', async () => {
+    const confirms = mockApi(
+      receipt({}, [
+        item(0, {
+          name: 'KARJALANPAISTI 400G',
+          generic_name: null,
+          suggested_category: 'meat',
+        }),
+      ])
+    )
+    renderPage()
+
+    await screen.findByText('New: KARJALANPAISTI 400G')
+    fireEvent.click(addButton())
+
+    await waitFor(() => expect(confirms).toHaveLength(1))
+    const [sent] = (confirms[0] as { items: Record<string, unknown>[] }).items
+    expect(sent).toEqual({
+      index: 0, line_id: 'line-0', name: 'KARJALANPAISTI 400G', category: 'meat',
+      quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3),
+    })
+  })
+
+  it('reads the uncertain badge and reason in Finnish', async () => {
+    window.localStorage.setItem('kyokki.language', 'fi')
+    mockApi(receipt({}, mixedItems()))
+    renderPage()
+
+    expect(await screen.findByText('→ Karelian pie')).toBeInTheDocument()
+    expect(screen.getAllByText('Tarkista')).toHaveLength(2)
+    expect(screen.getByText('mallin valitsema')).toBeInTheDocument()
     window.localStorage.clear()
   })
 })

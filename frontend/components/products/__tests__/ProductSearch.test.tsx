@@ -9,7 +9,8 @@ import type { Category } from '@/types/category'
 import type { ProductMaster } from '@/types/product'
 
 jest.mock('@/hooks/useProducts')
-import { useProductSearch } from '@/hooks/useProducts'
+import { useProductList, useProductSearch } from '@/hooks/useProducts'
+const mockUseProductList = useProductList as jest.Mock
 const mockUseProductSearch = useProductSearch as jest.Mock
 
 const MILK: ProductMaster = {
@@ -46,9 +47,30 @@ const CATEGORIES: Category[] = [
     shelf_life_min_days: 1,
     shelf_life_max_days: 60,
   },
+  {
+    id: 'bakery',
+    display_name: 'Bakery',
+    icon: '🍞',
+    default_shelf_life_days: 5,
+    frozen_shelf_life_days: null,
+    sort_order: 10,
+    default_storage: 'pantry',
+    shelf_life_min_days: 1,
+    shelf_life_max_days: 30,
+  },
 ]
 
+const BREAD: ProductMaster = {
+  ...MILK,
+  id: 'prod-bread',
+  canonical_name: 'Bread',
+  category: 'bakery',
+  storage_type: 'pantry',
+  display_names: { fi: 'Leipä' },
+}
+
 function renderSearch(product: ProductMaster, term = 'mil') {
+  mockUseProductList.mockReturnValue({ data: [product] })
   mockUseProductSearch.mockReturnValue({
     data: [product],
     settled: true,
@@ -69,6 +91,7 @@ function renderSearch(product: ProductMaster, term = 'mil') {
 
 beforeEach(() => {
   window.localStorage.clear()
+  mockUseProductList.mockReturnValue({ data: [] })
 })
 
 describe('ProductSearch', () => {
@@ -168,6 +191,79 @@ describe('ProductSearch', () => {
       expect(
         screen.getByRole('button', { name: 'New product: Barista oat' })
       ).toBeInTheDocument()
+    })
+  })
+
+  describe('full-catalog browsing and multi-language duplicate check (RV2)', () => {
+    it('lists every product grouped by category before anything is typed, with preferredCategory first', () => {
+      mockUseProductList.mockReturnValue({
+        data: [BREAD, { ...MILK, display_names: { fi: 'Maito' } }],
+      })
+      mockUseProductSearch.mockReturnValue({
+        data: undefined,
+        settled: false,
+        isFetching: false,
+        isPlaceholderData: false,
+        isPending: true,
+      })
+
+      render(
+        <ProductSearch
+          categories={CATEGORIES}
+          preferredCategory="dairy"
+          onPickExisting={jest.fn()}
+          onPickNew={jest.fn()}
+          term=""
+          onTermChange={jest.fn()}
+        />
+      )
+
+      // Dairy (sort_order 20) is promoted ahead of Bakery (sort_order 10) because it is preferred
+      const buttons = screen.getAllByRole('button')
+      expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Milk', 'Bread'])
+      expect(screen.getByText(/Dairy & Eggs/)).toBeInTheDocument()
+      expect(screen.getByText(/Bakery/)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /create new/i })).not.toBeInTheDocument()
+    })
+
+    it('sorts category groups by sort_order when no preferredCategory is given', () => {
+      mockUseProductList.mockReturnValue({ data: [MILK, BREAD] })
+      mockUseProductSearch.mockReturnValue({
+        data: undefined,
+        settled: false,
+        isFetching: false,
+        isPlaceholderData: false,
+        isPending: true,
+      })
+
+      render(
+        <ProductSearch
+          categories={CATEGORIES}
+          onPickExisting={jest.fn()}
+          onPickNew={jest.fn()}
+          term=""
+          onTermChange={jest.fn()}
+        />
+      )
+
+      // Bakery has sort_order 10, Dairy has sort_order 20
+      const buttons = screen.getAllByRole('button')
+      expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Bread', 'Milk'])
+    })
+
+    it('does not offer "new" when a returned product has that name in another language', () => {
+      const milkWithFi: ProductMaster = { ...MILK, display_names: { fi: 'Maito' } }
+      renderSearch(milkWithFi, 'maito')
+
+      expect(screen.getByRole('button', { name: 'Milk' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /create new/i })).not.toBeInTheDocument()
+    })
+
+    it('offers "new" when no returned product has that name in any language', () => {
+      const milkWithFi: ProductMaster = { ...MILK, display_names: { fi: 'Maito' } }
+      renderSearch(milkWithFi, 'Kauramaito')
+
+      expect(screen.getByRole('button', { name: 'Create new: Kauramaito' })).toBeInTheDocument()
     })
   })
 })

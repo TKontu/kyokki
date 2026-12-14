@@ -15,7 +15,7 @@ import {
   fieldInputClass,
   fieldLabelClass,
 } from '@/components/ui/formStyles'
-import { useProductSearch } from '@/hooks/useProducts'
+import { useProductList, useProductSearch } from '@/hooks/useProducts'
 import { displayName } from '@/lib/displayName'
 import { useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
@@ -33,10 +33,25 @@ export interface ProductSearchProps {
    */
   term: string
   onTermChange: (term: string) => void
+  /** When browsing before typing, show this category's group first (RV2). */
+  preferredCategory?: string | null
   /** Label for the "new product" entry; defaults to the Quick Add wording. */
   newLabel?: (term: string) => string
   inputId?: string
   placeholder?: string
+}
+
+/** True when any of the product's known names (canonical or any language) equals `term`. */
+function productMatchesName(product: ProductMaster, term: string): boolean {
+  const needle = term.trim().toLowerCase()
+  if (!needle) return false
+  if (product.canonical_name.trim().toLowerCase() === needle) return true
+  if (product.display_names) {
+    for (const value of Object.values(product.display_names)) {
+      if (value.trim().toLowerCase() === needle) return true
+    }
+  }
+  return false
 }
 
 export function ProductSearch({
@@ -45,10 +60,12 @@ export function ProductSearch({
   onPickNew,
   term,
   onTermChange,
+  preferredCategory,
   newLabel,
   inputId = 'product-search',
   placeholder,
 }: ProductSearchProps) {
+  const allProducts = useProductList()
   const search = useProductSearch(term)
   const [language] = useLanguage()
   const { t } = useT()
@@ -62,13 +79,47 @@ export function ProductSearch({
 
   const trimmed = term.trim()
   const results = trimmed && search.settled ? (search.data ?? []) : []
-  // Offering "new" for a name that already exists is how duplicates got made - and so is
-  // offering it before the search for *this* word has answered, when nothing can be known yet
-  // (H25).
-  const exactMatch = results.some(
-    (product) => product.canonical_name.toLowerCase() === trimmed.toLowerCase()
-  )
+  // Offering "new" for a name that already exists (in any language) is how duplicates got
+  // made - and so is offering it before the search for *this* word has answered (H25, RV2).
+  const exactMatch = results.some((product) => productMatchesName(product, trimmed))
   const offerNew = Boolean(trimmed) && search.settled && !exactMatch
+
+  const groupedAll = useMemo(() => {
+    const items = allProducts?.data ?? []
+    if (trimmed || items.length === 0) return []
+    const byCategory = new Map<string, ProductMaster[]>()
+    for (const product of items) {
+      const list = byCategory.get(product.category) ?? []
+      list.push(product)
+      byCategory.set(product.category, list)
+    }
+    const orderedIds: string[] = []
+    const seen = new Set<string>()
+    if (preferredCategory && byCategory.has(preferredCategory)) {
+      orderedIds.push(preferredCategory)
+      seen.add(preferredCategory)
+    }
+    const sortedCats = [...categories].sort((a, b) => a.sort_order - b.sort_order)
+    for (const cat of sortedCats) {
+      if (!seen.has(cat.id) && byCategory.has(cat.id)) {
+        orderedIds.push(cat.id)
+        seen.add(cat.id)
+      }
+    }
+    for (const catId of Array.from(byCategory.keys())) {
+      if (!seen.has(catId)) orderedIds.push(catId)
+    }
+    return orderedIds.map((catId) => {
+      const cat = categoryById.get(catId)
+      const label = cat ? `${cat.icon ?? ''} ${cat.display_name}`.trim() : catId
+      const products = [...(byCategory.get(catId) ?? [])].sort((a, b) =>
+        displayName(a.display_names, a.canonical_name, language).localeCompare(
+          displayName(b.display_names, b.canonical_name, language)
+        )
+      )
+      return { id: catId, label, products }
+    })
+  }, [allProducts?.data, categories, categoryById, language, preferredCategory, trimmed])
 
   return (
     <>
@@ -84,37 +135,69 @@ export function ProductSearch({
         placeholder={effectivePlaceholder}
         className={`${fieldInputClass} mt-1`}
       />
-      <ul className="mt-3 flex flex-col gap-2">
-        {results.map((product) => {
-          const name = displayName(product.display_names, product.canonical_name, language)
-          return (
-            <li key={product.id}>
+      {trimmed ? (
+        <ul className="mt-3 flex flex-col gap-2">
+          {results.map((product) => {
+            const name = displayName(product.display_names, product.canonical_name, language)
+            return (
+              <li key={product.id}>
+                <button
+                  type="button"
+                  aria-label={name}
+                  onClick={() => onPickExisting(product)}
+                  className="flex w-full min-h-touch items-center gap-2 rounded-ui border border-ui-border dark:border-ui-dark-border px-3 text-left text-ui-text dark:text-ui-dark-text"
+                >
+                  <span aria-hidden="true">
+                    {categoryById.get(product.category)?.icon ?? ''}
+                  </span>
+                  {name}
+                </button>
+              </li>
+            )
+          })}
+          {offerNew && (
+            <li>
               <button
                 type="button"
-                aria-label={name}
-                onClick={() => onPickExisting(product)}
-                className="flex w-full min-h-touch items-center gap-2 rounded-ui border border-ui-border dark:border-ui-dark-border px-3 text-left text-ui-text dark:text-ui-dark-text"
+                onClick={() => onPickNew(trimmed)}
+                className="flex w-full min-h-touch items-center rounded-ui border border-dashed border-ui-border dark:border-ui-dark-border px-3 text-left text-ui-text dark:text-ui-dark-text"
               >
-                <span aria-hidden="true">
-                  {categoryById.get(product.category)?.icon ?? ''}
-                </span>
-                {name}
+                {effectiveNewLabel(trimmed)}
               </button>
             </li>
-          )
-        })}
-        {offerNew && (
-          <li>
-            <button
-              type="button"
-              onClick={() => onPickNew(trimmed)}
-              className="flex w-full min-h-touch items-center rounded-ui border border-dashed border-ui-border dark:border-ui-dark-border px-3 text-left text-ui-text dark:text-ui-dark-text"
-            >
-              {effectiveNewLabel(trimmed)}
-            </button>
-          </li>
-        )}
-      </ul>
+          )}
+        </ul>
+      ) : (
+        <div className="mt-3 flex flex-col gap-3">
+          {groupedAll.map((group) => (
+            <div key={group.id}>
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ui-text-secondary dark:text-ui-dark-text-secondary">
+                {group.label}
+              </p>
+              <ul className="flex flex-col gap-2">
+                {group.products.map((product) => {
+                  const name = displayName(product.display_names, product.canonical_name, language)
+                  return (
+                    <li key={product.id}>
+                      <button
+                        type="button"
+                        aria-label={name}
+                        onClick={() => onPickExisting(product)}
+                        className="flex w-full min-h-touch items-center gap-2 rounded-ui border border-ui-border dark:border-ui-dark-border px-3 text-left text-ui-text dark:text-ui-dark-text"
+                      >
+                        <span aria-hidden="true">
+                          {categoryById.get(product.category)?.icon ?? ''}
+                        </span>
+                        {name}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
     </>
   )
 }
