@@ -15,6 +15,10 @@ import type { Category } from '@/types/category'
 import type { InventoryItem } from '@/types/inventory'
 import type { ProductMaster } from '@/types/product'
 
+// Never the default the sheet fills in (10 days for the product, 5-180 for a category):
+// typing that same date changes nothing, so a fixed date fails on one day of the year.
+const CHANGED_EXPIRY = addDaysISO(3)
+
 const CATEGORIES: Category[] = [
   {
     id: 'dairy',
@@ -346,11 +350,11 @@ describe('QuickAddSheet', () => {
 
     search('milk')
     fireEvent.click(await screen.findByRole('button', { name: 'Milk' }))
-    type('Expiry', '2026-12-24')
+    type('Expiry', CHANGED_EXPIRY)
     fireEvent.click(addButton())
 
     await waitFor(() => expect(bodies).toHaveLength(1))
-    expect(bodies[0]).toMatchObject({ expiry_date: '2026-12-24' })
+    expect(bodies[0]).toMatchObject({ expiry_date: CHANGED_EXPIRY })
   })
 
   it('keeps the sheet open with an API error message', async () => {
@@ -362,14 +366,14 @@ describe('QuickAddSheet', () => {
 
     search('milk')
     fireEvent.click(await screen.findByRole('button', { name: 'Milk' }))
-    type('Expiry', '2026-12-24')
+    type('Expiry', CHANGED_EXPIRY)
     fireEvent.click(addButton())
 
     expect(
       await screen.findByText("Category required for new product 'Milk'")
     ).toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('Expiry')).toHaveValue('2026-12-24')
+    expect(screen.getByLabelText('Expiry')).toHaveValue(CHANGED_EXPIRY)
   })
 
   it('shows a friendly message when the server fails', async () => {

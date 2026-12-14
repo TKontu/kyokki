@@ -22,27 +22,27 @@ one tap on Confirm, with a tap on a line only to correct it, and no English text
 
 | ID | What | Size | Status |
 | --- | --- | --- | --- |
-| OP1 | Operator: deploy `main`, then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), the fridge scene (Q40-Q42, #206); and send one small receipt photo through Telegram (#208) | - | operator |
-| RV1 | Every line gets its best match, a same name joins by itself, and search finds Finnish names. [`items/RV1.md`](items/RV1.md) | M | ready |
-| RV2 | Review screen: matches pre-selected, uncertain ones highlighted, one Confirm. [`items/RV2.md`](items/RV2.md) | M | after RV1 |
-| RV0 | Measure matching on the real receipts, to tune it after RV1. [`items/RV0.md`](items/RV0.md) | S | ready |
-| CL8-S1 | Splitting under one of the source's old names moves that name. [`items/CL8-S1.md`](items/CL8-S1.md) | S | ready |
+| OP1 | Operator: deploy `main`, then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), the fridge scene (Q40-Q42, #206); and send one small receipt photo through Telegram (#208); split items off under an old product name and undo it (#212); confirm a receipt line whose name already exists, and search "maito" (#214); run the matching report (command in `items/RV0.md`) and send the totals | - | operator |
+| RV1 | Every line gets its best match, a same name joins by itself, and search finds Finnish names. [`items/RV1.md`](items/RV1.md) | M | merged (#214); not yet seen on the homelab |
+| RV2 | Review screen: matches pre-selected, uncertain ones highlighted, one Confirm. [`items/RV2.md`](items/RV2.md) | M | ready |
+| RV0 | Measure matching on the real receipts, to tune it after RV1. [`items/RV0.md`](items/RV0.md) | S | merged (#213); not yet seen on the homelab |
+| CL8-S1 | Splitting under one of the source's old names moves that name. [`items/CL8-S1.md`](items/CL8-S1.md) | S | merged (#212); not yet seen on the homelab |
 | FI1 | Category and product names in Finnish on review, add, products and Gone. [`items/FI1.md`](items/FI1.md) | M | after RV2 (same files) |
 | RV3 | One way to add an item, the same on Quick Add and for a missed receipt line | M | after RV2 |
 | RV4 | Tune matching from RV0's numbers (shortlist, selection prompt, catalog hint) | M | after RV0 has run on the homelab |
+| RV5 | The matching report knows the new outcomes: a same-name join, a match left untouched (not a tap), and the cook's own pick | S | after RV2, before RV4 |
 | FI2 | Errors, toasts and status messages in Finnish | M | after FI1 (same files) |
 | FI3 | A test that fails on new untranslated text, then one operator wording pass over all open "Wording pass" lists | S | after FI2 |
 
 **What is wrong today**
-- **Review asks twice (RV2).** A suggested line needs Accept (or "Accept all") and then Confirm. A new
-  line whose name already exists is only refused after Confirm (409), then needs "Use" or a rename, and
-  a second Confirm. Every row also always shows its category, re-analyse and search controls, so a line
-  that needs nothing looks like one that does.
+- **Review asks twice (RV2).** A suggested line needs Accept (or "Accept all") and then Confirm.
+  Every row also always shows its category, re-analyse and search controls, so a line that needs
+  nothing looks like one that does.
 - **Matching (RV1, RV4).** Since CL8 L1 only an exact key is selected, so a known food printed
   differently, or bought at another chain, always asks. How often, and how many proposals are wrong, is
   not measured (RV0).
-- **The product picker searches English names only (RV1).** Typing "maito" finds nothing and offers a new
-  product, which is a way duplicates are made. With nothing typed it lists nothing.
+- **The product picker (RV2)** lists nothing until something is typed, and offers "new" after comparing
+  English names only, which is a way duplicates are made. The search itself finds any name since #214.
 - **Adding differs by place (RV3).** Quick Add is search, then a second step for category, location and
   date. A missed receipt line is another form with name, category, amount and unit, and no product search.
 - **Finnish (FI1, FI2).** Category names come from the API in English only. The review row shows English
