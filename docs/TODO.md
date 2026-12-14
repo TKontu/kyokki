@@ -35,8 +35,9 @@ one tap on Confirm, with a tap on a line only to correct it, and no English text
 | FI3 | A test that fails on new untranslated text, then one operator wording pass over all open "Wording pass" lists | S | after FI2 |
 
 **What is wrong today**
-- **Review asks twice (RV2).** A suggested line needs Accept (or "Accept all") and then Confirm. Every row also always shows its category, re-analyse and search controls, so a line
-  that needs nothing looks like one that does.
+- **Review asks twice (RV2).** A suggested line needs Accept (or "Accept all") and then Confirm.
+  Every row also always shows its category, re-analyse and search controls, so a line that needs
+  nothing looks like one that does.
 - **Matching (RV1, RV4).** Since CL8 L1 only an exact key is selected, so a known food printed
   differently, or bought at another chain, always asks. How often, and how many proposals are wrong, is
   not measured (RV0).
