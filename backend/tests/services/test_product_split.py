@@ -15,7 +15,8 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.crud.product_name import learn_product_name
+from app.crud.product_master import update_product
+from app.crud.product_name import learn_product_name, product_for_name
 from app.db.seed_categories import seed_categories
 from app.models.consumption_log import ConsumptionLog
 from app.models.inventory_item import InventoryItem
@@ -24,6 +25,7 @@ from app.models.product_name import ProductName
 from app.models.product_reassignment import ProductReassignment
 from app.models.receipt import Receipt
 from app.models.store_product_alias import StoreProductAlias
+from app.schemas.product_master import ProductMasterUpdate
 from app.services.product_resolution import ProductResolution, ResolvableLine
 from app.services.product_split import (
     InvalidSplit,
@@ -242,6 +244,31 @@ async def split_stew(db: AsyncSession, kitchen: Kitchen, **kwargs: Any):
         new=NewProduct(name="Karelian stew", category="ready_meals"),
         **kwargs,
     )
+
+
+async def split_as(db: AsyncSession, kitchen: Kitchen, name: str, **kwargs: Any):
+    return await split_items(
+        db,
+        UUID(str(kitchen.pie.id)),
+        kitchen.stew_ids,
+        new=NewProduct(name=name, category="ready_meals"),
+        **kwargs,
+    )
+
+
+async def make_product(db: AsyncSession, name: str) -> ProductMaster:
+    """A product without a `product_name` row, as a direct write leaves one."""
+    product = ProductMaster(
+        canonical_name=name,
+        category="ready_meals",
+        storage_type="refrigerator",
+        default_shelf_life_days=4,
+        unit_type="count",
+        default_unit="pcs",
+    )
+    db.add(product)
+    await db.flush()
+    return product
 
 
 async def snapshot(db: AsyncSession) -> dict[str, Any]:
@@ -475,6 +502,121 @@ class TestKeysFollow:
         assert (created.source, created.manually_verified) == ("cook", True)
 
 
+class TestSplitUnderAnOldName:
+    """CL8-S1: a name the source merely answers to goes to the product split off as it."""
+
+    @pytest.mark.parametrize("move_keys", [True, False])
+    @pytest.mark.parametrize("source", ["model", "cook", "canonical"])
+    async def test_the_name_moves_and_undo_puts_it_back(
+        self,
+        db_session: AsyncSession,
+        kitchen: Kitchen,
+        source: str,
+        move_keys: bool,
+    ) -> None:
+        await learn_product_name(db_session, kitchen.pie, "Beef casserole", source)
+        await learn_product_name(db_session, kitchen.pie, "Rice pasty", "cook")
+        await db_session.commit()
+        before = await snapshot(db_session)
+
+        result = await split_as(
+            db_session, kitchen, " beef  CASSEROLE ", move_keys=move_keys
+        )
+
+        assert result.target_created is True
+        assert result.target.id != kitchen.pie.id
+        named = await product_for_name(db_session, "Beef casserole")
+        assert named is not None
+        assert named.id == result.target.id
+        after = await snapshot(db_session)
+        assert after["names"]["beef casserole"] == (result.target.id, "canonical")
+        for kept in ("karelian pie", "rice pasty"):
+            assert after["names"][kept] == before["names"][kept]
+        assert after["products"][kitchen.pie.id][0] == "Karelian pie"
+        assert ("name", "beef casserole") in {
+            (key.kind, key.value) for key in result.moved_keys
+        }
+
+        await undo_split(db_session, result.reassignment_id)
+
+        assert await snapshot(db_session) == before
+
+    async def test_a_renamed_products_first_name_can_be_split_back_out(
+        self, db_session: AsyncSession, kitchen: Kitchen
+    ) -> None:
+        pie_id = UUID(str(kitchen.pie.id))
+        await update_product(
+            db_session, pie_id, ProductMasterUpdate(canonical_name="Karelian stew")
+        )
+        before = await snapshot(db_session)
+
+        result = await split_items(
+            db_session,
+            pie_id,
+            [UUID(str(item.id)) for item in kitchen.pie_items],
+            new=NewProduct(name="Karelian pie", category="ready_meals"),
+        )
+
+        after = await snapshot(db_session)
+        assert after["names"]["karelian pie"] == (result.target.id, "canonical")
+        assert after["names"]["karelian stew"] == (pie_id, "canonical")
+
+        await undo_split(db_session, result.reassignment_id)
+
+        assert await snapshot(db_session) == before
+
+    async def test_the_moved_lines_own_model_name_is_recorded_once(
+        self, db_session: AsyncSession, kitchen: Kitchen
+    ) -> None:
+        """The split's default name is the line's generic name, which step 2 forgets."""
+        before = await snapshot(db_session)
+
+        result = await split_as(db_session, kitchen, STEW_GENERIC)
+
+        names = [key.value for key in result.moved_keys if key.kind == "name"]
+        assert names == ["karelian beef stew"]
+        after = await snapshot(db_session)
+        assert after["names"]["karelian beef stew"] == (result.target.id, "canonical")
+
+        await undo_split(db_session, result.reassignment_id)
+
+        assert await snapshot(db_session) == before
+
+    async def test_undo_leaves_the_name_with_a_created_product_that_stays(
+        self, db_session: AsyncSession, kitchen: Kitchen
+    ) -> None:
+        result = await split_as(db_session, kitchen, STEW_GENERIC)
+        target = await reload(db_session, ProductMaster, result.target.id)
+        await make_item(
+            db_session, target, bought=TODAY, keeps=6, source="calculated", line=None
+        )
+        await db_session.commit()
+
+        await undo_split(db_session, result.reassignment_id)
+
+        after = await snapshot(db_session)
+        assert after["names"]["karelian beef stew"] == (result.target.id, "canonical")
+
+    async def test_a_failure_after_the_name_moved_rolls_everything_back(
+        self,
+        db_session: AsyncSession,
+        kitchen: Kitchen,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        before = await snapshot(db_session)
+
+        async def fail(*args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("late failure")
+
+        monkeypatch.setattr(
+            "app.services.product_split.crud_reassignment.record_reassignment", fail
+        )
+        with pytest.raises(RuntimeError, match="late failure"):
+            await split_as(db_session, kitchen, STEW_GENERIC)
+
+        assert await snapshot(db_session) == before
+
+
 class TestRefusals:
     async def test_a_new_name_that_is_already_a_product_name(
         self, db_session: AsyncSession, kitchen: Kitchen
@@ -489,16 +631,36 @@ class TestRefusals:
         assert caught.value.product_id == kitchen.pie.id
         assert caught.value.name == "Karelian pie"
 
-    async def test_a_model_taught_name_counts_as_existing(
+    @pytest.mark.parametrize("source", ["model", "cook", "canonical"])
+    async def test_any_name_of_a_third_product_is_refused(
+        self, db_session: AsyncSession, kitchen: Kitchen, source: str
+    ) -> None:
+        third = await make_product(db_session, "Rye bread")
+        await learn_product_name(db_session, third, "Beef casserole", source)
+        await db_session.commit()
+        before = await snapshot(db_session)
+
+        with pytest.raises(NameExists) as caught:
+            await split_as(db_session, kitchen, "Beef casserole")
+
+        assert caught.value.product_id == third.id
+        assert await snapshot(db_session) == before
+
+    async def test_a_third_products_own_name_is_refused_behind_the_sources_row(
         self, db_session: AsyncSession, kitchen: Kitchen
     ) -> None:
-        with pytest.raises(NameExists):
-            await split_items(
-                db_session,
-                UUID(str(kitchen.pie.id)),
-                kitchen.stew_ids,
-                new=NewProduct(name=STEW_GENERIC, category="ready_meals"),
-            )
+        """A product renamed to a name the source holds has no row for it, only its
+        canonical name: the source's row hides it, and it still owns the name."""
+        third = await make_product(db_session, STEW_GENERIC)
+        await db_session.commit()
+        third_id = third.id
+        before = await snapshot(db_session)
+
+        with pytest.raises(NameExists) as caught:
+            await split_as(db_session, kitchen, STEW_GENERIC)
+
+        assert caught.value.product_id == third_id
+        assert await snapshot(db_session) == before
 
     @pytest.mark.parametrize(
         "case",

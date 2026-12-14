@@ -778,7 +778,8 @@ async def split_product(
     """Move items off this product onto an existing product or a new one (CL8).
 
     A new product is estimated, drawn and named in the background once this has answered,
-    like any other new product.
+    like any other new product. Its name may be one this product only answers to (an old
+    name or a synonym): the name then moves to it, whatever `move_keys` says.
 
     Returns:
         - 200: Split; `reassignment_id` undoes it.
@@ -786,7 +787,7 @@ async def split_product(
           product, the target is this product, an unknown category or an empty name.
         - 404: The product or the target does not exist.
         - 409 `{"code": "name_exists", "product_id": ..., "name": ...}`: the new name
-          already means a product.
+          is this product's own name, or any name of another product.
     """
     if isinstance(request.target, ExistingTarget):
         target_kwargs: dict[str, Any] = {"target_product_id": request.target.product_id}

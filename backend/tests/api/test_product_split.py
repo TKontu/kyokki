@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.product_master import ProductMaster
 from tests.services.test_product_split import (
     CHAIN,
+    STEW_GENERIC,
     STEW_LINE,
     Kitchen,
     build_kitchen,
@@ -194,6 +195,23 @@ class TestSplit:
             "product_id": str(kitchen.pie.id),
             "name": "Karelian pie",
         }
+
+    async def test_a_name_the_source_only_answers_to_is_not_a_clash(
+        self, client: AsyncClient, kitchen: Kitchen, broadcasts, estimates
+    ) -> None:
+        response = await client.post(
+            f"/api/products/{kitchen.pie.id}/split",
+            json=stew_body(
+                kitchen,
+                target={"new": {"name": STEW_GENERIC, "category": "ready_meals"}},
+            ),
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["target_created"] is True
+        assert body["target_product"]["canonical_name"] == STEW_GENERIC
+        assert body["source_product"]["canonical_name"] == "Karelian pie"
 
     @pytest.mark.parametrize("case", ["empty", "foreign", "same", "category", "name"])
     async def test_invalid(
