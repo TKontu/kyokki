@@ -355,14 +355,14 @@ async def confirm_receipt(
 ) -> ReceiptConfirmResponse:
     """Confirm reviewed receipt items: create inventory, generic products and store aliases.
 
-    Items not sent are skipped. The whole confirm is one transaction. The products it
-    created are estimated in the background, in one request, once this has answered (Q19).
+    Every item goes in as sent; items not sent are skipped. A new product's name that
+    already belongs to a product joins it. The whole confirm is one transaction. The
+    products it created are estimated in the background, in one request, once this has
+    answered (Q19).
 
     Raises:
         HTTPException 404: Receipt not found.
-        HTTPException 409: Receipt already confirmed or not read yet; or `name_exists`
-            (detail `{code, message, items}`): items name a new product by a name that
-            already belongs to one, and nothing was written (CL8).
+        HTTPException 409: Receipt already confirmed or not read yet.
         HTTPException 400: An item names an unknown product, line or category.
     """
     try:
@@ -379,16 +379,6 @@ async def confirm_receipt(
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except receipt_confirm.InvalidConfirmItem as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    except receipt_confirm.NameExists as exc:
-        # A new-product name that already belongs to a product is never joined (CL8)
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail={
-                "code": "name_exists",
-                "message": str(exc),
-                "items": [clash.as_dict() for clash in exc.clashes],
-            },
-        ) from exc
 
     # The bought things come off the shopping list (CL2) - `min_stock` decides.
     await min_stock.after_stock_increase(

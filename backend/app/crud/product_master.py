@@ -49,7 +49,8 @@ async def get_products(
 
     Args:
         db: Database session.
-        search: Optional search string to filter by canonical_name.
+        search: Optional text to find, ignoring case, in any of a product's names: the
+            canonical name, the learned names and the display names.
         emoji_match: Optional `emoji_match` filter (Q18 build), e.g. "proposed" for the
             review list.
 
@@ -58,10 +59,25 @@ async def get_products(
     """
     query = select(ProductMaster)
 
+    search = (search or "").strip()
     if search:
+        pattern = f"%{_escape_ilike(search)}%"
+        # Learned names are stored as lookup keys (casefolded, single spaces)
+        key_pattern = f"%{_escape_ilike(normalize_product_name(search))}%"
+        # Subqueries rather than joins, so a product with several hits is listed once
         query = query.where(
-            ProductMaster.canonical_name.ilike(
-                f"%{_escape_ilike(search)}%", escape="\\"
+            or_(
+                ProductMaster.canonical_name.ilike(pattern, escape="\\"),
+                ProductMaster.id.in_(
+                    select(ProductName.product_master_id).where(
+                        ProductName.name.like(key_pattern, escape="\\")
+                    )
+                ),
+                ProductMaster.id.in_(
+                    select(ProductDisplayName.product_master_id).where(
+                        ProductDisplayName.name.ilike(pattern, escape="\\")
+                    )
+                ),
             )
         )
     if emoji_match:

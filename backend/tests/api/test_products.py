@@ -9,7 +9,9 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.inventory_item import InventoryItem
+from app.models.product_display_name import ProductDisplayName
 from app.models.product_master import ProductMaster
+from app.models.product_name import ProductName
 from app.models.store_product_alias import StoreProductAlias
 
 
@@ -137,6 +139,48 @@ class TestListProducts:
         assert response.status_code == 200
         names = [p["canonical_name"] for p in response.json()]
         assert names == ["100% Juice"]
+
+    async def test_search_finds_a_product_by_any_of_its_names(
+        self, client: AsyncClient, seeded_db: AsyncSession
+    ) -> None:
+        """RV1: canonical, learned and display names, ignoring case, each product once."""
+        for name in ("Milk", "Bread"):
+            created = await client.post(
+                "/api/products",
+                json={
+                    "canonical_name": name,
+                    "category": "dairy",
+                    "storage_type": "refrigerator",
+                    "default_shelf_life_days": 7,
+                    "unit_type": "volume",
+                    "default_unit": "dl",
+                },
+            )
+            if name == "Milk":
+                milk_id = UUID(created.json()["id"])
+        seeded_db.add_all(
+            [
+                ProductDisplayName(
+                    product_master_id=milk_id,
+                    language="fi",
+                    name="Täysmaito",
+                    source="cook",
+                ),
+                ProductName(
+                    product_master_id=milk_id, name="whole milk", source="cook"
+                ),
+                ProductName(
+                    product_master_id=milk_id, name="maitojuoma", source="model"
+                ),
+            ]
+        )
+        await seeded_db.commit()
+
+        # "milk" and "maito" each match two of its names
+        for term in ("milk", "maito", "TÄYS", "Whole  Milk ", "juoma"):
+            response = await client.get("/api/products", params={"search": term})
+            names = [p["canonical_name"] for p in response.json()]
+            assert names == ["Milk"], term
 
 
 class TestGetProduct:

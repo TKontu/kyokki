@@ -58,7 +58,8 @@ SuggestionReason = Literal[
 
 
 class SuggestionOut(BaseModel):
-    """A product offered for a line that has no exact key (CL8); the cook accepts it."""
+    """The best match for a line that has no exact key (CL8): uncertain, so the review row
+    pre-selects and highlights it (RV1)."""
 
     product_id: UUID
     product_name: str
@@ -154,6 +155,23 @@ def served_identity(line: dict[str, Any]) -> ServedIdentity:
     )
 
 
+def served_generic_name(line: dict[str, Any]) -> str | None:
+    """The line's generic name, unless selection rejected it and named nothing better.
+
+    The name is then still the rejected product's, and a same name joins by itself (RV1):
+    serving it would stock KARJALANPAISTI on Karelian pie after all. Without it the row
+    and confirm both fall back to the printed name.
+    """
+    resolution = line.get("resolution")
+    if (
+        isinstance(resolution, dict)
+        and resolution.get("rejected_product_id")
+        and not resolution.get("corrected_generic")
+    ):
+        return None
+    return line.get("generic_name")
+
+
 def _suggestion_out(raw: dict[str, Any] | None) -> SuggestionOut | None:
     if not raw:
         return None
@@ -183,14 +201,19 @@ class ExtractedItem(BaseModel):
     name: str = Field(..., description="Product name as printed")
     price: float | None = Field(None, description="The line total as printed (Q39)")
     generic_name: str | None = Field(
-        None, description="Brand-free generic name suggested for a new product"
+        None,
+        description=(
+            "Brand-free generic name suggested for a new product. Null when the only one "
+            "read is a product's that selection rejected for this line; use `name` then"
+        ),
     )
     quantity: float = Field(..., description="Amount in `unit`")
     unit: Literal["dl", "tsp", "tbsp", "g", "pcs"] = Field(
         ..., description="Canonical unit"
     )
     product_id: UUID | None = Field(
-        None, description="Matched product; set only for an exact key (CL8)"
+        None,
+        description="The certain match; set only for an exact key (CL8)",
     )
     product_name: str | None = Field(
         None, description="Matched product's canonical name"
@@ -198,8 +221,8 @@ class ExtractedItem(BaseModel):
     suggestion: SuggestionOut | None = Field(
         None,
         description=(
-            "A product offered for the cook to accept, when the line has no exact key "
-            "(CL8). Never set together with `product_id`"
+            "The uncertain match, when the line has no exact key (CL8): pre-select it and "
+            "highlight the row (RV1). Never set together with `product_id`"
         ),
     )
     match_score: float | None = Field(None, description="0-100")
@@ -364,7 +387,7 @@ def items_from_structured(structured: dict[str, Any] | None) -> list[ExtractedIt
                 printed_quantity, printed_unit = quantity, unit
                 quantity, unit = grams, "g"
         category = line.get("category")
-        # A suggestion's storage is not this line's until the cook accepts it (CL8).
+        # A suggestion's storage is not this line's until it is confirmed (CL8).
         keyed_storage = line.get("product_storage_type") if served.product_id else None
         storage = keyed_storage or storage_type_for_category(category)
         if storage not in ("refrigerator", "freezer", "pantry"):
@@ -375,7 +398,7 @@ def items_from_structured(structured: dict[str, Any] | None) -> list[ExtractedIt
                 index=index,
                 name=line["name"],
                 price=float(price) if isinstance(price, int | float) else None,
-                generic_name=line.get("generic_name"),
+                generic_name=served_generic_name(line),
                 quantity=quantity,
                 unit=unit,
                 product_id=UUID(served.product_id) if served.product_id else None,
@@ -528,12 +551,16 @@ class ReceiptSummary(BaseModel):
 class ConfirmedItemCreate(BaseModel):
     """One reviewed receipt item to add to inventory.
 
-    Give ``product_id`` for an existing product. Otherwise a **new** product is created:
-    ``name`` and ``category`` default to the receipt line's generic name and category, and a
-    name that already belongs to a product answers 409 ``name_exists`` instead of joining it
-    (CL8). An item with no receipt line (a hand-added item) is a typed name, like quick
-    add, and joins the product that name belongs to. ``index`` names the receipt line,
-    so its printed name is learned as an alias.
+    Three ways to say what it is (RV1):
+
+    - a certain match kept, or a product the cook picked: ``product_id`` alone;
+    - the served ``suggestion`` left alone: ``product_id`` and ``untouched_suggestion``;
+    - a new product: ``name`` and ``category``, which default to the receipt line's generic
+      name and category. A name that already belongs to a product (its canonical name or one
+      the cook taught) joins that product instead.
+
+    ``line_id`` or ``index`` names the receipt line, so its printed name is learned as an
+    alias.
     """
 
     index: int | None = Field(
@@ -552,7 +579,17 @@ class ConfirmedItemCreate(BaseModel):
     accepted_suggestion: bool = Field(
         False,
         description=(
-            "The product is the line's served suggestion, which the cook accepted (CL8)"
+            "The product is the line's served suggestion, which the cook accepted with a "
+            "tap (CL8). Kept for older clients; `untouched_suggestion` wins over it"
+        ),
+    )
+    untouched_suggestion: bool = Field(
+        False,
+        description=(
+            "Sent with `product_id`: the uncertain match the screen pre-selected, which "
+            "the cook left alone. It is stocked, but its printed name is verified only "
+            "once confirmed untouched on a second receipt (RV1). Leave it out for a "
+            "product the cook picked, even when that is the suggested one"
         ),
     )
     name: str | None = Field(
