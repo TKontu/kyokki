@@ -18,17 +18,18 @@
 ### Phase 1 - The system works well
 
 Phase 1 is done when, on the iPad in Finnish, a normal weekly receipt of known foods is confirmed with
-one tap on Confirm plus one tap per line that really needs a decision, and no English text is seen.
+one tap on Confirm, with a tap on a line only to correct it, and no English text is seen.
 
 | ID | What | Size | Status |
 | --- | --- | --- | --- |
-| OP1 | Operator: merge #209 and #208, deploy `main`, then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), suggestions and rename (#205, #207), the fridge scene (Q40-Q42, #206) | - | operator |
-| RV0 | Measure review effort and matching on the real receipts, so RV1 fixes what is actually wrong. [`items/RV0.md`](items/RV0.md) | S | ready |
-| FI1 | Category and product names in Finnish on review, add, products and Gone. [`items/FI1.md`](items/FI1.md) | M | ready |
+| OP1 | Operator: deploy `main`, then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), the fridge scene (Q40-Q42, #206); and send one small receipt photo through Telegram (#208) | - | operator |
+| RV1 | Every line gets its best match, a same name joins by itself, and search finds Finnish names. [`items/RV1.md`](items/RV1.md) | M | ready |
+| RV2 | Review screen: matches pre-selected, uncertain ones highlighted, one Confirm. [`items/RV2.md`](items/RV2.md) | M | after RV1 |
+| RV0 | Measure matching on the real receipts, to tune it after RV1. [`items/RV0.md`](items/RV0.md) | S | ready |
 | CL8-S1 | Splitting under one of the source's old names moves that name. [`items/CL8-S1.md`](items/CL8-S1.md) | S | ready |
-| RV1 | Matching: fewer wrong and missing matches, fewer lines that ask | M | blocked: RV0, ruling D1 |
-| RV2 | Review screen: one decision per line, one Confirm | M | blocked: D1, D2; after FI1 (same files) |
+| FI1 | Category and product names in Finnish on review, add, products and Gone. [`items/FI1.md`](items/FI1.md) | M | after RV2 (same files) |
 | RV3 | One way to add an item, the same on Quick Add and for a missed receipt line | M | after RV2 |
+| RV4 | Tune matching from RV0's numbers (shortlist, selection prompt, catalog hint) | M | after RV0 has run on the homelab |
 | FI2 | Errors, toasts and status messages in Finnish | M | after FI1 (same files) |
 | FI3 | A test that fails on new untranslated text, then one operator wording pass over all open "Wording pass" lists | S | after FI2 |
 
@@ -36,11 +37,12 @@ one tap on Confirm plus one tap per line that really needs a decision, and no En
 - **Review asks twice (RV2).** A suggested line needs Accept (or "Accept all") and then Confirm. A new
   line whose name already exists is only refused after Confirm (409), then needs "Use" or a rename, and
   a second Confirm. Every row also always shows its category, re-analyse and search controls, so a line
-  that needs nothing looks like one that does. Direction: split the list into "check these" and "ready"
-  (folded), show the name clash on the row before Confirm, and open a row's controls only on a tap.
-- **Matching (RV1).** Since CL8 L1 only an exact key joins, so a known food printed differently, or
-  bought at another chain, always asks. How many lines that is, and how many suggestions are wrong, is
-  not measured; RV0 comes first. The rule against near-miss joins stays.
+  that needs nothing looks like one that does.
+- **Matching (RV1, RV4).** Since CL8 L1 only an exact key is selected, so a known food printed
+  differently, or bought at another chain, always asks. How often, and how many proposals are wrong, is
+  not measured (RV0).
+- **The product picker searches English names only (RV1).** Typing "maito" finds nothing and offers a new
+  product, which is a way duplicates are made. With nothing typed it lists nothing.
 - **Adding differs by place (RV3).** Quick Add is search, then a second step for category, location and
   date. A missed receipt line is another form with name, category, amount and unit, and no product search.
 - **Finnish (FI1, FI2).** Category names come from the API in English only. The review row shows English
@@ -48,13 +50,11 @@ one tap on Confirm plus one tap per line that really needs a decision, and no En
   English, in about 20 places. Failed-action labels ("Consume", "Bought"), two stock toasts ("Could not
   update ...") and the crash screens are hardcoded English.
 
-**Rulings needed (operator)**
-- **D1 - which suggestions may be pre-selected?** Today none (ruling of 2026-10-07). Recommended:
-  pre-select a line only when a cook already confirmed the same printed text: an alias at this chain
-  that is not yet verified, or a verified one from another chain. Confirm then approves it. A product
-  picked by the model keeps its own tap: that is how the stew joined the pies.
-- **D2 - a new line whose name already exists (Q43, #209).** Recommended: keep the rule that nothing
-  joins silently, but show "Use X" or rename on the row when the receipt opens, so Confirm is not refused.
+**Ruled (operator, 2026-12-14)**, recorded in `PRODUCT_IDENTITY_SPEC.md`, "Rulings (2026-12-14)":
+- **D1:** the system pre-selects its best match for every line and highlights the uncertain ones. The
+  cook reviews; Confirm puts everything in as shown.
+- **D2 (Q43):** a name that already exists joins that product by itself, with no question.
+- Every product in the database can be picked on a line.
 
 ### Phase 2 - Expand
 
@@ -2876,34 +2876,8 @@ row is operator-gated: no code before the ruling is written into the spec. Prove
 receipt re-sent as a screenshot (Lidl's export quality is with their support); reading it is not
 what fails here.
 
-- [ ] **Q43 (M) A `new` name that already exists: merge onto that product, or keep the 409?**
-  The choice to record: **(A)** join the product that owns the name - the stock lands there,
-  answering 200; or **(B)** keep the 409 and the "use it, or rename" prompt. Rule it in
-  `PRODUCT_IDENTITY_SPEC.md` (Rulings and the confirm-contract paragraph) before any code.
-  If (A) is ruled, the change belongs in `services/receipt_confirm.py` (the `clashes()` check) and
-  the lookup it already uses (`product_identity.decide_name` → `crud/product_name.product_for_name`
-  with `trust_model=False`, H51/Q13), not in the endpoint. The ruling must also settle provenance:
-  a join nobody tapped must not be stored as a cook-verified alias
-  (`store_product_alias.manually_verified`, the P5 defect), and `inventory_item.join_source` has no
-  value for an automatic join - it is written on every confirm (`receipt_confirm._join`) but never
-  read.
-  Reproduce first with a **receipt-line** item - one carrying `index` or `line_id`, which is what
-  the review screen sends for a line; a hand-added item with neither joins the product (200) and
-  cannot show the 409:
-  - a line whose `new` name equals another product's **canonical** name → 409 today
-    (`tests/services/test_receipt_confirm.py` already has the case);
-  - a line whose `new` name equals another product's **cook** `product_name` → 409 today;
-  - a **verified alias** is not an existing key under the written contract (K1 is scoped to a
-    printed name for one chain) and `product_for_name` never reads `store_product_alias`, so such
-    a line silently creates a duplicate - a gap, not a breach; the ruling should say whether (A)
-    covers it.
-  Rule out the other sources of a 409 while reproducing: `uq_product_name_name` and
-  `uq_product_master_canonical_name_lower` both map to `Record already exists.`; the split sheet's
-  `name_exists` (the low item above) is a different endpoint and not reachable from confirm.
-  Acceptance: the ruled behaviour is covered in `tests/services/test_receipt_confirm.py` and
-  `tests/api/test_receipt_confirm.py`; a repeat confirm still answers `409 Receipt already
-  confirmed`; the hand-added join above still works; and CL8's no-near-miss rule holds -
-  "Karjalan paisti" never resolves to "Karelian pie" (`docs/PRODUCT_IDENTITY_SPEC.md`).
+- [x] **Q43, ruled 2026-12-14: (A) join the product that owns the name.** No 409 and no question. Built
+  in **RV1** ([`items/RV1.md`](items/RV1.md)), which carries the reproduction and the provenance rules.
 
 ---
 
@@ -3154,6 +3128,10 @@ Scope = the MVP increment plan above, waves 1–6. Nothing from "Post-MVP fronti
 **Price tracking deferred** — Not core to food waste problem. Parsers extract product names and quantities only. Price/cost analytics added in future version.
 
 **Recipes are native, not Mealie, and not the agent track (2026-10-18)** — Own tables and iPad screens (`docs/recipes_TODO.md`); the agent calls the same endpoints. Ingredients link to products by exact key only; substitutions are confirmed per recipe ingredient and never join products.
+
+**The best match is pre-selected, and Confirm is the approval (2026-12-14)** — Amends the CL8 rulings of 2026-10-07 (unticked suggestions, the `name_exists` 409). Uncertain matches are highlighted instead of needing a tap each. A wrong one is corrected on the row before Confirm, or split afterwards.
+
+**The planner may merge (operator, 2026-12-14)** — Every PR, with `gh pr merge`, once it is reviewed at its current head and CI is green.
 
 **Small images are enlarged before OCR** — an image whose shorter side is below
 `MINERU_UPSCALE_BELOW_WIDTH` (1000 px) is enlarged 1.25-3x before MinerU and before the vision

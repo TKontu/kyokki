@@ -23,5 +23,5 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
 - **Acceptance:** tests over built receipts cover every outcome above, an old-format receipt and a deleted
   item; the script issues no writes; it reads receipts in bounded batches.
 - **Verification:** `bash scripts/gate.sh backend`.
-- **Seen:** the operator runs it on the homelab after deploy. The totals go into RV1's item. Printed
+- **Seen:** the operator runs it on the homelab after deploy. The totals go into RV4. Printed
   receipt names are household data: keep the full output out of the repo and the PR.

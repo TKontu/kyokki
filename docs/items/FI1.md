@@ -14,14 +14,13 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
 - **In scope:**
   - one frontend helper that gives a category's name by id in the chosen language, falling back to
     `display_name` for an unknown id, used on every screen above;
-  - display names for the matched product, the suggestion and the `name_exists` product in the receipt
-    responses, read at response time and not stored on the line;
-  - the review row and its messages, the receipt audit view, the fridge area's spoken item names, and
+  - display names for the matched and the suggested product in the receipt responses, read at response time and not stored on the line;
+  - the review row (as rebuilt by RV2) and its messages, the receipt audit view, the fridge area's spoken item names, and
     the product-saved toast show display names.
 - **Non-goals:** error messages and toasts in general (FI2), a category migration, translating the name
   of a product that does not exist yet, receipt text. Display names never become matching keys.
 - **Acceptance:** rendered in Finnish, tests show Finnish category names on each screen and the Finnish
-  product name on matched, suggested and clashing rows; a product with no Finnish name falls back to its
+  product name on certain and uncertain rows; a product with no Finnish name falls back to its
   canonical name; picking or accepting a product still sends the same request as today; loading display
   names adds a fixed number of queries per receipt.
 - **Shared resources:** this lane owns `frontend/lib/i18n` for the round.

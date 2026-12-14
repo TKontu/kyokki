@@ -1,6 +1,8 @@
 # Product identity: exact keys only, and every join undoable (CL8)
 
 Status: **design; decisions 1, 2, 3, 6 ruled 2026-10-07; 4, 5 built at the recommended defaults (#198)**. Extends `PRODUCT_RESOLUTION_SPEC.md`.
+**Amended 2026-12-14: see "Rulings (2026-12-14)" at the end. It overrides "Suggestions only", "Confirm
+contract" and "Review row" below.**
 Base read: `d30cfa3`.
 
 ## Why
@@ -136,3 +138,32 @@ un-merge round trip; the next receipt resolves the printed name to the split tar
 3. Rename **asks** whether to keep the old name as a synonym.
 6. The extraction catalog block **stays as a hint**; the generic name it yields never decides the product.
 4, 5 (split): as built in #198 - report `observations_left`, no automatic reset; no min-stock copy.
+
+## Rulings (2026-12-14)
+
+Operator: "User should review the matches, the system should match best possible. Uncertain matches
+should be highlighted. If user accepts, all matches should go in as defined. Use X should automatch when
+same name exists, no confirmation. All existing items in product database should be
+pre-selected/selectable."
+
+1. **The best match is pre-selected on every line.** An exact key (K1-K4) is *certain*. What was a
+   suggestion is now pre-selected too, as *uncertain*, and the row is highlighted. This replaces ruling 1
+   of 2026-10-07 and the part of ruling 2 that asked for a tap.
+2. **Confirm is the approval.** Every line goes in as the screen shows it. There is no Accept per line.
+3. **A same name joins by itself.** A new-product name equal (normalised) to a `canonical` or `cook`
+   product name joins that product; there is no 409 `name_exists` on confirm. A name only the model taught
+   is still not a key.
+4. **Every product is selectable** on a line, found by any of its names in any language.
+
+**What stays from CL8:** string similarity alone never selects a product; it only builds the model's
+shortlist. A proposal that selection rejected against the printed text is not pre-selected. Every join
+records its source and can be split.
+
+**Learning (planner default, the operator may change it).** Confirming a highlighted match without
+touching it stocks the item, but does not teach the printed name as the cook's verified word: one missed
+row would otherwise become a silent key for good, as the stew did (P5). The next receipt pre-selects it
+again, still highlighted. A product the cook picks on the row is verified at once, and so is an untouched
+match confirmed on a second receipt.
+
+**Accepted risk.** A wrong match nobody notices is now stocked. The highlight, the printed line beside the
+match, and the split are what guard against it.

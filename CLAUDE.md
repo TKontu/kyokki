@@ -159,8 +159,9 @@ worked example in `examples/one-round.md`. Where those files say `AGENTS.md`, th
   wire it. Loops over large inputs bound their batch and transaction size, or record the gap.
 - **Shared resources.** At most one migration lane per round (it owns the `tests/db/` only-head and
   table-count tests) and one lane owning `frontend/lib/i18n`. Local GPU or model work needs a `gq` lease.
-- **Merging.** The operator merges every PR; agents never do. A `/pr-verdict` is advisory and may be
-  posted as a PR comment. Review lenses follow the model routing table above.
+- **Merging.** The planner may merge any PR (operator, 2026-12-14) with `gh pr merge`, once it is reviewed
+  at its current head and CI is green. Executors never merge their own work. A `/pr-verdict` is advisory
+  and may be posted as a PR comment. Review lenses follow the model routing table above.
 
 ## Pull requests
 

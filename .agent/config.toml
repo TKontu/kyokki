@@ -13,4 +13,5 @@ touches the dev database. Tests marked requires_mineru, requires_vllm or require
 One stage: bash scripts/gate.sh backend | cli | frontend"""
 
 [policy]
-merge_authority = "the operator merges every PR; planner and executors never merge (raw gh pr merge is denied)"
+merge_authority = """planner, for every PR (operator, 2026-12-14): gh pr merge --merge --match-head-commit <reviewed
+head>, after review and green CI. Executors never merge"""
