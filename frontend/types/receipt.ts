@@ -170,8 +170,8 @@ export interface ConfirmedItemCreate {
   index?: number | null // Receipt line by position
   line_id?: string | null // Receipt line by identity; wins over index
   product_id?: string | null
-  // product_id is the line's suggestion, accepted by the cook (CL8 L1); default false
-  accepted_suggestion?: boolean
+  // product_id is the line's pre-selected suggestion, left alone by the cook (RV1/RV2)
+  untouched_suggestion?: boolean
   name?: string | null
   category?: string | null
   quantity: number
@@ -184,26 +184,6 @@ export interface ConfirmedItemCreate {
 export interface ReceiptConfirmRequest {
   items: ConfirmedItemCreate[] // Lines not sent are skipped
   non_food_indexes?: number[] // Lines the cook says are not food; remembered (Q1)
-}
-
-/** One confirm item whose new-product name already names a product (CL8 L1). */
-export interface NameExistsItem {
-  position: number // Place in the request's items array
-  line_id: string | null
-  index: number | null
-  name: string
-  product_id: string
-  product_name: string
-}
-
-/**
- * The 409 `name_exists` body of `POST /api/receipts/{id}/confirm` (`detail`): nothing was
- * written; every clashing item is listed. Send each again with `product_id` or a new name.
- */
-export interface ConfirmNameExistsDetail {
-  code: 'name_exists'
-  message: string
-  items: NameExistsItem[]
 }
 
 export interface ReceiptConfirmResponse {

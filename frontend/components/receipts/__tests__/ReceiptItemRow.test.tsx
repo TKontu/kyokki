@@ -13,6 +13,7 @@ import {
   ReceiptItemRow,
   canInclude,
   chosenProductId,
+  isUntouchedSuggestion,
   type ReviewRow,
 } from '../ReceiptItemRow'
 import type { Category } from '@/types/category'
@@ -144,6 +145,10 @@ describe('printed line (Q39)', () => {
   it('never lets the generic name field replace the printed line', () => {
     renderRow({ row: row({ name: 'Something the cook typed' }) })
 
+    expect(screen.getByText('New: Something the cook typed')).toBeInTheDocument()
+    expect(screen.getByText('PESTO JA CASHEW')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
     expect(screen.getByLabelText('Product name')).toHaveValue('Something the cook typed')
     expect(screen.getByText('PESTO JA CASHEW')).toBeInTheDocument()
   })
@@ -155,20 +160,26 @@ describe('printed line (Q39)', () => {
     // The printed receipt line, its store name and its amounts are data, never translated -
     // only the app's own chrome around them changes.
     expect(screen.getByText('PESTO JA CASHEW · 2.49')).toBeInTheDocument()
+    expect(screen.getByText('Uusi: Dip')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
     expect(screen.getByLabelText('Tuotteen nimi')).toBeInTheDocument()
     window.localStorage.clear()
   })
 })
 
 describe('re-analyse (Q38)', () => {
+  const openRow = () => fireEvent.click(screen.getByRole('button', { expanded: false }))
+
   it('offers no re-analyse control for a line with no stable id', () => {
     renderRow({ item: item({ line_id: null }) })
+    openRow()
 
     expect(screen.queryByRole('button', { name: 'Re-analyse' })).not.toBeInTheDocument()
   })
 
   it('reveals the hint field only once opened', () => {
     renderRow()
+    openRow()
 
     expect(screen.queryByPlaceholderText(/what is it/i)).not.toBeInTheDocument()
 
@@ -186,6 +197,7 @@ describe('re-analyse (Q38)', () => {
       })
     )
     const { onReanalysed } = renderRow()
+    openRow()
 
     fireEvent.click(screen.getByRole('button', { name: 'Re-analyse' }))
     fireEvent.change(screen.getByPlaceholderText(/what is it/i), {
@@ -206,6 +218,7 @@ describe('re-analyse (Q38)', () => {
     )
     const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false)
     const { onReanalysed } = renderRow({ dirty: true })
+    openRow()
 
     fireEvent.click(screen.getByRole('button', { name: 'Re-analyse' }))
     fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
@@ -225,6 +238,7 @@ describe('re-analyse (Q38)', () => {
     )
     const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true)
     const { onReanalysed, rerenderWith } = renderRow({ dirty: false })
+    openRow()
 
     // Clicked while the row was clean: a closure over `dirty` at click time would
     // never ask, however the row changes afterwards.
@@ -248,6 +262,7 @@ describe('re-analyse (Q38)', () => {
       )
     )
     const { onReanalysed } = renderRow()
+    openRow()
 
     fireEvent.click(screen.getByRole('button', { name: 'Re-analyse' }))
     fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
@@ -267,15 +282,19 @@ describe('display language (Post-MVP frontier item 13, phase 3)', () => {
     window.localStorage.clear()
   })
 
-  it('shows the matched row chrome in Finnish', () => {
+  it('shows the matched row chrome in Finnish once expanded', () => {
     renderRow({ item: item({ product_id: 'p1', product_name: 'Cashew nuts' }) })
 
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
     expect(screen.getByRole('button', { name: 'Muuta: Cashew nuts' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ei tämä: uusi tuote' })).toBeInTheDocument()
   })
 
-  it('shows the unmatched row chrome in Finnish', () => {
+  it('shows the unmatched row chrome in Finnish once expanded', () => {
     renderRow()
 
+    expect(screen.getByText('Uusi: Dip')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
     expect(screen.getByLabelText('Tuotteen nimi')).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Etsi tuote: PESTO JA CASHEW' })
@@ -285,6 +304,7 @@ describe('display language (Post-MVP frontier item 13, phase 3)', () => {
   it('shows the re-analyse control in Finnish', () => {
     renderRow()
 
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
     fireEvent.click(screen.getByRole('button', { name: 'Analysoi uudelleen' }))
 
     expect(screen.getByPlaceholderText('Mikä tämä on? esim. cashewpähkinät')).toBeInTheDocument()
@@ -298,7 +318,7 @@ describe('display language (Post-MVP frontier item 13, phase 3)', () => {
   })
 })
 
-describe('suggested rows (CL8 L1)', () => {
+describe('pre-selected uncertain rows and compact layout (RV2)', () => {
   const suggested = (overrides: Partial<ExtractedItem> = {}) =>
     item({
       generic_name: 'Karelian stew',
@@ -310,15 +330,17 @@ describe('suggested rows (CL8 L1)', () => {
       ...overrides,
     })
 
-  it('starts as a new product and shows the suggestion with its reason', () => {
+  it('pre-selects the suggested product, highlights it with a non-colour badge, printed line and reason', () => {
     renderRow({ item: suggested(), row: row({ name: 'Karelian stew' }) })
 
-    expect(screen.getByText('New: Karelian stew')).toBeInTheDocument()
-    expect(screen.getByLabelText('Product name')).toHaveValue('Karelian stew')
-    expect(screen.getByLabelText('Category')).toBeInTheDocument()
-    expect(screen.getByText('Suggested: Karelian pie')).toBeInTheDocument()
+    expect(screen.getByText('→ Karelian pie')).toBeInTheDocument()
+    expect(screen.getByText('Check')).toBeInTheDocument()
     expect(screen.getByText('picked by the model')).toBeInTheDocument()
-    expect(screen.queryByText('→ Karelian pie')).not.toBeInTheDocument()
+    expect(screen.getByText('PESTO JA CASHEW')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Accept/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Suggested:/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Product name')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Category')).not.toBeInTheDocument()
   })
 
   it.each([
@@ -338,59 +360,57 @@ describe('suggested rows (CL8 L1)', () => {
     expect(screen.getByText(text)).toBeInTheDocument()
   })
 
-  it('Accept switches the row to the suggested product, marked accepted', () => {
+  it('treats a suggestion as the chosen product and marks it untouched until the cook picks', () => {
+    const suggestedItem = suggested()
+    const untouched = row({ name: '', category: '' })
+
+    expect(chosenProductId(suggestedItem, untouched)).toBe('p-pie')
+    expect(isUntouchedSuggestion(suggestedItem, untouched)).toBe(true)
+    expect(canInclude(suggestedItem, untouched)).toBe(true)
+
+    // Picking the same product explicitly clears untouched_suggestion
+    const repicked = row({ productId: 'p-pie', productName: 'Karelian pie' })
+    expect(chosenProductId(suggestedItem, repicked)).toBe('p-pie')
+    expect(isUntouchedSuggestion(suggestedItem, repicked)).toBe(false)
+
+    // Detaching to a new product clears both productId and untouched_suggestion
+    const detached = row({ productId: null, productName: null })
+    expect(chosenProductId(suggestedItem, detached)).toBeNull()
+    expect(isUntouchedSuggestion(suggestedItem, detached)).toBe(false)
+  })
+
+  it('tapping an uncertain row opens change product, not this: new product, and re-analyse', () => {
+    server.use(http.get(`${API_URL}/products`, () => HttpResponse.json([])))
     const { onChange } = renderRow({ item: suggested() })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Accept Karelian pie' }))
+    expect(screen.queryByRole('button', { name: 'Not this: new product' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
 
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        productId: 'p-pie',
-        productName: 'Karelian pie',
-        acceptedSuggestion: true,
-      })
-    )
+    expect(screen.getByRole('button', { name: 'Change Karelian pie' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Not this: new product' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Re-analyse' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Not this: new product' }))
+    expect(onChange).toHaveBeenCalledWith({ productId: null, productName: null })
   })
 
-  it('an accepted row reads like a matched row, and undo returns it to new', () => {
-    const { onChange } = renderRow({
-      item: suggested(),
-      row: row({
-        name: 'Karelian stew',
-        productId: 'p-pie',
-        productName: 'Karelian pie',
-        acceptedSuggestion: true,
-      }),
-    })
+  it('shows a new product row with "New: <name>" and its category, with controls hidden until tapped', () => {
+    renderRow({ item: item({ generic_name: 'Dip', suggested_category: 'dairy' }), row: row({ name: 'Dip', category: 'dairy' }) })
 
-    expect(screen.getByText('→ Karelian pie')).toBeInTheDocument()
+    expect(screen.getByText('New: Dip')).toBeInTheDocument()
+    expect(screen.getByText(/Dairy & Eggs/)).toBeInTheDocument()
     expect(screen.queryByLabelText('Product name')).not.toBeInTheDocument()
-    expect(screen.queryByText('Suggested: Karelian pie')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Category')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Re-analyse' })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Undo accepting Karelian pie' }))
-
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ productId: null, acceptedSuggestion: false })
-    )
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(screen.getByLabelText('Product name')).toHaveValue('Dip')
+    expect(screen.getByLabelText('Category')).toHaveValue('dairy')
+    expect(screen.getByRole('button', { name: 'Find a product for PESTO JA CASHEW' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Re-analyse' })).toBeInTheDocument()
   })
 
-  it('Search opens the product search', () => {
-    renderRow({ item: suggested() })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Search a product for PESTO JA CASHEW' }))
-
-    expect(document.getElementById('row-0-search')).toBeInTheDocument()
-  })
-
-  it('a suggestion alone is not a chosen product', () => {
-    const suggestedItem = suggested()
-    const plain = row({ name: '', category: '' })
-
-    expect(chosenProductId(suggestedItem, plain)).toBeNull()
-    expect(canInclude(suggestedItem, plain)).toBe(false)
-  })
-
-  it('a keyed row is unchanged: no suggestion, no Accept', () => {
+  it('a certain keyed row is compact until tapped, with no Check badge or Accept button', () => {
     renderRow({
       item: item({
         product_id: 'p1',
@@ -402,50 +422,22 @@ describe('suggested rows (CL8 L1)', () => {
 
     expect(screen.getByText('→ Cashew nuts')).toBeInTheDocument()
     expect(screen.getByText('known')).toBeInTheDocument()
-    expect(screen.queryByText(/^Suggested:/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Check')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Accept/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change Cashew nuts' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(screen.getByRole('button', { name: 'Change Cashew nuts' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Not this: new product' })).toBeInTheDocument()
   })
 
-  it('shows the suggestion in Finnish', () => {
+  it('shows the uncertain badge in Finnish', () => {
     window.localStorage.setItem('kyokki.language', 'fi')
     renderRow({ item: suggested() })
 
-    expect(screen.getByText('Ehdotus: Karelian pie')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Hyväksy Karelian pie' })).toBeInTheDocument()
+    expect(screen.getByText('→ Karelian pie')).toBeInTheDocument()
+    expect(screen.getByText('Tarkista')).toBeInTheDocument()
+    expect(screen.getByText('mallin valitsema')).toBeInTheDocument()
     window.localStorage.clear()
-  })
-})
-
-describe('name already exists (CL8 L1)', () => {
-  const clashing = () =>
-    row({
-      name: 'Karelian pie',
-      nameExists: { productId: 'p-pie', productName: 'Karelian pie' },
-    })
-
-  it('marks the row and offers to use the existing product', () => {
-    const { onChange } = renderRow({ row: clashing() })
-
-    expect(screen.getByText(/Karelian pie already exists/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Use Karelian pie' }))
-
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        productId: 'p-pie',
-        productName: 'Karelian pie',
-        acceptedSuggestion: false,
-        nameExists: null,
-      })
-    )
-  })
-
-  it('editing the name clears the mark', () => {
-    const { onChange } = renderRow({ row: clashing() })
-
-    fireEvent.change(screen.getByLabelText('Product name'), {
-      target: { value: 'Karelian stew' },
-    })
-
-    expect(onChange).toHaveBeenCalledWith({ name: 'Karelian stew', nameExists: null })
   })
 })

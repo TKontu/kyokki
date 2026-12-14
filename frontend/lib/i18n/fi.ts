@@ -372,7 +372,6 @@ export const fi: Messages = {
       other: '{count} kotitaloustuotetta · ',
     },
     dismiss: 'Hylkää kuitti',
-    acceptAll: 'Hyväksy kaikki ehdotukset ({count})',
     addCount: { one: 'Lisää {count} tuote', other: 'Lisää {count} tuotetta' },
     toast: {
       dismissed: 'Hylätty · {store}',
@@ -381,7 +380,6 @@ export const fi: Messages = {
         other: 'Lisätty {count} tuotetta · {store}',
       },
       addError: 'Tuotteiden lisäys epäonnistui',
-      nameExists: 'Osa riveistä nimeää tuotteen, joka on jo olemassa. Valitse jokaiselle.',
     },
     itemRow: {
       include: 'Sisällytä {name}',
@@ -401,13 +399,9 @@ export const fi: Messages = {
       needName: 'Anna tälle tuotteelle nimi sisällyttääksesi sen',
       needCategory: 'Valitse kategoria sisällyttääksesi sen',
       newRow: 'Uusi: {name}',
-      suggested: 'Ehdotus: {name}',
-      accept: 'Hyväksy',
-      acceptAriaLabel: 'Hyväksy {name}',
-      search: 'Hae',
-      searchAriaLabel: 'Hae tuote: {name}',
-      undoAccept: 'Kumoa',
-      undoAcceptAriaLabel: 'Kumoa hyväksyntä: {name}',
+      uncertainBadge: 'Tarkista',
+      notThisNew: 'Ei tämä: uusi tuote',
+      expandAriaLabel: 'Muokkaa: {name}',
       reason: {
         selected: 'mallin valitsema',
         unverifiedAlias: 'opittu nimi ({chain})',
@@ -416,9 +410,6 @@ export const fi: Messages = {
         modelName: 'mallin opettama nimi',
         genericName: 'luenta antoi tämän nimen',
       },
-      nameExists: '{name} on jo olemassa —',
-      useProduct: 'Käytä tuotetta {name}',
-      orRename: 'tai anna toinen nimi',
     },
     provenance: {
       known: 'tiedossa',
