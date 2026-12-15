@@ -41,9 +41,9 @@ canonical name alone cannot carry (operator ruling, Finnish receipts "kept as or
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import httpx
@@ -56,8 +56,12 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.crud import product_master as crud_product
 from app.crud import store_product_alias as crud_alias
+from app.models.product_display_name import ProductDisplayName
 from app.models.product_master import ProductMaster
 from app.services.broadcast_helpers import broadcast_product_update
+
+if TYPE_CHECKING:
+    from app.schemas.receipt import ExtractedItem
 from app.services.llm_http import LLMAuthError
 from app.services.llm_http import post_chat as llm_post_chat
 
@@ -426,3 +430,48 @@ async def _announce(product_id: UUID, name: str) -> None:
             "Could not broadcast a product's display name",
             extra={"product_id": str(product_id), "error": repr(exc)},
         )
+
+
+async def display_names_by_product(
+    db: AsyncSession, product_ids: Iterable[UUID]
+) -> dict[UUID, dict[str, str]]:
+    """Load per-language display names for a set of products in one query (FI1)."""
+    ids = {pid for pid in product_ids if pid is not None}
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(
+            ProductDisplayName.product_master_id,
+            ProductDisplayName.language,
+            ProductDisplayName.name,
+        ).where(ProductDisplayName.product_master_id.in_(ids))
+    )
+    by_product: dict[UUID, dict[str, str]] = {}
+    for product_id, language, name in rows.all():
+        by_product.setdefault(cast(UUID, product_id), {})[str(language)] = str(name)
+    return by_product
+
+
+async def attach_receipt_display_names(
+    db: AsyncSession, items: Sequence[ExtractedItem]
+) -> None:
+    """Populate `product_display_names` on matched and suggested receipt items (FI1).
+
+    Read at response time in a single query for the whole receipt, never stored on the line.
+    """
+    ids: set[UUID] = set()
+    for item in items:
+        if item.product_id is not None:
+            ids.add(item.product_id)
+        if item.suggestion is not None:
+            ids.add(item.suggestion.product_id)
+    if not ids:
+        return
+    names = await display_names_by_product(db, ids)
+    for item in items:
+        if item.product_id is not None:
+            item.product_display_names = dict(names.get(item.product_id, {}))
+        if item.suggestion is not None:
+            item.suggestion.product_display_names = dict(
+                names.get(item.suggestion.product_id, {})
+            )

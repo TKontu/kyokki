@@ -715,6 +715,22 @@ export const en = {
       moveTheseLabel: 'Move these: {label}',
     },
   },
+  categories: {
+    meat: 'Meat & Poultry',
+    fish: 'Fish & Seafood',
+    dairy: 'Dairy & Eggs',
+    cheese: 'Cheese',
+    produce: 'Fresh Produce',
+    fruits: 'Fruits',
+    bread: 'Bread & Bakery',
+    ready_meals: 'Ready Meals',
+    frozen: 'Frozen Foods',
+    pantry: 'Pantry Staples',
+    beverages: 'Beverages',
+    condiments: 'Condiments & Sauces',
+    spices: 'Spices & Herbs',
+    snacks: 'Snacks',
+  },
 }
 
 // Deliberately not `as const`: a literal type per string would make `fi.ts` a type error for

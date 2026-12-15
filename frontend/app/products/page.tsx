@@ -39,7 +39,7 @@ import {
 } from '@/hooks/useProducts'
 import { isAPIError } from '@/lib/api/errors'
 import type { EstimateScope } from '@/lib/api/products'
-import { displayName } from '@/lib/displayName'
+import { categoryName as localizeCategory, displayName } from '@/lib/displayName'
 import { useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import { auditRows, type AuditRow, type Edge } from '@/lib/shelfLifeAudit'
@@ -370,14 +370,14 @@ function ProductsPageContent() {
   const { data: categories } = useCategories()
   const estimate = useEstimateCatalog()
   const toast = useToast()
-  const { t } = useT()
+  const { t, language } = useT()
   // The review list (Q18 build): a proposal is never shown on a tile until confirmed here.
   const { data: proposedEmoji } = useProductList({ emoji_match: 'proposed' })
 
   const categoryName = useMemo(() => {
-    const names = new Map((categories ?? []).map((c) => [c.id, c.display_name]))
+    const names = new Map((categories ?? []).map((c) => [c.id, localizeCategory(c, language)]))
     return (id: string) => names.get(id) ?? id
-  }, [categories])
+  }, [categories, language])
 
   const grouped = useMemo(() => {
     const groups = new Map<string, ProductMaster[]>()

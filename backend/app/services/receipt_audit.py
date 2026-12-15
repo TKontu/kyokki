@@ -25,6 +25,7 @@ from app.schemas.receipt import (
     ReceiptLineOutcome,
     ReceiptStatus,
 )
+from app.services.display_names import display_names_by_product
 
 # Every receipt file is written under here (app/crud/receipt.py's `create_receipt`), relative
 # to the process's working directory. Resolved once, so a crafted or stale `image_path` can be
@@ -134,13 +135,26 @@ async def _stocked_items(
         .join(ProductMaster, InventoryItem.product_master_id == ProductMaster.id)
         .where(InventoryItem.receipt_id == receipt_id)
     )
+    rows = result.all()
+    names_by_product = await display_names_by_product(
+        db,
+        (
+            cast("UUID", item.product_master_id)
+            for item, _ in rows
+            if item.product_master_id is not None
+        ),
+    )
     by_index: dict[int, list[ReceiptAuditItemRef]] = {}
     unlinked: list[ReceiptAuditItemRef] = []
-    for item, product_name in result.all():
+    for item, product_name in rows:
+        product_id = cast("UUID | None", item.product_master_id)
         ref = ReceiptAuditItemRef(
             id=cast(UUID, item.id),
-            product_id=cast("UUID | None", item.product_master_id),
+            product_id=product_id,
             product_name=product_name,
+            product_display_names=names_by_product.get(product_id, {})
+            if product_id is not None
+            else {},
         )
         index = cast("int | None", item.receipt_line_index)
         if index is None:

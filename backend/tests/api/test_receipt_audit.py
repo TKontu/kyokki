@@ -272,6 +272,7 @@ class TestReceiptAudit:
                 "id": str(stocked.id),
                 "product_id": str(sample_product.id),
                 "product_name": sample_product.canonical_name,
+                "product_display_names": {},
             }
         ]
 

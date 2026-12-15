@@ -19,7 +19,7 @@ import { ProductSearch } from '@/components/products/ProductSearch'
 import { useToast } from '@/hooks/useToast'
 import { isAPIError } from '@/lib/api/errors'
 import { addDaysISO } from '@/lib/dates'
-import { displayName } from '@/lib/displayName'
+import { categoryName, displayName } from '@/lib/displayName'
 import { useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import { locationOptions } from '@/lib/stock'
@@ -205,7 +205,7 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
                   value={categoryId}
                   options={sortedCategories.map((category) => ({
                     value: category.id,
-                    label: `${category.icon ?? ''} ${category.display_name}`.trim(),
+                    label: `${category.icon ?? ''} ${categoryName(category, language)}`.trim(),
                   }))}
                   onChange={(id) => {
                     const category = categoryById.get(id)

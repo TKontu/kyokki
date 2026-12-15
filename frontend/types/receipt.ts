@@ -50,6 +50,7 @@ export type SuggestionReason =
 export interface ReceiptSuggestion {
   product_id: string
   product_name: string
+  product_display_names?: Record<string, string>
   reason: SuggestionReason
   store_chain?: string | null // Set for other_chain_alias only
 }
@@ -89,6 +90,7 @@ export interface ExtractedItem {
   unit: ReceiptUnit
   product_id: string | null // Product joined on an exact key (CL8 L1); null otherwise
   product_name: string | null
+  product_display_names?: Record<string, string>
   match_score: number | null // 0-100
   match_confidence: MatchConfidence | null
   match_source: MatchSource | null
@@ -220,6 +222,7 @@ export interface ReceiptAuditItemRef {
   id: string
   product_id: string | null
   product_name: string | null
+  product_display_names?: Record<string, string>
 }
 
 /** One printed receipt line and what became of it (Q28). */

@@ -24,6 +24,7 @@ import {
 import { useReanalyseLine } from '@/hooks/useReceipts'
 import { useToast } from '@/hooks/useToast'
 import { isAPIError } from '@/lib/api/errors'
+import { categoryName, displayName } from '@/lib/displayName'
 import { useT, type TranslateParams } from '@/lib/i18n'
 import { storeName } from '@/lib/receipts'
 import type { Category } from '@/types/category'
@@ -44,6 +45,7 @@ export interface ReviewRow {
    */
   productId?: string | null
   productName?: string | null
+  productDisplayNames?: Record<string, string> | null
 }
 
 export interface ReceiptItemRowProps {
@@ -154,6 +156,13 @@ export function ReceiptItemRow({
     row.productName !== undefined
       ? row.productName
       : (item.product_name ?? suggestion?.product_name ?? null)
+  const productDisplayNames =
+    row.productDisplayNames !== undefined
+      ? row.productDisplayNames
+      : (item.product_id ? item.product_display_names : suggestion?.product_display_names)
+  const shownProductName = productName
+    ? displayName(productDisplayNames, productName, language)
+    : null
   // The cook's own choice is their word, whatever the read proposed.
   const chosenByCook = row.productId !== undefined
   const printedLine =
@@ -163,8 +172,8 @@ export function ReceiptItemRow({
   const categoryLabel = useMemo(() => {
     if (!row.category) return ''
     const cat = categories.find((c) => c.id === row.category)
-    return cat ? `${cat.icon ?? ''} ${cat.display_name}`.trim() : row.category
-  }, [categories, row.category])
+    return cat ? `${cat.icon ?? ''} ${categoryName(cat, language)}`.trim() : row.category
+  }, [categories, language, row.category])
 
   const openPicker = () => {
     setSearchTerm('')
@@ -222,7 +231,7 @@ export function ReceiptItemRow({
           type="button"
           aria-expanded={expanded}
           aria-label={t('receipt.itemRow.expandAriaLabel', {
-            name: (matched ? productName : row.name) || item.name,
+            name: (matched ? shownProductName : row.name) || item.name,
           })}
           onClick={() => setExpanded((open) => !open)}
           className="min-h-touch flex-1 py-1 text-left"
@@ -231,7 +240,7 @@ export function ReceiptItemRow({
             // Compact one-line row for certain matches (RV2)
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="text-base font-medium text-ui-text dark:text-ui-dark-text">
-                {`→ ${productName ?? ''}`}
+                {`→ ${shownProductName ?? ''}`}
               </span>
               <ProvenanceChip
                 source={chosenByCook ? 'alias' : item.match_source}
@@ -246,7 +255,7 @@ export function ReceiptItemRow({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-medium text-ui-text dark:text-ui-dark-text">
-                  {`→ ${productName ?? ''}`}
+                  {`→ ${shownProductName ?? ''}`}
                 </span>
                 <Badge variant="warning" size="sm">
                   {t('receipt.itemRow.uncertainBadge')}
@@ -319,7 +328,7 @@ export function ReceiptItemRow({
                   <option value="">{t('receipt.pickCategory')}</option>
                   {categories.map((category) => (
                     <option key={category.id} value={category.id}>
-                      {`${category.icon ?? ''} ${category.display_name}`.trim()}
+                      {`${category.icon ?? ''} ${categoryName(category, language)}`.trim()}
                     </option>
                   ))}
                 </select>
@@ -335,7 +344,7 @@ export function ReceiptItemRow({
                 onClick={openPicker}
                 aria-label={
                   matched
-                    ? t('receipt.itemRow.changeAriaLabel', { name: productName ?? item.name })
+                    ? t('receipt.itemRow.changeAriaLabel', { name: shownProductName ?? item.name })
                     : t('receipt.itemRow.findExistingAriaLabel', { name: item.name })
                 }
               >
@@ -346,7 +355,9 @@ export function ReceiptItemRow({
               <Button
                 variant="ghost"
                 size="md"
-                onClick={() => onChange({ productId: null, productName: null })}
+                onClick={() =>
+                  onChange({ productId: null, productName: null, productDisplayNames: null })
+                }
               >
                 {t('receipt.itemRow.notThisNew')}
               </Button>
@@ -376,6 +387,7 @@ export function ReceiptItemRow({
                   onChange({
                     productId: product.id,
                     productName: product.canonical_name,
+                    productDisplayNames: product.display_names ?? null,
                     name: product.canonical_name,
                   })
                   setChanging(false)
@@ -386,6 +398,7 @@ export function ReceiptItemRow({
                   onChange({
                     productId: null,
                     productName: null,
+                    productDisplayNames: null,
                     name,
                   })
                   setChanging(false)

@@ -26,7 +26,7 @@ import { useCategories } from '@/hooks/useCategories'
 import { useSplitProduct, useUndoReassignment } from '@/hooks/useProductSplit'
 import { useToast } from '@/hooks/useToast'
 import { isAPIError } from '@/lib/api/errors'
-import { displayName } from '@/lib/displayName'
+import { categoryName, displayName } from '@/lib/displayName'
 import { useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import { storeName } from '@/lib/receipts'
@@ -307,7 +307,7 @@ export function SplitSheet({
               >
                 {sortedCategories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {`${c.icon ?? ''} ${c.display_name}`.trim()}
+                    {`${c.icon ?? ''} ${categoryName(c, language)}`.trim()}
                   </option>
                 ))}
               </select>

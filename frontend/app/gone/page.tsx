@@ -24,7 +24,7 @@ import {
 import { useUpdateInventoryItem } from '@/hooks/useInventory'
 import { useToast } from '@/hooks/useToast'
 import { isAPIError } from '@/lib/api/errors'
-import { displayName } from '@/lib/displayName'
+import { categoryName, displayName } from '@/lib/displayName'
 import {
   GONE_ACTIONS,
   groupByDay,
@@ -69,7 +69,10 @@ function WasteRateCard({ stats }: { stats: WasteStats | undefined }) {
               className="flex items-center justify-between gap-4 text-sm"
             >
               <span className="text-ui-text-secondary dark:text-ui-dark-text-secondary">
-                {category.display_name}
+                {categoryName(
+                  { id: category.category, display_name: category.display_name },
+                  language
+                )}
               </span>
               <span className="font-medium text-ui-text dark:text-ui-dark-text">
                 {Math.round(category.rate * 100)} %

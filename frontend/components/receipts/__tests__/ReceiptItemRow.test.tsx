@@ -391,7 +391,11 @@ describe('pre-selected uncertain rows and compact layout (RV2)', () => {
     expect(screen.getByRole('button', { name: 'Re-analyse' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Not this: new product' }))
-    expect(onChange).toHaveBeenCalledWith({ productId: null, productName: null })
+    expect(onChange).toHaveBeenCalledWith({
+      productId: null,
+      productName: null,
+      productDisplayNames: null,
+    })
   })
 
   it('shows a new product row with "New: <name>" and its category, with controls hidden until tapped', () => {
@@ -431,13 +435,45 @@ describe('pre-selected uncertain rows and compact layout (RV2)', () => {
     expect(screen.getByRole('button', { name: 'Not this: new product' })).toBeInTheDocument()
   })
 
-  it('shows the uncertain badge in Finnish', () => {
+  it('shows the uncertain badge and Finnish product and category names in Finnish (FI1)', () => {
     window.localStorage.setItem('kyokki.language', 'fi')
-    renderRow({ item: suggested() })
+    renderRow({
+      item: suggested({
+        suggestion: {
+          product_id: 'p-pie',
+          product_name: 'Karelian pie',
+          product_display_names: { fi: 'Karjalanpiirakka' },
+          reason: 'selected',
+        },
+      }),
+    })
 
-    expect(screen.getByText('→ Karelian pie')).toBeInTheDocument()
+    expect(screen.getByText('→ Karjalanpiirakka')).toBeInTheDocument()
     expect(screen.getByText('Tarkista')).toBeInTheDocument()
     expect(screen.getByText('mallin valitsema')).toBeInTheDocument()
+    window.localStorage.clear()
+  })
+
+  it('shows the Finnish product name on a certain match and falls back when absent (FI1)', () => {
+    window.localStorage.setItem('kyokki.language', 'fi')
+    renderRow({
+      item: item({
+        product_id: 'p1',
+        product_name: 'Milk',
+        product_display_names: { fi: 'Maito' },
+        match_source: 'alias',
+        verified: true,
+      }),
+    })
+    expect(screen.getByText('→ Maito')).toBeInTheDocument()
+    expect(screen.queryByText('→ Milk')).not.toBeInTheDocument()
+    window.localStorage.clear()
+  })
+
+  it('shows the Finnish category name on a new product row (FI1)', () => {
+    window.localStorage.setItem('kyokki.language', 'fi')
+    renderRow()
+    expect(screen.getByText(/Maitotuotteet ja munat/)).toBeInTheDocument()
     window.localStorage.clear()
   })
 })

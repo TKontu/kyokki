@@ -13,6 +13,7 @@
 
 import Link from 'next/link'
 import type { CSSProperties } from 'react'
+import { displayName } from '@/lib/displayName'
 import { areaLabel, type Area } from '@/lib/fridge'
 import { useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
@@ -123,7 +124,10 @@ export function AreaSpot({
           <span
             role="img"
             aria-label={items
-              .map((item) => `${item.product_name} ${stalenessLabel(stalenessOf(item), language)}`)
+              .map(
+                (item) =>
+                  `${displayName(item.product_display_names, item.product_name, language)} ${stalenessLabel(stalenessOf(item), language)}`
+              )
               .join(', ')}
             className="pointer-events-none absolute inset-0"
           >

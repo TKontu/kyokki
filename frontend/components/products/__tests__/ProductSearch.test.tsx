@@ -265,5 +265,32 @@ describe('ProductSearch', () => {
 
       expect(screen.getByRole('button', { name: 'Create new: Kauramaito' })).toBeInTheDocument()
     })
+
+    it('shows Finnish category group headings when browsing in Suomi (FI1)', () => {
+      window.localStorage.setItem('kyokki.language', 'fi')
+      mockUseProductList.mockReturnValue({
+        data: [{ ...MILK, display_names: { fi: 'Maito' } }],
+      })
+      mockUseProductSearch.mockReturnValue({
+        data: undefined,
+        settled: false,
+        isFetching: false,
+        isPlaceholderData: false,
+        isPending: true,
+      })
+
+      render(
+        <ProductSearch
+          categories={CATEGORIES}
+          onPickExisting={jest.fn()}
+          onPickNew={jest.fn()}
+          term=""
+          onTermChange={jest.fn()}
+        />
+      )
+
+      expect(screen.getByText(/Maitotuotteet ja munat/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Maito' })).toBeInTheDocument()
+    })
   })
 })

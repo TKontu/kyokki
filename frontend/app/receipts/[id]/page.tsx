@@ -14,6 +14,7 @@ import { ReceiptStatusChip } from '@/components/receipts'
 import { SkeletonCard } from '@/components/ui/Skeleton'
 import { useReceiptAudit } from '@/hooks/useReceipts'
 import receiptsAPI from '@/lib/api/receipts'
+import { displayName } from '@/lib/displayName'
 import { useT } from '@/lib/i18n'
 import { receiptDate, storeName } from '@/lib/receipts'
 import type { ReceiptAudit, ReceiptAuditLine } from '@/types/receipt'
@@ -77,14 +78,16 @@ function OriginalFile({ receiptId, contentType }: { receiptId: string; contentTy
 
 /** A stocked line's items, each linking to the product it became (no per-item page exists). */
 function StockedItems({ items }: { items: ReceiptAuditLine['items'] }) {
-  const { t } = useT()
+  const { t, language } = useT()
   if (items.length === 0) return null
   return (
     <ul className="mt-1 flex flex-wrap gap-2">
       {items.map((item) => (
         <li key={item.id}>
           <Link href="/products" className="text-sm text-ui-text-tertiary underline dark:text-ui-dark-text-tertiary">
-            {item.product_name ?? t('receipts.audit.aProduct')}
+            {item.product_name
+              ? displayName(item.product_display_names, item.product_name, language)
+              : t('receipts.audit.aProduct')}
           </Link>
         </li>
       ))}
@@ -121,7 +124,7 @@ function LineRow({ line }: { line: ReceiptAuditLine }) {
 
 /** Items created before the line index existed (no backfill, Q26): shown, not attributed. */
 function UnlinkedItems({ items }: { items: ReceiptAudit['unlinked_items'] }) {
-  const { t } = useT()
+  const { t, language } = useT()
   if (items.length === 0) return null
   return (
     <section className="mt-4">
@@ -132,7 +135,9 @@ function UnlinkedItems({ items }: { items: ReceiptAudit['unlinked_items'] }) {
         {items.map((item) => (
           <li key={item.id} className="text-sm text-ui-text-secondary dark:text-ui-dark-text-secondary">
             <Link href="/products" className="underline">
-              {item.product_name ?? t('receipts.audit.aProduct')}
+              {item.product_name
+                ? displayName(item.product_display_names, item.product_name, language)
+                : t('receipts.audit.aProduct')}
             </Link>
           </li>
         ))}
