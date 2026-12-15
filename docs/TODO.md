@@ -22,27 +22,26 @@ one tap on Confirm, with a tap on a line only to correct it, and no English text
 
 | ID | What | Size | Status |
 | --- | --- | --- | --- |
-| OP1 | Operator: deploy `main`, then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), the fridge scene (Q40-Q42, #206); and send one small receipt photo through Telegram (#208); split items off under an old product name and undo it (#212); confirm a receipt line whose name already exists, and search "maito" (#214); confirm one real receipt on the new review screen and count the taps (#217); run the matching report (command in `items/RV0.md`) and send the totals | - | operator |
+| OP1 | Operator: deploy `main`, then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), the fridge scene (Q40-Q42, #206); and send one small receipt photo through Telegram (#208); split items off under an old product name and undo it (#212); confirm a receipt line whose name already exists, and search "maito" (#214); confirm one real receipt on the new review screen and count the taps (#217); open one receipt and Quick Add in Finnish and verify category & product names (#220); run the matching report (command in `items/RV0.md`, updated in #219) and send the totals | - | operator |
 | RV1 | Every line gets its best match, a same name joins by itself, and search finds Finnish names. [`items/RV1.md`](items/RV1.md) | M | merged (#214); not yet seen on the homelab |
 | RV2 | Review screen: matches pre-selected, uncertain ones highlighted, one Confirm. [`items/RV2.md`](items/RV2.md) | M | merged (#217); not yet seen on the iPad |
 | RV0 | Measure matching on the real receipts, to tune it after RV1. [`items/RV0.md`](items/RV0.md) | S | merged (#213); not yet seen on the homelab |
 | CL8-S1 | Splitting under one of the source's old names moves that name. [`items/CL8-S1.md`](items/CL8-S1.md) | S | merged (#212); not yet seen on the homelab |
-| FI1 | Category and product names in Finnish on review, add, products and Gone. [`items/FI1.md`](items/FI1.md) | M | ready |
+| FI1 | Category and product names in Finnish on review, add, products and Gone. [`items/FI1.md`](items/FI1.md) | M | merged (#220); not yet seen on the iPad |
 | RV3 | One way to add an item, the same on Quick Add and for a missed receipt line | M | ready to detail |
 | RV4 | Tune matching from RV0's numbers (shortlist, selection prompt, catalog hint) | M | after RV0 has run on the homelab |
-| RV5 | The matching report knows the new outcomes: a same-name join, a match left untouched (not a tap), and the cook's own pick | S | ready to detail (before RV4) |
-| FI2 | Errors, toasts and status messages in Finnish | M | after FI1 (same files) |
+| RV5 | The matching report knows the new outcomes: a same-name join, a match left untouched (not a tap), and the cook's own pick | S | merged (#219); not yet seen on the homelab |
+| FI2 | Errors, toasts and status messages in Finnish | M | ready to detail |
 | FI3 | A test that fails on new untranslated text, then one operator wording pass over all open "Wording pass" lists | S | after FI2 |
 
 **What is wrong today**
 - **Matching (RV4).** How often matching misses and how many proposals are wrong is not measured on
-  real receipts yet (RV0 is merged, waiting on homelab deploy).
+  real receipts yet (RV0/RV5 are merged, waiting on homelab deploy).
 - **Adding differs by place (RV3).** Quick Add is search, then a second step for category, location and
   date. A missed receipt line is another form with name, category, amount and unit, and no product search.
-- **Finnish (FI1, FI2).** Category names come from the API in English only. The review row shows English
-  product names instead of the product's Finnish display name. API error messages are shown as sent, in
-  English, in about 20 places. Failed-action labels ("Consume", "Bought"), two stock toasts ("Could not
-  update ...") and the crash screens are hardcoded English.
+- **Finnish (FI2).** API error messages are shown as sent, in English, in about 20 places.
+  Failed-action labels ("Consume", "Bought"), two stock toasts ("Could not update ...") and the crash
+  screens are hardcoded English.
 
 **Ruled (operator, 2026-12-14)**, recorded in `PRODUCT_IDENTITY_SPEC.md`, "Rulings (2026-12-14)":
 - **D1:** the system pre-selects its best match for every line and highlights the uncertain ones. The
