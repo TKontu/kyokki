@@ -63,6 +63,10 @@ class SuggestionOut(BaseModel):
 
     product_id: UUID
     product_name: str
+    product_display_names: dict[str, str] = Field(
+        default_factory=dict,
+        description="Suggested product's display names by language code, read at response time (FI1)",
+    )
     reason: SuggestionReason = Field(
         ...,
         description=(
@@ -217,6 +221,10 @@ class ExtractedItem(BaseModel):
     )
     product_name: str | None = Field(
         None, description="Matched product's canonical name"
+    )
+    product_display_names: dict[str, str] = Field(
+        default_factory=dict,
+        description="Matched product's display names by language code, read at response time (FI1)",
     )
     suggestion: SuggestionOut | None = Field(
         None,
@@ -506,7 +514,10 @@ class ReceiptResponse(ReceiptBase):
 
     @model_validator(mode="after")
     def derive_items(self) -> "ReceiptResponse":
-        self.items = items_from_structured(self.ocr_structured)
+        # Preserve already-derived items (e.g. with response-time display names attached,
+        # FI1) when FastAPI re-validates a ReceiptResponse instance.
+        if not self.items:
+            self.items = items_from_structured(self.ocr_structured)
         self.completeness = completeness_from_structured(self.ocr_structured)
         self.extraction_method, self.fallback_reason = method_from_structured(
             self.ocr_structured
@@ -688,6 +699,10 @@ class ReceiptAuditItemRef(BaseModel):
     id: UUID
     product_id: UUID | None = None
     product_name: str | None = None
+    product_display_names: dict[str, str] = Field(
+        default_factory=dict,
+        description="Stocked product's display names by language code (FI1)",
+    )
 
 
 class ReceiptAuditLine(BaseModel):

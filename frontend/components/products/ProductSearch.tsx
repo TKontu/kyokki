@@ -16,7 +16,7 @@ import {
   fieldLabelClass,
 } from '@/components/ui/formStyles'
 import { useProductList, useProductSearch } from '@/hooks/useProducts'
-import { displayName } from '@/lib/displayName'
+import { categoryName, displayName } from '@/lib/displayName'
 import { useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import type { Category } from '@/types/category'
@@ -111,7 +111,7 @@ export function ProductSearch({
     }
     return orderedIds.map((catId) => {
       const cat = categoryById.get(catId)
-      const label = cat ? `${cat.icon ?? ''} ${cat.display_name}`.trim() : catId
+      const label = cat ? `${cat.icon ?? ''} ${categoryName(cat, language)}`.trim() : catId
       const products = [...(byCategory.get(catId) ?? [])].sort((a, b) =>
         displayName(a.display_names, a.canonical_name, language).localeCompare(
           displayName(b.display_names, b.canonical_name, language)

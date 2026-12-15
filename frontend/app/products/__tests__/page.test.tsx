@@ -700,7 +700,7 @@ describe('chrome in Finnish (Post-MVP frontier item 13, phase 4)', () => {
     const list = screen.getByRole('list', { name: 'Säilyvyysaikojen tarkistus' })
 
     expect(within(list).getByRole('button', { name: /Chicken/ })).toHaveTextContent(
-      'lähellä pisintä: Meat & Poultry (1-60 pv)'
+      'lähellä pisintä: Liha ja siipikarja (1-60 pv)'
     )
   })
 

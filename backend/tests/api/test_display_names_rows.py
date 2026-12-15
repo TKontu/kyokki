@@ -215,3 +215,127 @@ class TestConsumptionLogDisplayNames:
             if entry["inventory_item_id"] == created.json()["id"]
         ]
         assert row["product_display_names"] == {}
+
+
+class TestReceiptDisplayNames:
+    async def test_receipt_and_audit_carry_display_names_at_response_time(
+        self, client: AsyncClient, seeded_db: AsyncSession
+    ) -> None:
+        from uuid import uuid4
+
+        from app.models.inventory_item import InventoryItem
+        from app.models.receipt import Receipt
+
+        milk = await _product(client, "Milk")
+        pie = await _product(client, "Karelian pie")
+        plain = await _product(client, "Butter")
+        await _set_finnish_name(client, milk["id"], "Maito")
+        await _set_finnish_name(client, pie["id"], "Karjalanpiirakka")
+
+        receipt_id = uuid4()
+        receipt = Receipt(
+            id=receipt_id,
+            store_chain="s-group",
+            purchase_date=date.today(),
+            image_path="data/receipts/none.jpg",
+            processing_status="completed",
+            items_extracted=3,
+            items_matched=1,
+            ocr_structured={
+                "lines": [
+                    {
+                        "name": "MAITO 1L",
+                        "generic_name": "Milk",
+                        "quantity": 1,
+                        "unit": "pcs",
+                        "category": "dairy",
+                        "product_id": milk["id"],
+                        "product_name": "Milk",
+                        "match_source": "alias",
+                        "resolution": {
+                            "product_id": milk["id"],
+                            "source": "alias",
+                            "verified": True,
+                            "suggestion": None,
+                        },
+                    },
+                    {
+                        "name": "RIISIPIIRAKKA",
+                        "generic_name": "Rice pie",
+                        "quantity": 1,
+                        "unit": "pcs",
+                        "category": "bread",
+                        "product_id": None,
+                        "product_name": None,
+                        "match_source": "none",
+                        "resolution": {
+                            "product_id": None,
+                            "source": "none",
+                            "verified": False,
+                            "suggestion": {
+                                "product_id": pie["id"],
+                                "product_name": "Karelian pie",
+                                "reason": "selected",
+                            },
+                        },
+                    },
+                    {
+                        "name": "VOI 500G",
+                        "generic_name": "Butter",
+                        "quantity": 1,
+                        "unit": "pcs",
+                        "category": "dairy",
+                        "product_id": plain["id"],
+                        "product_name": "Butter",
+                        "match_source": "alias",
+                        "resolution": {
+                            "product_id": plain["id"],
+                            "source": "alias",
+                            "verified": True,
+                            "suggestion": None,
+                        },
+                    },
+                ]
+            },
+        )
+        seeded_db.add(receipt)
+        seeded_db.add(
+            InventoryItem(
+                id=uuid4(),
+                product_master_id=milk["id"],
+                receipt_id=receipt_id,
+                receipt_line_index=0,
+                receipt_line_text="MAITO 1L",
+                initial_quantity=1,
+                current_quantity=1,
+                unit="pcs",
+                expiry_date=date.today() + timedelta(days=7),
+            )
+        )
+        await seeded_db.commit()
+
+        got = await client.get(f"/api/receipts/{receipt_id}")
+        assert got.status_code == 200, got.text
+        items = got.json()["items"]
+        assert items[0]["product_display_names"] == {"fi": "Maito"}
+        assert items[1]["product_display_names"] == {}
+        assert items[1]["suggestion"]["product_display_names"] == {
+            "fi": "Karjalanpiirakka"
+        }
+        assert items[2]["product_display_names"] == {}
+
+        # Updating the Finnish name afterwards is reflected immediately (not stored on the line)
+        await _set_finnish_name(client, milk["id"], "Täysmaito")
+        got_again = await client.get(f"/api/receipts/{receipt_id}")
+        assert got_again.status_code == 200
+        assert got_again.json()["items"][0]["product_display_names"] == {
+            "fi": "Täysmaito"
+        }
+
+        receipt.processing_status = "confirmed"
+        await seeded_db.commit()
+        audit = await client.get(f"/api/receipts/{receipt_id}/audit")
+        assert audit.status_code == 200, audit.text
+        assert audit.json()["lines"][0]["items"][0]["product_display_names"] == {
+            "fi": "Täysmaito"
+        }

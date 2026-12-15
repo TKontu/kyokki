@@ -79,7 +79,7 @@ import {
 } from '@/hooks/useProducts'
 import { iconUrl } from '@/lib/api/products'
 import { isAPIError } from '@/lib/api/errors'
-import { displayName } from '@/lib/displayName'
+import { categoryName, displayName } from '@/lib/displayName'
 import { formatDate, useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import { resolveProductIcon } from '@/lib/productIcon'
@@ -440,7 +440,11 @@ export function ProductEditSheet({
       { id: product.id, data },
       {
         onSuccess: (updated) => {
-          toast.success(t('productSheet.saved', { name: updated.canonical_name }))
+          toast.success(
+            t('productSheet.saved', {
+              name: displayName(updated.display_names, updated.canonical_name, language),
+            })
+          )
           onSaved?.(updated)
           onClose()
         },
@@ -830,7 +834,7 @@ export function ProductEditSheet({
             value={category}
             options={sortedCategories.map((c) => ({
               value: c.id,
-              label: `${c.icon ?? ''} ${c.display_name}`.trim(),
+              label: `${c.icon ?? ''} ${categoryName(c, language)}`.trim(),
             }))}
             onChange={categoryField.set}
           />

@@ -10,6 +10,7 @@
  * by this lane (the operator's own ruling, 2026-10-02).
  */
 
+import { fi } from './i18n/fi'
 import type { Language } from './language'
 
 export function displayName(
@@ -20,4 +21,20 @@ export function displayName(
   if (language === 'en') return canonicalName
   const named = names?.[language]
   return named && named.trim() !== '' ? named : canonicalName
+}
+
+const FINNISH_CATEGORIES: Record<string, string> = fi.categories
+
+/**
+ * A category's name in the chosen display language (FI1).
+ *
+ * English always shows the category's stored `display_name`; Finnish looks up the seeded
+ * category id in the Finnish dictionary and falls back to `display_name` for any unknown id.
+ */
+export function categoryName(
+  category: { id: string; display_name: string },
+  language: Language
+): string {
+  if (language === 'en') return category.display_name
+  return FINNISH_CATEGORIES[category.id] ?? category.display_name
 }

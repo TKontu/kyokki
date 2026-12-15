@@ -34,6 +34,7 @@ import {
 import { useToast } from '@/hooks/useToast'
 import { isAPIError } from '@/lib/api/errors'
 import { toISODate } from '@/lib/dates'
+import { categoryName } from '@/lib/displayName'
 import { useT, type TranslateParams } from '@/lib/i18n'
 import { isStale, readMethod, receiptDate, storeName } from '@/lib/receipts'
 import type { Category } from '@/types/category'
@@ -189,7 +190,7 @@ function AddMissedItem({
   onDraftChange: (draft: MissedDraft) => void
   onAdd: () => void
 }) {
-  const { t } = useT()
+  const { t, language } = useT()
   const ready = draftReady(draft)
   const update = (changes: Partial<MissedDraft>) => onDraftChange({ ...draft, ...changes })
   const heading = t('receipt.missed.heading')
@@ -228,7 +229,7 @@ function AddMissedItem({
             <option value="">{t('receipt.pickCategory')}</option>
             {categories.map((category) => (
               <option key={category.id} value={category.id}>
-                {`${category.icon ?? ''} ${category.display_name}`.trim()}
+                {`${category.icon ?? ''} ${categoryName(category, language)}`.trim()}
               </option>
             ))}
           </select>
@@ -700,7 +701,10 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
                     {extra.name}
                   </p>
                   <p className="text-sm text-ui-text-tertiary dark:text-ui-dark-text-tertiary">
-                    {`${sortedCategories.find((c) => c.id === extra.category)?.display_name ?? extra.category} · ${extra.quantity} ${extra.unit} · ${t('receipt.handAdded.suffix')}`}
+                    {`${(() => {
+                      const cat = sortedCategories.find((c) => c.id === extra.category)
+                      return cat ? categoryName(cat, language) : extra.category
+                    })()} · ${extra.quantity} ${extra.unit} · ${t('receipt.handAdded.suffix')}`}
                   </p>
                 </div>
                 <Button

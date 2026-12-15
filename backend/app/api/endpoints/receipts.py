@@ -33,6 +33,7 @@ from app.schemas.receipt import (
     ReceiptSummary,
 )
 from app.services import (
+    display_names,
     min_stock,
     receipt_audit,
     receipt_confirm,
@@ -189,7 +190,9 @@ async def get_receipt(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Receipt '{receipt_id}' not found",
         )
-    return receipt
+    response = ReceiptResponse.model_validate(receipt)
+    await display_names.attach_receipt_display_names(db, response.items)
+    return response
 
 
 @router.get("/{receipt_id}/file")
@@ -416,9 +419,11 @@ async def reanalyse_receipt_line(
     """
     try:
         async with handle_integrity_errors():
-            return await receipt_line_reanalyse.reanalyse_line(
+            item = await receipt_line_reanalyse.reanalyse_line(
                 db, receipt_id, line_id, request.hint
             )
+        await display_names.attach_receipt_display_names(db, [item])
+        return item
     except receipt_line_reanalyse.ReceiptNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except receipt_line_reanalyse.LineNotFound as exc:
