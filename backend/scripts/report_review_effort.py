@@ -58,7 +58,16 @@ PROPOSALS = (KEY, *REASONS, NONE, NOT_RECORDED)
 
 UNCLASSIFIED = "unclassified"
 OUTCOMES = {
-    "now": ("kept", "accepted", "changed", "new", "skipped", UNCLASSIFIED),
+    "now": (
+        "kept",
+        "accepted",
+        "same_name",
+        "picked",
+        "changed",
+        "new",
+        "skipped",
+        UNCLASSIFIED,
+    ),
     "before": ("kept", "other", "skipped", UNCLASSIFIED),
     "waiting": ("waiting",),
 }
@@ -171,8 +180,8 @@ def _proposal(line: dict[str, Any]) -> _Proposal:
 
 
 def _starts_ticked(line: dict[str, Any], proposal: _Proposal) -> bool:
-    """Whether the review row starts included (`initialRow` in the receipt page)."""
-    return proposal.kind == KEY or bool(line.get("category"))
+    """Whether the review row starts included (`initialRow` in the receipt page, RV2)."""
+    return proposal.product_id is not None or bool(line.get("category"))
 
 
 def _outcome_now(
@@ -188,11 +197,12 @@ def _outcome_now(
             and proposal.product_id is not None
             and proposal.product_id == item.original_id
         ):
-            return "accepted", None  # found by search instead of Accept
+            return "picked", None  # cook explicitly picked the suggested product (RV5)
         return "changed", None
+    if source == "name":
+        return ("kept", None) if proposal.kind == KEY else ("same_name", None)
     fits = {
         "alias": ("kept", proposal.kind == KEY),
-        "name": ("kept", proposal.kind == KEY),
         "accepted_suggestion": ("accepted", proposal.kind not in (KEY, NONE)),
     }
     if source in fits:
@@ -229,16 +239,20 @@ def _outcome_before(
 def _needed_tap(
     line: dict[str, Any], proposal: _Proposal, outcome: str, items: Sequence[_Item]
 ) -> bool:
-    """Whether the cook must have touched the row for it to end up this way."""
+    """Whether the cook must have touched the row for it to end up this way (RV5)."""
     ticked = _starts_ticked(line, proposal)
     if outcome == "skipped":
         return ticked
-    if outcome in ("accepted", "changed") or not ticked:
+    if outcome in ("picked", "changed") or not ticked:
         return True
-    if outcome != "new":
+    if outcome not in ("new", "same_name"):
         return False
     default = normalize_product_name(line.get("generic_name") or line.get("name"))
-    return proposal.kind == KEY or any(i.join_key not in (None, default) for i in items)
+    # A pre-selected product (exact key or suggestion) had to be detached; a typed name
+    # differs from the served default.
+    return proposal.kind != NONE or any(
+        i.join_key not in (None, default) for i in items
+    )
 
 
 class _ReceiptReader:
@@ -331,7 +345,12 @@ class _ReceiptReader:
             return  # a choice about stocking the line, not about its product
 
         asked = self.basis == "now" and (tapped or suggested)
-        wrong = proposal.kind != NONE and outcome in ("changed", "new", "other")
+        wrong = proposal.kind != NONE and outcome in (
+            "changed",
+            "new",
+            "same_name",
+            "other",
+        )
         if asked or wrong or moved:
             stats = self.names[normalize_receipt_name(str(line["name"]))]
             stats.lines += 1
@@ -507,11 +526,19 @@ def _right(tally: Tally, proposal: str) -> str:
         return "-"
     good = sum(
         tally.lines[proposal, outcome] - tally.moved[proposal, outcome]
-        for outcome in ("kept", "accepted")
+        for outcome in ("kept", "accepted", "picked")
     )
     settled = sum(
         tally.lines[proposal, outcome]
-        for outcome in ("kept", "accepted", "changed", "new", "other")
+        for outcome in (
+            "kept",
+            "accepted",
+            "same_name",
+            "picked",
+            "changed",
+            "new",
+            "other",
+        )
     )
     return f"{100 * good / settled:.0f}%" if settled else "-"
 
@@ -604,12 +631,14 @@ def _receipt_block(basis: str, label: str, tally: Tally) -> list[str]:
 
 LEGEND = """\
 How to read it
-  kept: the pre-selected product stayed. accepted: the cook took the suggestion.
+  kept: the exact key stayed. accepted: a pre-selected suggestion left untouched (not a tap).
+  same_name: joined an existing product by matching its name.
+  picked: the cook explicitly picked the suggested product (verified at once).
   changed: the cook picked another existing product. new: a new product was made.
   other (before #207): on another product; whether picked or made new is not recorded.
   split later: an item was moved to another product afterwards, so the match was wrong.
-  right: kept or accepted and not split later, of the lines with a known product.
-    A suggestion the cook passed over for a new product counts as not right.
+  right: kept, accepted or picked and not split later, of the lines with a known product.
+    A suggestion the cook passed over for a new product or same-name join counts as not right.
   Taps are read from the result: a row edited back, a changed category or date, and a
   second look are not stored, so the true number can be higher."""
 

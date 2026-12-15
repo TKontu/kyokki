@@ -179,7 +179,8 @@ async def test_every_outcome_is_counted_by_proposal(db: AsyncSession) -> None:
     }
     total = report.totals["now"]
     assert total.duplicates == 1
-    # accepted, changed twice, and the bag unticked; default new products need no tap
+    # changed twice, detaching RUIS from its suggestion to new, and the bag unticked;
+    # untouched accepted suggestion and default new product need no tap (RV5)
     assert total.taps == 4
     assert total.by_hand == 1
     assert [tally.lines for _, _, tally in report.receipts] == [total.lines]
@@ -200,14 +201,58 @@ async def test_a_typed_name_and_a_missing_category_are_taps(db: AsyncSession) ->
     assert total.taps == 2
 
 
-async def test_picking_the_suggested_product_by_hand_is_accepting_it(
+async def test_picking_the_suggested_product_by_hand_is_picked_and_a_tap(
     db: AsyncSession,
 ) -> None:
     pie = await _product(db, "Karelian pie")
     receipt = await _receipt(db, [_line("PIIRAKKA", suggest=pie)])
     await _stock(db, receipt, 0, pie, "cook_pick")
 
-    assert _outcomes(await build_report(db)) == {("selected", "accepted"): 1}
+    report = await build_report(db)
+    assert _outcomes(report) == {("selected", "picked"): 1}
+    assert report.totals["now"].taps == 1
+    assert "100%" in render(report)
+
+
+async def test_untouched_suggestion_is_accepted_and_not_a_tap(
+    db: AsyncSession,
+) -> None:
+    pie = await _product(db, "Karelian pie")
+    receipt = await _receipt(db, [_line("PIIRAKKA", suggest=pie, category=None)])
+    await _stock(db, receipt, 0, pie, "accepted_suggestion")
+
+    report = await build_report(db)
+    assert _outcomes(report) == {("selected", "accepted"): 1}
+    assert report.totals["now"].taps == 0
+    assert "100%" in render(report)
+
+
+async def test_same_name_join_is_classified_and_tapped_only_when_changed(
+    db: AsyncSession,
+) -> None:
+    milk, pie = await _product(db, "Milk"), await _product(db, "Karelian pie")
+    receipt = await _receipt(
+        db,
+        [
+            _line("MAITO", generic_name="Milk"),
+            _line("KAURAMAITO", generic_name="Oat milk"),
+            _line("PAISTI", generic_name="Milk", suggest=pie),
+        ],
+    )
+    # Default name auto-joined with no proposal -> no tap
+    await _stock(db, receipt, 0, milk, "name", "milk")
+    # Cook typed a different name that joined an existing product -> tap
+    await _stock(db, receipt, 1, milk, "name", "milk")
+    # Cook detached a suggestion to new, whose name joined Milk -> tap
+    await _stock(db, receipt, 2, milk, "name", "milk")
+
+    report = await build_report(db)
+    assert _outcomes(report) == {
+        ("none", "same_name"): 2,
+        ("selected", "same_name"): 1,
+    }
+    assert report.totals["now"].taps == 2
+    assert not report.totals["now"].unclassified
 
 
 async def test_a_deleted_item_is_unclassified_not_skipped(db: AsyncSession) -> None:
