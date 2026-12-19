@@ -19,9 +19,12 @@ for lack of them is reported as skipped, never as passed. Run the assigned verif
 skips/failures honestly. Update only records explicitly assigned to you.
 
 Wait on a background run by its process ID: keep `$!`, then `wait PID` in the same shell, or
-`while kill -0 PID 2>/dev/null; do sleep N; done`. Never wait with `pgrep -f` or `pkill -f` on a
-pattern: the waiting shell's own command line contains the pattern, so the wait never ends. When the
-run ends, read its exit status and log before assuming its output exists.
+`while kill -0 PID 2>/dev/null; do sleep N; done`. That is one blocking shell wait, not a model
+polling loop: do not end your turn to re-check status periodically or re-read logs you already
+inspected, and if a harness requires a wake-up, arm one for the expected end and re-check then.
+Never wait with `pgrep -f` or `pkill -f` on a pattern: the waiting shell's own command line contains
+the pattern, so the wait never ends. When the run ends, read its exit status and log before assuming
+its output exists.
 
 Review the diff for defects, secrets and private material, and for runtime files a run left in the
 tree (pid, lock or socket files, local server state): do not commit them, and add them to the

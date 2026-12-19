@@ -15,3 +15,13 @@ One stage: bash scripts/gate.sh backend | cli | frontend"""
 [policy]
 merge_authority = """planner, for every PR (operator, 2026-12-14): gh pr merge --merge --match-head-commit <reviewed
 head>, after review and green CI. Executors never merge"""
+
+[supervisor]
+name = "kyokki"           # Herdr names: round-planner-kyokki, round-loop-kyokki
+permission_mode = "auto"  # unattended sessions cannot answer approval dialogs
+lane_harnesses = ["claude", "codex"]
+manager_names = ["loop-manager-kyokki"]
+
+[supervisor.harness_commands]
+claude = 'claude -p --permission-mode auto "{task}"'
+codex = 'codex exec --approve-for-me -C {worktree} "{task}"'

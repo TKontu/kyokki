@@ -22,7 +22,9 @@ to it. It is read-only towards round work.
    watch, delivery state of rulings, what the operator owes and the watch-points. Check that its
    "on the default branch" claims still hold.
 4. If a watch is standing, re-arm exactly one recurring check (for example a cron-style schedule in
-   your agent) and confirm only one exists.
+   your agent) at the longest interval that meets the operator's need (15 min or longer when idle)
+   and confirm only one exists. Keep the session short-lived: wake, do one check, update your
+   handoff, and stop. Do not stay in a polling loop between checks.
 5. Brief in at most ten lines: loop state and stage, what merged, what is carried, what the operator
    owes, what is not ready and why. Mark each claim observed or recorded. Then stop and wait. Do not
    start the loop unless the operator asks.
@@ -48,8 +50,11 @@ At handoff, rewrite `.agent-runs/loop-manager/HANDOFF.md` with the same four top
 ## Standing watch
 
 When the operator asks you to keep the loop running, write the watch down in your handoff and run
-one recurring check (for example every 15 min). Each check reads `round_supervisor.py status`, the
-last news lines, the open PRs and the supervisor's `run` process. Restart the loop without asking
+one recurring check at the longest interval that meets the operator's need (15 min or longer when
+idle). Each check reads only `round_supervisor.py status`, news lines added since the previous
+check, changed open PRs and the supervisor's `run` process. Skip unchanged things and do not
+re-read full logs or HANDOFF.md every check; the supervisor already wakes on rulings and `--wake-on`
+paths, so the watch exists for what it cannot see. Restart the loop without asking
 when any of these holds:
 
 - a HALT is set, or no supervisor `run` process is alive;
@@ -94,11 +99,10 @@ Report each check in at most four lines; one line, "no change", when nothing cha
    memory counts only for planners that load it.
 2. Post it to the loop: `python3 $S note --kind ruling --ref <record or item> --text "..."`. The
    planner sees it at its next `note` call, and it wakes a loop waiting on `--wake-on`.
-   Also, if this repo's planner is live (its name is `round-planner-<repo>`; `round_supervisor.py status`
-   prints it), send it with `herdr agent prompt <that name> "..."`, without
-   `--wait`: name the record, say not to interrupt the round, and to reconcile it. Sending confirms
-   delivery only. Between rounds no planner is live and the send fails; the record from step 1
-   is then the only delivery besides the posted ruling, so make sure the next planner will read it.
+   Do not type into the planner's pane yourself while the supervisor owns that session: a direct
+   prompt can collide with the watchdog or an open dialog. Between rounds no planner is live, so
+   the record from step 1 plus the posted ruling is the delivery; make sure the next planner reads
+   it.
 3. Until the ruling is on the default branch, report it as queued, not recorded.
 4. When a waiting loop's cause clears outside its view (an operator restarted a service), write
    the wake path the round named, or post a ruling, rather than restarting the loop.

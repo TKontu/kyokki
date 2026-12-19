@@ -13,7 +13,9 @@ this process ever closes is the one it created for the round's orchestrator.
 
 Watchdog: transcript silence or no outward progress (main, PR heads, round manifests) earns a
 nudge; only outward progress refunds nudges, so a heartbeat that merely keeps the transcript
-growing cannot wait forever. Exhausted nudges recycle the session. Repeated recycles, a frozen
+growing cannot wait forever. Exhausted nudges recycle the session. A usage-limit notice is waited
+out until the reset time it names, then the planner is asked to continue; a nudge that Herdr
+could not deliver is not counted as silence. Repeated recycles, a frozen
 default branch or a planner's halt start a diagnosing round; only the same cause left unresolved
 twice in a row, or an operator stop, halts.
 
@@ -47,6 +49,7 @@ import time
 import tomllib
 import tty
 import uuid
+import zoneinfo
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,8 +105,65 @@ BRANCH = CONFIG.get("project", {}).get("default_branch", "main")
 PERMISSION_ARGS = (
     "--permission-mode", CONFIG.get("supervisor", {}).get("permission_mode", "auto"),
 )  # fmt: skip
+PLANNER_KINDS = ("claude", "codex", "opencode", "agy")
+
+
+def planner_arguments(
+    kind: str,
+    session: str,
+    round_no: int,
+    extra: Sequence[str] = (),
+    *,
+    model: str = "",
+    effort: str = "",
+) -> list[str]:
+    """Native CLI flags for starting a fresh supervised planner session."""
+    if kind not in PLANNER_KINDS:
+        raise ValueError(f"unsupported planner harness: {kind}")
+    if kind == "claude":
+        args = ["--session-id", session, "-n", f"round-{round_no}", *PERMISSION_ARGS]
+        if model:
+            args += ["--model", model]
+        if effort:
+            args += ["--effort", effort]
+        return [*args, *extra]
+    if kind == "agy":
+        args = ["--mode", "auto", "--dangerously-skip-permissions"]
+        if model:
+            args += ["--model", model]
+        if effort:
+            args += ["--effort", effort]
+        return [*args, *extra]
+    if kind == "codex":
+        args = ["--approve-for-me"]
+        if model:
+            args += ["--model", model]
+        if effort:
+            args += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
+        return [*args, *extra]
+    args = ["--auto"]
+    if model:
+        args += ["-m", model]
+    return [*args, *extra]
+
+
 PROJECT_LOGS = Path.home() / ".claude" / "projects" / re.sub(r"[/.]", "-", str(ROOT))
-LIMIT_RE = re.compile(r"usage limit|limit reached|out of (extra )?usage|rate.limited", re.I)
+# A limit notice, not a mention of limits: the round prompt says "usage limit" and the dashboard
+# says "time limit reached". Claude Code and agy (Antigravity) wordings are both covered.
+LIMIT_RE = re.compile(
+    r"(?<!time )\blimit reached\b|\bquota (?:limit )?reached\b"
+    r"|you['’]ve (?:hit|reached) your [^\n]{0,60}?\blimit\b"
+    r"|out of (?:extra )?usage|rate.limited",
+    re.I,
+)
+RESET_IN_RE = re.compile(r"\bresets? in ((?:\d+(?:\.\d+)?[dhms])+)", re.I)
+RESET_AT_RE = re.compile(
+    r"\b(?:resets?|continue automatically)(?: at| on)? "
+    r"(?:(?P<mon>[a-z]{3})[a-z]* (?P<day>\d{1,2})(?:,| at)? )?(?:at )?"
+    r"(?P<hour>\d{1,2})(?::(?P<min>\d{2}))? ?(?P<ap>[ap]m)\b(?: \((?P<tz>[\w/+-]+)\))?",
+    re.I,
+)
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 SELF = Path(__file__).resolve()
 LANES = SELF.with_name("lanes.py")
 
@@ -206,6 +266,53 @@ def harness_rules(config: dict[str, Any]) -> str:
         if commands.get(name):
             lines.append(f"  {name}: {commands[name]}")
     return "\n".join(lines) + "\n"
+
+
+def parse_reset(text: str, now: float) -> float | None:
+    """When a limit notice says the limit resets, as a timestamp; None when it names no time.
+
+    Reads "Resets in 3h40m1s", "resets 3pm (Europe/Helsinki)", "resets Dec 18, 2pm (UTC)",
+    "Resets Dec 24 at 3:59 PM" and "set to continue automatically at 2pm". The last one on the
+    screen counts; a time without a zone is local. The result may lie in the past: a notice
+    outlives its limit."""
+    found = max(
+        (m for rx in (RESET_IN_RE, RESET_AT_RE) for m in rx.finditer(text)),
+        key=lambda m: m.start(),
+        default=None,
+    )
+    if found is None:
+        return None
+    if found.re is RESET_IN_RE:
+        units = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+        parts = re.findall(r"(\d+(?:\.\d+)?)([dhms])", found.group(1).lower())
+        return now + sum(float(n) * units[u] for n, u in parts)
+    zone = None
+    if found["tz"]:
+        with contextlib.suppress(Exception):  # an unknown zone name reads as local time
+            zone = zoneinfo.ZoneInfo(found["tz"])
+    stamp = datetime.datetime.fromtimestamp(now, zone)
+    base = stamp if zone else stamp.astimezone()
+    hour = int(found["hour"]) % 12 + (12 if found["ap"].lower() == "pm" else 0)
+    try:
+        at = base.replace(hour=hour, minute=int(found["min"] or 0), second=0, microsecond=0)
+        if found["mon"]:
+            at = at.replace(month=MONTHS.index(found["mon"].lower()) + 1, day=int(found["day"]))
+            if base - at > datetime.timedelta(days=180):  # "Jan 2" read in late December
+                at = at.replace(year=at.year + 1)
+        elif base - at > datetime.timedelta(hours=12):  # "3am" read in the evening
+            at += datetime.timedelta(days=1)
+    except ValueError:  # not a month, or not a date
+        return None
+    return at.timestamp()
+
+
+def limit_notice(screen: str, now: float) -> tuple[bool, float | None]:
+    """Whether the screen shows a usage-limit notice, and the reset time it names, if any."""
+    if not LIMIT_RE.search(screen):
+        return False, None
+    return True, parse_reset(screen, now)
+
+
 SILENT_NUDGE = (
     "Supervisor: this session has been silent for {minutes} minutes and round {round} is not "
     "complete. Re-check every pending subagent, PR and CI state directly, act on what you find, "
@@ -220,6 +327,11 @@ DENIED_NUDGE = (
     "Supervisor: the approval dialog went unanswered, so that action was refused. Do it another "
     "way, or park it in HANDOFF.md as owed to the operator, and continue the round."
 )
+LIMIT_RESUME = (
+    "Supervisor: the usage limit that stopped this session should have reset. Continue round "
+    "{round} from where you stopped. If the limit is still in force, do nothing: the supervisor "
+    "waits again."
+)
 
 
 @dataclass(frozen=True)
@@ -232,7 +344,9 @@ class Config:
     blocked_s: int = 30 * 60
     settle_s: int = 10 * 60
     round_cap_s: int = 12 * 3600
-    limit_max_s: int = 6 * 3600
+    limit_max_s: int = 6 * 3600  # a limit notice that names no reset time
+    limit_margin_s: int = 5 * 60  # waited after the reset time a notice names
+    limit_reset_max_s: int = 8 * 86400  # a named reset further away than this is not believed
     max_nudges: int = 3
     max_recycles: int = 2
     max_no_advance: int = 3
@@ -253,6 +367,11 @@ class Tracker:
     blocked_since: float | None = None
     done_since: float | None = None
     limited_since: float | None = None
+    limit_until: float | None = None  # the reset time the limit notice named
+    limit_probes: int = 0  # "continue" prompts sent after a limit, since the last progress
+    limited_total: float = 0.0  # time this round spent waiting on a limit
+    had_limit: bool = False
+    undelivered: int = 0  # consecutive nudges Herdr could not deliver
     recycles: int = 0
     no_advance: int = 0
     diagnosing: bool = False  # this round reconciles and diagnoses before it plans
@@ -269,17 +388,26 @@ class Observation:
     sentinel: dict[str, Any] | None  # already matched to this round
     activity: float  # newest transcript write, subagents included
     limited: bool = False
+    limit_until: float | None = None  # the reset time on the limit notice, if it names one
     stop_now: bool = False
     stop_after_round: bool = False
 
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # wait|nudge_silent|nudge_progress|deny|next|recycle|halt_requested|wait_requested|diagnose|halt
+    kind: str  # wait|nudge_silent|nudge_progress|deny|resume|next|recycle|halt_requested|wait_requested|diagnose|halt
     reason: str = ""
     cause: str = ""
     until: float | None = None
     wake: dict[str, Any] | None = None  # a wait that also ends on this --wake-on (wait_of)
+
+
+def _limit_over(t: Tracker, now: float) -> None:
+    """Close a usage-limit wait: its time counts neither to the round cap nor as no progress."""
+    paused = now - (t.limited_since or now)
+    t.limited_total += paused
+    t.last_progress = min(now, t.last_progress + paused)
+    t.limited_since = t.limit_until = None
 
 
 def decide(cfg: Config, t: Tracker, o: Observation) -> Action:
@@ -299,7 +427,9 @@ def decide(cfg: Config, t: Tracker, o: Observation) -> Action:
             return Action("halt_requested", f"round asked to halt: {reason}", cause=cause)
         if outcome == "wait":
             until = o.sentinel.get("until")
-            return Action("wait_requested", reason, cause=cause, until=float(until) if until else None)
+            return Action(
+                "wait_requested", reason, cause=cause, until=float(until) if until else None
+            )
         return Action("next", "round complete")
     if o.status is None:
         return Action("recycle", "agent is gone without completing the round")
@@ -312,14 +442,32 @@ def decide(cfg: Config, t: Tracker, o: Observation) -> Action:
         return Action("wait", "blocked on a dialog")
     t.blocked_since = None
 
-    if o.limited:
-        t.limited_since = t.limited_since or o.now
-        if o.now - t.limited_since < cfg.limit_max_s:
-            return Action("wait", "usage limit")
-    else:
-        t.limited_since = None
+    # A usage limit is waited out, not nudged: until the reset time the notice names, else for
+    # limit_max_s. Then the planner is asked to continue. Those prompts are bounded like nudges,
+    # so a stale notice on a stuck session cannot hold the round forever.
+    limited = o.limited and t.limit_probes < cfg.max_nudges
+    if limited and t.limited_since is None and o.now - t.last_nudge < cfg.limit_margin_s:
+        limited = False  # just prompted: the planner gets time to answer before the notice counts
+    if limited:
+        if t.limited_since is None:  # the reset time is read once: "resets in 3h" ages on screen
+            t.limited_since, t.had_limit = o.now, True
+            if o.limit_until is not None and o.limit_until - o.now <= cfg.limit_reset_max_s:
+                t.limit_until = o.limit_until
+        if t.limit_until is not None:
+            end = t.limit_until + cfg.limit_margin_s
+            stamp = time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(t.limit_until))
+            reason = f"usage limit until {stamp}"
+        else:
+            end, reason = t.limited_since + cfg.limit_max_s, "usage limit"
+        if o.now < end:
+            return Action("wait", reason)
+        _limit_over(t, o.now)
+        t.limit_probes += 1
+        return Action("resume", "the usage limit should have reset")
+    if t.limited_since is not None:  # the notice went away by itself
+        _limit_over(t, o.now)
 
-    if o.now - t.started >= cfg.round_cap_s:
+    if o.now - t.started - t.limited_total >= cfg.round_cap_s:
         return Action("recycle", "round exceeded its time cap")
 
     silent = o.now - max(o.activity, t.last_nudge, t.started) >= cfg.silence_s
@@ -328,19 +476,30 @@ def decide(cfg: Config, t: Tracker, o: Observation) -> Action:
         return Action("wait")
     if o.now - t.last_nudge < cfg.nudge_gap_s:
         return Action("wait", "nudge spacing")
+    if t.undelivered >= cfg.max_nudges:  # the supervisor could not act; the planner was not silent
+        return Action("recycle", f"{t.undelivered} nudges could not be delivered")
     if t.nudges >= cfg.max_nudges:
         return Action("recycle", f"{t.nudges} nudges without outward progress")
     return Action("nudge_silent" if silent else "nudge_progress")
 
 
 def after_round(
-    cfg: Config, t: Tracker, *, recycled: bool, main_sha: str, waited: bool = False
+    cfg: Config,
+    t: Tracker,
+    *,
+    recycled: bool,
+    main_sha: str,
+    waited: bool = False,
+    limited: bool = False,
 ) -> Action | None:
     """Circuit breaker between rounds: a frozen default branch or repeated recycles call for a
     diagnosing round, never a blind retry. An advance of the default branch resets every counter.
     A round that ended waiting on the main path (``complete --wake-on``) is not counted as a round
-    without an advance: it chose to wait rather than fill the round."""
+    without an advance: it chose to wait rather than fill the round. A round that met a usage limit
+    (``limited``) and did not advance is not counted at all: a limit says nothing about the work."""
     advanced = bool(main_sha) and main_sha != t.main_at_start
+    if limited and not advanced:
+        return None
     t.no_advance = 0 if advanced else t.no_advance + (0 if waited else 1)
     t.recycles = t.recycles + 1 if recycled else 0
     if advanced:
@@ -481,10 +640,21 @@ class Herdr:
         )  # fmt: skip
         return made["tab"]["tab_id"], made["root_pane"]["pane_id"]
 
-    def start(self, pane: str, session: str, round_no: int, extra: Sequence[str]) -> None:
+    def start(
+        self,
+        pane: str,
+        session: str,
+        round_no: int,
+        extra: Sequence[str],
+        *,
+        planner: str = "claude",
+        model: str = "",
+        effort: str = "",
+    ) -> None:
+        args = planner_arguments(planner, session, round_no, extra, model=model, effort=effort)
         self._json(
-            "agent", "start", AGENT, "--kind", "claude", "--pane", pane, "--timeout", "120000",
-            "--", "--session-id", session, "-n", f"round-{round_no}", *extra,
+            "agent", "start", AGENT, "--kind", planner, "--pane", pane, "--timeout", "120000",
+            "--", *args,
             timeout=150,
         )  # fmt: skip
 
@@ -539,12 +709,24 @@ class Supervisor:
         extra: Sequence[str],
         herdr: Herdr | None = None,
         prompt: str = ROUND_PROMPT,
+        *,
+        planner: str = "",
+        planner_model: str = "",
+        planner_effort: str = "",
     ) -> None:
+        sup = CONFIG.get("supervisor", {})
+        self.planner = planner or str(sup.get("planner", "claude"))
+        if self.planner not in PLANNER_KINDS:
+            raise ValueError(f"unsupported planner harness: {self.planner}")
+        self.planner_model = planner_model or str(sup.get("planner_model", ""))
+        self.planner_effort = planner_effort or str(sup.get("planner_effort", ""))
         self.prompt = prompt
-        self.cfg, self.extra, self.herdr = cfg, (*PERMISSION_ARGS, *extra), herdr or Herdr()
+        self.cfg, self.extra, self.herdr = cfg, tuple(extra), herdr or Herdr()
         self.t = Tracker()
         self.tab = ""
         self.session = ""
+        self.activity = 0.0
+        self.activity_marker: tuple[Any, str] | None = None
         self.print_last = ""
         self.fp: str | None = None
         self.fp_at = 0.0
@@ -561,7 +743,7 @@ class Supervisor:
         others = [
             a.get("name") or a.get("pane_id")
             for a in self.herdr.agents()
-            if a.get("agent") == "claude"
+            if a.get("agent") in PLANNER_KINDS
             and a.get("cwd") == str(ROOT)
             and a.get("name") != AGENT
             and a.get("pane_id") != os.environ.get("HERDR_PANE_ID")
@@ -569,27 +751,40 @@ class Supervisor:
             and not is_manager(a, CONFIG, NAMES)
         ]
         if others and not allow_other:
-            sys.exit(f"refusing: other Claude sessions are working in {ROOT}: {others}")
+            sys.exit(f"refusing: other planner sessions are working in {ROOT}: {others}")
 
     def begin_round(self, round_no: int) -> None:
         (STATE / "complete.json").unlink(missing_ok=True)
         self.session = str(uuid.uuid4())
         self.tab, pane = self.herdr.new_tab()
+        self.activity, self.activity_marker = 0.0, None
         now = time.time()
         sha = main_sha(self.herdr.run)
         _dump(
             STATE / "current.json",
             {"round": round_no, "session": self.session, "tab": self.tab, "started": now,
-             "main_at_start": sha},
+             "main_at_start": sha, "planner": self.planner},
         )  # fmt: skip
         keep = dataclasses.asdict(self.t)
         keep.update(
             round=round_no, started=now, last_progress=now, last_nudge=0.0, nudges=0,
             blocked_since=None, done_since=None, limited_since=None, main_at_start=sha,
+            limit_until=None, limit_probes=0, limited_total=0.0, had_limit=False, undelivered=0,
         )  # fmt: skip
         self.t = Tracker(**keep)
         time.sleep(2)  # the new tab's shell must reach its prompt
-        self.herdr.start(pane, self.session, round_no, self.extra)
+        if self.planner == "claude" and not self.planner_model and not self.planner_effort:
+            self.herdr.start(pane, self.session, round_no, self.extra)
+        else:
+            self.herdr.start(
+                pane,
+                self.session,
+                round_no,
+                self.extra,
+                planner=self.planner,
+                model=self.planner_model,
+                effort=self.planner_effort,
+            )
         text = self.prompt.format(round=round_no, script=SELF, lane_prefix=LANE_PREFIX, lanes=LANES)
         text += harness_rules(CONFIG)
         if self.t.diagnosing:
@@ -607,7 +802,9 @@ class Supervisor:
         if not cur or agent is None:
             return False
         if agent.get("cwd") not in (None, str(ROOT)):
-            sys.exit(f"refusing: agent {AGENT} belongs to {agent.get('cwd')}; set [supervisor] name")
+            sys.exit(
+                f"refusing: agent {AGENT} belongs to {agent.get('cwd')}; set [supervisor] name"
+            )
         self.session, self.tab = cur["session"], cur["tab"]
         now = time.time()
         self.t = Tracker(round=cur["round"], started=cur["started"], last_progress=now,
@@ -630,18 +827,25 @@ class Supervisor:
     def observe(self, now: float) -> Observation:
         agent = self.herdr.agent()
         status = agent.get("agent_status") if agent else None
-        activity = newest_activity(self.session, self.t.started)
-        limited = (
-            status is not None
-            and now - activity >= self.cfg.poll_s * 5
-            and bool(LIMIT_RE.search(self.herdr.screen()))
-        )
+        if self.planner == "claude":
+            activity = newest_activity(self.session, self.t.started)
+        else:
+            screen = self.herdr.screen() if agent else ""
+            marker = (agent.get("state_change_seq") if agent else None, screen)
+            if marker != self.activity_marker:
+                self.activity_marker = marker
+                self.activity = max(self.t.started, now)
+            activity = max(self.t.started, self.activity)
+        limited, limit_until = False, None
+        if status is not None and now - activity >= self.cfg.poll_s * 5:
+            limited, limit_until = limit_notice(self.herdr.screen(), now)
         return Observation(
             now=now,
             status=status,
             sentinel=read_sentinel(self.t.round),
             activity=activity,
             limited=limited,
+            limit_until=limit_until,
             stop_now=(STATE / "STOP").exists(),
             stop_after_round=stop_requested(),
         )
@@ -655,6 +859,7 @@ class Supervisor:
             return
         if self.fp is not None and new != self.fp:
             self.t.last_progress, self.t.nudges = now, 0
+            self.t.undelivered = self.t.limit_probes = 0
             log("outward progress")
         self.fp = new
 
@@ -686,7 +891,11 @@ class Supervisor:
         reported = set((_load(path) or {}).get("labels", []))
         fresh, now_dead = dead_lane_episodes(set(dead), reported)
         for label in fresh:
-            news("issue", f"Carried lane {label} is dead; resume it or stop carrying it"[:NOTE_MAX], label)
+            news(
+                "issue",
+                f"Carried lane {label} is dead; resume it or stop carrying it"[:NOTE_MAX],
+                label,
+            )
             log(f"carried lane {label} dead; resume: {dead[label]}")
         if now_dead != reported:
             _dump(path, {"labels": sorted(now_dead)})
@@ -760,17 +969,34 @@ class Supervisor:
         action = decide(self.cfg, self.t, self.observe(now))
         if action.kind != "wait" or action.reason != self.print_last:
             log(f"round {self.t.round}: {action.kind} {action.reason}")
+            if action.kind == "wait" and action.reason.startswith("usage limit"):
+                news("watchdog", f"Waiting on a {action.reason}")
             self.print_last = action.reason
         minutes = int((now - self.t.last_progress) // 60)
         if action.kind in ("nudge_silent", "nudge_progress"):
             quiet = int((now - newest_activity(self.session, self.t.started)) // 60)
             text = SILENT_NUDGE if action.kind == "nudge_silent" else PROGRESS_NUDGE
-            self.herdr.prompt(text.format(minutes=quiet or minutes, round=self.t.round))
-            self.t.nudges += 1
-            news("watchdog", f"Nudged the planner: {action.kind.removeprefix('nudge_')}")
+            rc, out = self.herdr.prompt(text.format(minutes=quiet or minutes, round=self.t.round))
+            self.t.last_nudge = now
+            if rc:  # not delivered is not the same as not answered: it does not spend a nudge
+                self.t.undelivered += 1
+                log(f"round {self.t.round}: nudge not delivered: {out[:200]}")
+                news("watchdog", "A nudge did not reach the planner")
+            else:
+                self.t.nudges, self.t.undelivered = self.t.nudges + 1, 0
+                news("watchdog", f"Nudged the planner: {action.kind.removeprefix('nudge_')}")
+        elif action.kind == "resume":
+            news("watchdog", "The usage limit should have reset; asked the planner to continue")
+            agent = self.herdr.agent()
+            if agent is not None and agent.get("agent_status") != "working":
+                self.herdr.keys("esc")  # a limit notice can hold a chooser open
+                time.sleep(2)
+            self.herdr.prompt(LIMIT_RESUME.format(round=self.t.round))
             self.t.last_nudge = now
         elif action.kind == "deny":
-            self.herdr.notify(f"Round loop {NAMES['slug']}: dialog timed out", f"round {self.t.round}")
+            self.herdr.notify(
+                f"Round loop {NAMES['slug']}: dialog timed out", f"round {self.t.round}"
+            )
             news("watchdog", "An unanswered approval dialog was refused")
             self.herdr.keys("esc")
             time.sleep(2)
@@ -788,7 +1014,7 @@ class Supervisor:
             sha = main_sha(self.herdr.run)
             breaker = after_round(
                 self.cfg, self.t, recycled=action.kind == "recycle", main_sha=sha,
-                waited=wake is not None and action.kind == "next",
+                waited=wake is not None and action.kind == "next", limited=self.t.had_limit,
             )  # fmt: skip
             route = between_rounds(self.cfg, self.t, action, breaker)
             if route.kind == "wait" and wake:
@@ -975,7 +1201,10 @@ def track_main_path(round_no: int, path: dict[str, Any], herdr: Herdr) -> None:
         )
         notified = True
     record = {"item": path["item"], "blocker": blocker, "owner": path["owner"]}
-    _dump(STATE / "main_path.json", {**record, "streak": streak, "round": round_no, "notified": notified})
+    _dump(
+        STATE / "main_path.json",
+        {**record, "streak": streak, "round": round_no, "notified": notified},
+    )
 
 
 def wait_of(sentinel: dict[str, Any], now: float) -> dict[str, Any]:
@@ -985,7 +1214,11 @@ def wait_of(sentinel: dict[str, Any], now: float) -> dict[str, Any]:
     except (TypeError, ValueError):
         until = now
     since = _at(sentinel)
-    return {"path": str(sentinel["wake_on"]), "until": until, "since": now if since is None else since}
+    return {
+        "path": str(sentinel["wake_on"]),
+        "until": until,
+        "since": now if since is None else since,
+    }
 
 
 def wake_reason(wait: dict[str, Any], now: float, *, timed: bool = True) -> str:
@@ -1080,7 +1313,11 @@ def render(view: dict[str, Any], width: int, rows: int, offset: int) -> list[str
         _paint("none", "2")
     ]
     lanes = "   ".join(f"{name} {state}" for name, state in view["lanes"]) or "none"
-    top += [rule, _paint("LANES ", "1") + _paint(view.get("lanes_kind", "(agent state, not lane state)"), "2")]
+    top += [
+        rule,
+        _paint("LANES ", "1")
+        + _paint(view.get("lanes_kind", "(agent state, not lane state)"), "2"),
+    ]
     top += textwrap.wrap(lanes, width) or []
     top += [rule, _paint("NEWS ", "1") + _paint("newest first", "2")]
     feed = [
@@ -1276,7 +1513,7 @@ def complete(
             print(f"--until is not an ISO time: {until}", file=sys.stderr)
             return 2
         if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+            stamp = stamp.replace(tzinfo=datetime.UTC)
         payload["until"] = stamp.timestamp()
     _dump(STATE / "complete.json", payload)
     track_main_path(cur["round"], path, Herdr(run))
@@ -1310,7 +1547,9 @@ def dry_run(cfg: Config) -> int:
     print("named agents:", [a.get("name") for a in agents if a.get("name")])
     holder = next((a for a in agents if a.get("name") == AGENT), None)
     print(f"names={NAMES}")
-    print(f"name {AGENT} in use:", holder is not None, f"(cwd {holder.get('cwd')})" if holder else "")
+    print(
+        f"name {AGENT} in use:", holder is not None, f"(cwd {holder.get('cwd')})" if holder else ""
+    )
     print("HALT present:", (STATE / "HALT").exists())
     print("fingerprint ok:", fingerprint() is not None)
     first = ROUND_PROMPT.format(round=1, script=SELF, lane_prefix=LANE_PREFIX, lanes=LANES)
@@ -1342,6 +1581,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     up_p.add_argument("--prompt-file")
     up_p.add_argument("--allow-other", action="store_true")
     up_p.add_argument("--set", action="append", default=[], metavar="KEY=SECONDS")
+    for command in (run_p, up_p):
+        command.add_argument("--planner", choices=PLANNER_KINDS, default="")
+        command.add_argument("--planner-model", default="")
+        command.add_argument("--planner-effort", default="")
+        command.add_argument("--planner-arg", action="append", default=[])
     note_p = sub.add_parser("note")
     note_p.add_argument("--kind", choices=NOTE_KINDS)
     note_p.add_argument("--text", default="")
@@ -1369,6 +1613,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             set_deadline(args.limit)
         extra = [f"--set={item}" for item in args.set]
         extra += ["--allow-other"] if args.allow_other else []
+        extra += [f"--planner={args.planner}"] if args.planner else []
+        extra += [f"--planner-model={args.planner_model}"] if args.planner_model else []
+        extra += [f"--planner-effort={args.planner_effort}"] if args.planner_effort else []
+        extra += [f"--planner-arg={item}" for item in args.planner_arg]
         return up([*extra, *([f"--prompt-file={args.prompt_file}"] if args.prompt_file else [])])
     cfg = Config()
     if args.cmd == "run":
@@ -1376,7 +1624,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.dry_run:
             return dry_run(cfg)
         prompt = args.prompt_file.read_text() if args.prompt_file else ROUND_PROMPT
-        Supervisor(cfg, args.claude_arg, prompt=prompt).run(allow_other=args.allow_other)
+        Supervisor(
+            cfg,
+            (*args.claude_arg, *args.planner_arg),
+            prompt=prompt,
+            planner=args.planner,
+            planner_model=args.planner_model,
+            planner_effort=args.planner_effort,
+        ).run(allow_other=args.allow_other)
         return 0
     if args.cmd == "complete":
         return complete(
