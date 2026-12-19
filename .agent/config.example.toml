@@ -33,11 +33,13 @@ merge_authority = "designated reviewer/operator; executor never self-merges"
 # Optional: only read by scripts/round_supervisor.py (see .agent/supervisor.md).
 # [supervisor]
 # name = "my-repo"          # Herdr name slug; defaults to the checkout's directory name
+# planner = "claude"        # planner harness: claude (default), agy, codex or opencode
 # permission_mode = "auto"   # unattended sessions cannot answer approval dialogs
-# lane_harnesses = ["codex", "claude", "opencode"]   # executor preference; next one on a limit
+# lane_harnesses = ["agy", "codex", "claude", "opencode"]   # executor preference; next one on a limit
 # manager_names = ["loop-manager-my-repo"]           # sessions that never block `run`
 #
 # [supervisor.harness_commands]   # launch templates; {worktree}, {task}, {model} are filled in
+# agy = 'agy --mode auto --dangerously-skip-permissions -p "{task}"'
 # codex = 'codex exec --approve-for-me -C {worktree} "{task}"'
 # claude = 'claude -p --permission-mode auto "{task}"'
 # opencode = 'opencode run --auto -m {model} "{task}"'
