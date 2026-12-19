@@ -13,8 +13,13 @@ touches the dev database. Tests marked requires_mineru, requires_vllm or require
 One stage: bash scripts/gate.sh backend | cli | frontend"""
 
 [policy]
-merge_authority = """planner, for every PR (operator, 2026-12-14): gh pr merge --merge --match-head-commit <reviewed
-head>, after review and green CI. Executors never merge"""
+merge_authority = """planner, for every PR (operator, 2026-12-14), through python3 scripts/merge_guard.py
+only (raw gh pr merge is denied): after review at the current head and green CI. PRs touching
+.agent/config.toml, .claude/ or the guard stay with the operator. Executors never merge"""
+
+[merge_guard]
+method = "merge"
+operator_paths = []   # only the guard's built-in set; plan and spec PRs stay the planner's
 
 [supervisor]
 name = "kyokki"           # Herdr names: round-planner-kyokki, round-loop-kyokki
