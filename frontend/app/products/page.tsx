@@ -40,7 +40,7 @@ import {
 import { useErrorText } from '@/lib/errorText'
 import type { EstimateScope } from '@/lib/api/products'
 import { categoryName as localizeCategory, displayName } from '@/lib/displayName'
-import { useT } from '@/lib/i18n'
+import { unitLabel, useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import { auditRows, type AuditRow, type Edge } from '@/lib/shelfLifeAudit'
 import type { CatalogEstimateResponse, ProductMaster } from '@/types/product'
@@ -65,13 +65,6 @@ function sizeNote(product: ProductMaster, t: Translate): string | null {
   if (product.avg_piece_grams) return t('products.size.piece', { grams: product.avg_piece_grams })
   if (product.pack_grams) return t('products.size.pack', { grams: product.pack_grams })
   return null
-}
-
-/** A unit the catalogue does not know (none today) shows as served, not as its key. */
-function unitLabel(unit: string, t: Translate): string {
-  const key = `productSheet.units.${unit}`
-  const label = t(key)
-  return label === key ? unit : label
 }
 
 function ProductRow({
@@ -209,7 +202,7 @@ function ProposedChanges({
   onApply: () => void
   onDismiss: () => void
 }) {
-  const { t } = useT()
+  const { t, language } = useT()
   if (result.applied) return null
 
   if (result.changes.length === 0) {
@@ -247,7 +240,7 @@ function ProposedChanges({
             className="flex items-baseline justify-between gap-3 text-sm"
           >
             <span className="truncate text-ui-text dark:text-ui-dark-text">
-              {change.canonical_name}
+              {displayName(change.product_display_names, change.canonical_name, language)}
             </span>
             <span className="shrink-0 text-ui-text-secondary dark:text-ui-dark-text-secondary">
               {t('products.proposal.change', {
@@ -275,7 +268,7 @@ function EmojiReviewList({ products }: { products: ProductMaster[] }) {
   const confirm = useConfirmProductEmoji()
   const reject = useRejectProductEmoji()
   const toast = useToast()
-  const { t } = useT()
+  const { t, language } = useT()
   const errorText = useErrorText()
 
   if (products.length === 0) return null
@@ -298,7 +291,7 @@ function EmojiReviewList({ products }: { products: ProductMaster[] }) {
                 {product.emoji}
               </span>
               <span className="truncate text-ui-text dark:text-ui-dark-text">
-                {product.canonical_name}
+                {displayName(product.display_names, product.canonical_name, language)}
               </span>
             </span>
             <span className="flex shrink-0 gap-2">
@@ -507,7 +500,8 @@ function ProductsPageContent() {
         )}
 
         {isLoading && <SkeletonCard />}
-        {isError && (
+        {/* A failed poll keeps the list it had (LU2) */}
+        {isError && !products && (
           <p role="alert" className="text-ui-text dark:text-ui-dark-text">
             {t('products.loadError')}
           </p>

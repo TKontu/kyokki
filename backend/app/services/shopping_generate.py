@@ -167,6 +167,7 @@ async def _low_stock(
         line: dict[str, Any] = {
             "product_id": product.id,
             "name": product.canonical_name,
+            "product_display_names": product.display_names,
             "unit": unit,
             "min_stock": _amount(min_stock),
         }
@@ -307,6 +308,7 @@ async def _runout(
         line: dict[str, Any] = {
             "product_id": product.id,
             "name": product.canonical_name,
+            "product_display_names": product.display_names,
             "unit": unit,
             "on_hand": _amount(Decimal(f.active_stock)),
             # 0 for a product with no minimum: the line schema requires one.

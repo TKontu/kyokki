@@ -69,6 +69,10 @@ export const en = {
     expiry: 'Expiry',
     category: 'Category',
   },
+  notFound: {
+    title: 'This page could not be found.',
+    back: 'Back to the fridge',
+  },
   errorScreen: {
     title: 'Something went wrong',
     body:
@@ -109,6 +113,7 @@ export const en = {
     add: '+ Add',
   },
   inventory: {
+    tile: { more: 'More for {name}' },
     fridgeView: {
       loading: 'Loading inventory',
       loadError: 'Failed to load inventory.',
@@ -284,6 +289,7 @@ export const en = {
       trendTitleEmpty: '{week}: nothing gone',
       trendTitleCounted: '{week}: {discarded} of {total} ({percent} %)',
     },
+    loadError: 'Could not load the history.',
     empty: 'Nothing has been thrown away or finished in this window.',
     showMore: 'Show more',
   },

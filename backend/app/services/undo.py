@@ -39,6 +39,7 @@ class UndoStep:
     action: str
     quantity_consumed: Decimal
     direction: Literal["up", "down"] | None = None
+    product_display_names: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,8 @@ async def preview(db: AsyncSession) -> tuple[UUID, Any, list[UndoStep]] | None:
             action=str(row.action),
             quantity_consumed=Decimal(str(row.quantity_consumed)),
             direction=crud_log.correction_direction(row),
+            # Loaded with the rows' products (`display_name_rows` is `selectin`): no query here
+            product_display_names=row.product_display_names,
         )
         for row in rows
     ]

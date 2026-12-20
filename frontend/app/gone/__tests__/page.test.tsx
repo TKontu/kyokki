@@ -138,6 +138,7 @@ function renderGone() {
       </ToastProvider>
     </QueryClientProvider>
   )
+  return client
 }
 
 describe('The Gone screen', () => {
@@ -242,6 +243,60 @@ describe('The Gone screen', () => {
     renderGone()
 
     expect(await screen.findByText(/Nothing has been thrown away or finished/i)).toBeInTheDocument()
+  })
+
+  describe('when it cannot be loaded (LU2)', () => {
+    afterEach(() => window.localStorage.clear())
+
+    const down = (path: string) =>
+      server.use(http.get(`${API_URL}${path}`, () => new HttpResponse(null, { status: 503 })))
+
+    it.each([
+      ['en', 'Could not load the history.', /Nothing has been thrown away|Not enough has gone|^none$/],
+      ['fi', 'Historian lataus epäonnistui.', /Mitään ei ole|ei mitään|liian vähän/i],
+    ])('says so instead of "nothing": %s', async (language, text, nothing) => {
+      window.localStorage.setItem(LANGUAGE_KEY, language)
+      api([], {})
+      down('/consumption-log')
+      down('/consumption-log/summary')
+      down('/consumption-log/waste')
+
+      renderGone()
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(text)
+      await waitFor(() => expect(screen.getAllByText(text)).toHaveLength(2))
+      expect(screen.queryByText(nothing)).not.toBeInTheDocument()
+    })
+
+    it('keeps the list when only the counts fail, and does not call them none', async () => {
+      api([MEAT])
+      down('/consumption-log/summary')
+
+      renderGone()
+
+      expect(await screen.findByText('Minced Meat')).toBeInTheDocument()
+      expect(screen.queryByText('none')).not.toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('keeps what it has when a later poll fails', async () => {
+      api([MEAT, MILK])
+      const client = renderGone()
+      await screen.findByText('Minced Meat')
+      await screen.findByText('8 items')
+
+      down('/consumption-log')
+      down('/consumption-log/summary')
+      down('/consumption-log/waste')
+      await act(async () => {
+        await client.refetchQueries()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+
+      expect(screen.getByText('Minced Meat')).toBeInTheDocument()
+      expect(screen.getByText('8 items')).toBeInTheDocument()
+      expect(screen.queryByText('Could not load the history.')).not.toBeInTheDocument()
+    })
   })
 
   it('shows the waste rate and the categories that waste the most', async () => {

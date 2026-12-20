@@ -16,7 +16,7 @@ import React, { useRef, useState } from 'react'
 import Button from '@/components/ui/Button'
 import { fieldErrorClass, fieldInputClass } from '@/components/ui/formStyles'
 import { newIdempotencyKey } from '@/lib/api/shopping'
-import { useT } from '@/lib/i18n'
+import { unitLabel, useT } from '@/lib/i18n'
 import type { ShoppingListItemCreate, ShoppingUnit } from '@/types/shopping'
 
 export const UNITS: readonly ShoppingUnit[] = ['dl', 'tsp', 'tbsp', 'g', 'pcs']
@@ -110,10 +110,10 @@ export function QuickAddRow({ onAdd, pending = false }: QuickAddRowProps) {
         aria-label={t('shopping.quickAddRow.unitLabel')}
         className={`${fieldInputClass} w-24`}
       >
-        <option value="">pcs</option>
+        <option value="">{unitLabel('pcs', t)}</option>
         {UNITS.map((each) => (
           <option key={each} value={each}>
-            {each}
+            {unitLabel(each, t)}
           </option>
         ))}
       </select>

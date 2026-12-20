@@ -141,5 +141,24 @@ describe('QuickAddRow', () => {
       expect(screen.getByLabelText('Yksikkö')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Lisää' })).toBeInTheDocument()
     })
+
+    it('offers the units in Finnish and still sends the one the API knows (FI3)', async () => {
+      window.localStorage.setItem(LANGUAGE_KEY, 'fi')
+      const onAdd = jest.fn().mockResolvedValue(undefined)
+      render(<QuickAddRow onAdd={onAdd} />)
+
+      const units = screen.getAllByRole('option').map((option) => option.textContent)
+      expect(units).toEqual(['kpl', 'dl', 'tl', 'rkl', 'g', 'kpl'])
+
+      fireEvent.change(screen.getByLabelText('Tuotteen nimi'), { target: { value: 'Suola' } })
+      fireEvent.change(screen.getByLabelText('Yksikkö'), { target: { value: 'tsp' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Lisää' }))
+      await waitFor(() =>
+        expect(onAdd).toHaveBeenCalledWith(
+          { name: 'Suola', quantity: 1, unit: 'tsp' },
+          expect.any(String)
+        )
+      )
+    })
   })
 })

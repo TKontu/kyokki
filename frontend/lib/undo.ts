@@ -14,12 +14,12 @@
  * `describeUndo` takes an optional `Language` (review F1, round 2026-10-03-1): the planner's
  * original spec never granted this file, so a Finnish screen still read "Used some · Apples".
  * No hooks here, by design - the caller (already holding `useLanguage()`) passes the language
- * in. Defaulting to `'en'` keeps every existing caller's output byte-identical. `product_name`
- * (the API's own text, not `display_names`) is unaffected either way - `UndoStep` carries no
- * display-name map to resolve it from.
+ * in. Defaulting to `'en'` keeps every existing caller's output byte-identical. The food reads in
+ * that language too, where the product has a name in it (FI3).
  */
 
 import type { UndoPreview, UndoStep } from '@/types/consumption'
+import { displayName } from './displayName'
 import type { Language } from './language'
 
 const VERBS: Record<string, string> = {
@@ -51,7 +51,8 @@ function what(step: UndoStep, language: Language): string {
 export function describeUndo(preview: UndoPreview, language: Language = 'en'): string {
   const [first] = preview.steps
   if (preview.steps.length === 1) {
-    return `${what(first, language)} · ${first.product_name}`
+    const name = displayName(first.product_display_names, first.product_name, language)
+    return `${what(first, language)} · ${name}`
   }
   // Several rows are one action - a cleared shelf, or a shelf put back. Finnish numeral
   // agreement: a count other than one takes the partitive singular ("3 tuotetta"), never the

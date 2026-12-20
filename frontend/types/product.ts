@@ -142,6 +142,9 @@ export interface EmojiReferenceEntry {
 export interface CatalogEstimateChange {
   id: string
   canonical_name: string
+  // The product's name by language code (FI3); a language with no entry falls back to
+  // `canonical_name`. Optional, as on `InventoryItem`, so older fixtures still typecheck.
+  product_display_names?: Record<string, string>
   category: string
   current_days: number
   proposed_days: number

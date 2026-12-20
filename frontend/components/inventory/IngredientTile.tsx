@@ -14,7 +14,7 @@
 import { useState } from 'react'
 import { iconUrl } from '@/lib/api/products'
 import { displayName } from '@/lib/displayName'
-import { useLanguage } from '@/lib/language'
+import { useT } from '@/lib/i18n'
 import { productIconGlyph, resolveProductIcon } from '@/lib/productIcon'
 import { STALENESS, stalenessLabel, stalenessOf } from '@/lib/staleness'
 import type { InventoryItem } from '@/types/inventory'
@@ -28,7 +28,7 @@ export interface IngredientTileProps {
 }
 
 export function IngredientTile({ item, onSelect, onMore }: IngredientTileProps) {
-  const [language] = useLanguage()
+  const { t, language } = useT()
   const name = displayName(item.product_display_names, item.product_name, language)
   const tier = stalenessOf(item)
   const style = STALENESS[tier]
@@ -96,7 +96,7 @@ export function IngredientTile({ item, onSelect, onMore }: IngredientTileProps) 
       {onMore && (
         <button
           type="button"
-          aria-label={`More for ${name}`}
+          aria-label={t('inventory.tile.more', { name })}
           onClick={() => onMore(item.id)}
           className="absolute right-0 top-0 flex h-touch w-touch items-center justify-center rounded-full text-lg leading-none opacity-70 hover:opacity-100"
         >

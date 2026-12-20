@@ -13,8 +13,9 @@ import Button from '@/components/ui/Button'
 import { useGenerateShoppingList } from '@/hooks/useShopping'
 import { useToast } from '@/hooks/useToast'
 import { newIdempotencyKey } from '@/lib/api/shopping'
+import { displayName } from '@/lib/displayName'
 import { useErrorText } from '@/lib/errorText'
-import { formatDate, formatNumber, useT } from '@/lib/i18n'
+import { formatDate, formatNumber, unitLabel, useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import type { Language } from '@/lib/language'
 import type {
@@ -77,7 +78,8 @@ function LineText({
   const date = line.runs_out_on
     ? ` · ${t('shopping.generate.runsOut', { date: formatDate(line.runs_out_on, language) })}`
     : ''
-  return <>{`${line.name} · ${need} ${line.unit}${date}`}</>
+  const name = displayName(line.product_display_names, line.name, language)
+  return <>{`${name} · ${need} ${unitLabel(line.unit, t)}${date}`}</>
 }
 
 function GenerateForm({ onClose }: { onClose: () => void }) {
@@ -246,7 +248,7 @@ function GenerateForm({ onClose }: { onClose: () => void }) {
                     className="text-ui-text-secondary dark:text-ui-dark-text-secondary"
                   >
                     {/* The server's reason is English; each one is a unit it cannot convert */}
-                    {line.name} ·{' '}
+                    {displayName(line.product_display_names, line.name, language)} ·{' '}
                     {language === 'en' ? line.reason : t('shopping.generate.skippedReason')}
                   </li>
                 ))}

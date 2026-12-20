@@ -154,6 +154,13 @@ class ShoppingGenerateLine(BaseModel):
 
     product_id: UUID
     name: str
+    product_display_names: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "The product's name by language code, e.g. {'fi': 'Maito'}; a language with "
+            "no entry falls back to `name` (FI3)."
+        ),
+    )
     need: JsonDecimal | None = None
     unit: str
     on_hand: JsonDecimal | None = None

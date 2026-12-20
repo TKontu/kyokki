@@ -121,6 +121,7 @@ describe('ShoppingItemRow', () => {
 
       expect(screen.getByText('Autom.')).toBeInTheDocument()
       expect(screen.getByText('Kiireellinen')).toBeInTheDocument()
+      expect(screen.getByText('6 kpl')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Merkitse Bananas ostetuksi' })).toBeInTheDocument()
     })
   })

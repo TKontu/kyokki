@@ -731,6 +731,8 @@ describe('ProductEditSheet icon', () => {
 // Q18 build: the exact emoji, ahead of the generated image in the same preview. A proposal shows
 // Confirm/Reject; otherwise a picker limited to the reference list, plus "No emoji".
 describe('ProductEditSheet emoji', () => {
+  afterEach(() => window.localStorage.clear())
+
   function emojiSection() {
     return screen.getByRole('group', { name: 'Emoji' })
   }
@@ -755,6 +757,16 @@ describe('ProductEditSheet emoji', () => {
     expect(screen.getByRole('button', { name: 'pretzel' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'cheese wedge' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'No emoji' })).toBeInTheDocument()
+  })
+
+  it('leaves the English emoji names out in Finnish (FI3)', async () => {
+    window.localStorage.setItem('kyokki.language', 'fi')
+    renderSheet()
+
+    // The emoji is its own name: a screen reader reads it in the device's language
+    expect(await screen.findByRole('button', { name: '🥨' })).not.toHaveAttribute('title')
+    expect(screen.queryByRole('button', { name: 'pretzel' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ei emojia' })).toBeInTheDocument()
   })
 
   it('marks a table-set exact emoji as the picker selection, not just a cook pick', async () => {

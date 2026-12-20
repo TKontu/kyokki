@@ -33,6 +33,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.crud.product_master import MovedInventoryItem, get_products
 from app.models.product_master import ProductMaster
+from app.services.display_names import display_names_by_product
 from app.services.expiry_recompute import recompute_expiry_for_product
 from app.services.llm_extractor import LLMExtractionError, extract_json_object
 from app.services.llm_http import LLMAuthError, post_chat
@@ -235,6 +236,7 @@ class ProposedChange:
     proposed_days: int
     current_opened: int | None
     proposed_opened: int | None
+    product_display_names: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -320,6 +322,8 @@ async def estimate_products(
         ]
     )
 
+    # One query for all of them: the products may come from a caller that did not load names
+    names = await display_names_by_product(db, [UUID(each.id) for each in estimates])
     changes: list[ProposedChange] = []
     for estimate in estimates:
         product = by_id[estimate.id]
@@ -351,6 +355,7 @@ async def estimate_products(
                 proposed_days=estimate.shelf_life_days,
                 current_opened=current_opened,
                 proposed_opened=proposed_opened,
+                product_display_names=names.get(UUID(estimate.id), {}),
             )
         )
 

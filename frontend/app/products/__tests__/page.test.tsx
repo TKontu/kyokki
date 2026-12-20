@@ -8,7 +8,7 @@
  */
 
 import React from 'react'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { http, HttpResponse } from 'msw'
 import { server, API_URL } from '@/test/msw/server'
@@ -82,6 +82,8 @@ afterEach(() => {
 })
 afterAll(() => server.close())
 
+let queryClient: QueryClient
+
 function renderPage(initialProducts: ProductMaster[], estimate?: CatalogEstimateResponse) {
   const calls: string[] = []
   // Mutable, so confirming or rejecting an emoji (Q18 build) is reflected on the next
@@ -142,7 +144,7 @@ function renderPage(initialProducts: ProductMaster[], estimate?: CatalogEstimate
       )
     })
   )
-  const queryClient = new QueryClient({
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   render(
@@ -366,6 +368,30 @@ describe('ProductsPage', () => {
 
     await screen.findByText('Ground beef')
     expect(screen.queryByRole('button', { name: /Estimate the guesses/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps the list and raises no alarm when a background poll fails (LU2)', async () => {
+    renderPage([product()])
+    await screen.findByText('Ground beef')
+
+    server.use(http.get(`${API_URL}/products`, () => new HttpResponse(null, { status: 503 })))
+    await act(async () => {
+      await queryClient.refetchQueries()
+      // The screen hears of it a tick later
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(queryClient.getQueryCache().findAll().some((q) => q.state.status === 'error')).toBe(true)
+    expect(screen.getByText('Ground beef')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('says so when the catalog cannot be loaded at all', async () => {
+    renderPage([])
+    server.use(http.get(`${API_URL}/products`, () => new HttpResponse(null, { status: 503 })))
+    await act(() => queryClient.resetQueries())
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the catalog.')
   })
 
   it('points an empty catalog at where products come from', async () => {
@@ -706,6 +732,52 @@ describe('chrome in Finnish (Post-MVP frontier item 13, phase 4)', () => {
     expect(proposal).toHaveTextContent('5 → 2 pv')
     expect(within(proposal).getByRole('button', { name: 'Tallenna 1' })).toBeInTheDocument()
     expect(within(proposal).getByRole('button', { name: 'Hylkää' })).toBeInTheDocument()
+  })
+
+  it('names the products of a proposal in Finnish, where they have a name (FI3)', async () => {
+    const change = {
+      category: 'meat',
+      current_days: 5,
+      proposed_days: 2,
+      current_opened: null,
+      proposed_opened: null,
+    }
+    renderPage([product()], {
+      considered: 2,
+      answered: 2,
+      applied: false,
+      items_redated: 0,
+      changes: [
+        {
+          ...change,
+          id: 'p-mince',
+          canonical_name: 'Ground beef',
+          product_display_names: { fi: 'Jauheliha' },
+        },
+        { ...change, id: 'p-tofu', canonical_name: 'Tofu', product_display_names: {} },
+      ],
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Arvioi oletusarvot' }))
+
+    const proposal = await screen.findByRole('region', { name: 'Ehdotetut säilyvyysajat' })
+    const [mince, tofu] = within(proposal).getAllByRole('listitem')
+    expect(mince).toHaveTextContent('Jauheliha')
+    expect(mince).not.toHaveTextContent('Ground beef')
+    expect(tofu).toHaveTextContent('Tofu')
+  })
+
+  it('names the products with an emoji to confirm in Finnish (FI3)', async () => {
+    renderPage([
+      product({ emoji: '🥩', emoji_match: 'proposed', display_names: { fi: 'Jauheliha' } }),
+      product({ id: 'p-tofu', canonical_name: 'Tofu', emoji: '🧊', emoji_match: 'proposed' }),
+    ])
+
+    const review = await screen.findByRole('region', { name: 'Vahvistettavat emojit' })
+    const [mince, tofu] = within(review).getAllByRole('listitem')
+    expect(mince).toHaveTextContent('Jauheliha')
+    expect(mince).not.toHaveTextContent('Ground beef')
+    expect(tofu).toHaveTextContent('Tofu')
   })
 
   it('flags the audit in Finnish', async () => {

@@ -114,6 +114,19 @@ describe('ItemEditSheet', () => {
     expect(within(locations).getByRole('radio', { name: 'Komero' })).toBeInTheDocument()
   })
 
+  it('names the category in Finnish, or as served when it is not a seeded one (FI3)', () => {
+    window.localStorage.setItem('kyokki.language', 'fi')
+    mockApi()
+    renderSheet()
+    expect(screen.getByText('Kategoria: Juomat')).toBeInTheDocument()
+
+    moved({ category: 'pet_food', category_name: 'Pet food' })
+    expect(screen.getByText('Kategoria: Pet food')).toBeInTheDocument()
+
+    moved({ category_name: '' })
+    expect(screen.getByText('Kategoria: Ei kategoriaa')).toBeInTheDocument()
+  })
+
   it('is prefilled from the item and Save waits for a change', () => {
     mockApi()
     renderSheet()

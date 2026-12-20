@@ -82,6 +82,9 @@ export interface ShoppingGenerateRequest {
 export interface ShoppingGenerateLine {
   product_id: string
   name: string
+  // The product's name by language code (FI3); a language with no entry falls back to
+  // `name`. Optional, as on `InventoryItem`, so older fixtures still typecheck.
+  product_display_names?: Record<string, string>
   need: number | null
   unit: string
   on_hand: number | null
