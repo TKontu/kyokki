@@ -37,14 +37,14 @@ one tap on Confirm, with a tap on a line only to correct it, and no English text
 | RV4 | Tune matching from RV0's numbers (shortlist, selection prompt, catalog hint) | M | after RV0 has run on the homelab |
 | RV5 | The matching report knows the new outcomes: a same-name join, a match left untouched (not a tap), and the cook's own pick | S | merged (#219); not yet seen on the homelab |
 | FI2 | Errors, toasts and status messages in Finnish. [`items/FI2.md`](items/FI2.md) | M | merged (#231); not yet seen on the iPad |
-| FI3 | No English left in Finnish, a test that fails on new untranslated text, and one wording list for the operator. [`items/FI3.md`](items/FI3.md) | S | merged (#234); not yet seen on the iPad; the wording list waits for the operator |
-| FI4 | The last English in Finnish: "Unknown store" and "date not read" in the item sheet (`ItemEditSheet.tsx` calls `storeName` and `receiptDate` without the language), and the chain names "S-group" and "K-group" (`lib/receipts.ts`). Then the operator's answers to the wording list | S | first part ready |
+| FI3 | The English that FI2 left, a test that fails on new untranslated text, and one wording list for the operator. [`items/FI3.md`](items/FI3.md) | S | merged (#234); not yet seen on the iPad; the wording list waits for the operator |
+| FI4 | Known English still shown in Finnish: "Unknown store" and "date not read" in the item sheet (`ItemEditSheet.tsx` calls `storeName` and `receiptDate` without the language), and the chain names "S-group" and "K-group" (`lib/receipts.ts`). Then the operator's answers to the wording list | S | first part ready |
 
 **What is wrong today**
 - **Matching (RV4).** How often matching misses and how many proposals are wrong is not measured on
   real receipts yet (RV0/RV5 were deployed on 2026-12-20; the report has not been run).
 - **Finnish (FI4).** A receipt without a store or date still reads "Unknown store" or "date not read" in the
-  item sheet, and receipts name the chains "S-group" and "K-group".
+  item sheet, and the chains read "S-group" and "K-group" wherever they are named.
 - **Freezer (SL2).** Food taken out of the freezer keeps its freezer date, as DEC-10 settled; asked again.
 
 **Ruled (operator, 2026-12-14)**, recorded in `PRODUCT_IDENTITY_SPEC.md`, "Rulings (2026-12-14)":
@@ -3142,7 +3142,7 @@ Scope = the MVP increment plan above, waves 1–6. Nothing from "Post-MVP fronti
 
 **Errors get a code beside the text, not instead of it (planner, 2026-12-20, FI2)** — The API's English `detail` is unchanged, because the CLI and the bot read it. A code in the `X-Kyokki-Error-Code` header selects the Finnish text in the app; without a known code the screen shows its own Finnish fallback, never the server's English.
 
-**"Last updated" goes by the oldest list on screen that polls (planner, 2026-12-20, LU2)** — Not by the newest answer, because Undo polls on every stock page and would hide a stuck list. Allowed age: 6 minutes with a healthy stream, about 90 s without. A screen that must warn needs a `refetchInterval`; one where nothing polls never warns.
+**"Last updated" goes by the oldest list on screen that polls (planner, 2026-12-20, LU2)** — Not by the newest answer, because Undo polls on every stock page and would hide a stuck list. Allowed age: 6 minutes with a healthy stream, about 90 s without. A screen that must warn needs a `refetchInterval`; one where nothing polls never shows this line.
 
 **Emoji names are not translated (planner, 2026-12-20, FI3)** — The 166 names have no Finnish source in the repo, so in Finnish the picker shows the emoji alone rather than invented or English words.
 

@@ -5,9 +5,10 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
 - **Objective:** no screen left open shows something untrue, or a warning when nothing is wrong.
 - **Contract (#233; the two load messages in #234):**
   - "Last updated" goes by the lists on screen that poll, each judged by itself; the oldest late one
-    decides and gives the time. Allowed age: 6 minutes with a healthy stream, about 90 s without one,
-    counted from the drop. A page where nothing polls, such as Settings, never shows it. A page opened on
-    an old cached copy gives its first request 90 s.
+    decides and gives the time. Allowed age: 6 minutes with a healthy stream. Without one, about 90 s from
+    the last answer or the drop, whichever is later; over 6 minutes is always late. A page opened on an old
+    cached copy gives its first request 90 s; a copy still fresh enough not to ask counts from the opening.
+    A page where nothing polls, such as Settings, never shows it.
   - The area page works out its one-day window at each read, under one query key
     (`consumedWithinMs` in `useInventoryList`), so the tiles never blank.
   - The Undo preview polls like every list.

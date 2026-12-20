@@ -1,4 +1,4 @@
-# FI3: no English left in Finnish, and a test that keeps it so
+# FI3: the English that FI2 left, and a test against new untranslated text
 
 Status and dependencies live in `docs/TODO.md`, "Current frontier".
 
