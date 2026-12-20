@@ -253,7 +253,8 @@ describe('an item that leaves the list while its sheet is open', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(screen.getByText('No longer here · Oat drink')).toBeInTheDocument()
-    expect(document.body.getAttribute('style') ?? '').toBe('')
+    // The sheet gives the scroll lock back in a passive effect, after it has left the page
+    await waitFor(() => expect(document.body.getAttribute('style') ?? '').toBe(''))
   })
 
   it('keeps its own toast when the cook deletes it from the sheet', async () => {
