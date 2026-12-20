@@ -1,6 +1,6 @@
 """Reply texts for the Telegram bot."""
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 import pytest
@@ -207,3 +207,28 @@ class TestOtherTexts:
     def test_unsupported_and_too_large(self):
         assert "PDF" in messages.unsupported_text()
         assert "20 MB" in messages.too_large_text()
+
+
+@pytest.mark.parametrize(
+    ("start", "text"),
+    [
+        (None, "Waiting for the GPU."),
+        (
+            datetime(2026, 12, 20, 14, 10, tzinfo=UTC),
+            "Waiting for the GPU. Reading should start at about 16:10.",
+        ),
+        # 22:30 UTC is already Monday in Helsinki
+        (
+            datetime(2026, 12, 20, 22, 30, tzinfo=UTC),
+            "Waiting for the GPU. Reading should start on Monday at about 00:30.",
+        ),
+        # A week on, the weekday alone would read as today
+        (
+            datetime(2026, 12, 27, 7, 5, tzinfo=UTC),
+            "Waiting for the GPU. Reading should start on 27 December at about 09:05.",
+        ),
+    ],
+)
+def test_the_wait_names_its_start_in_helsinki_time(start, text):
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    assert messages.gpu_waiting_text(start, now) == text

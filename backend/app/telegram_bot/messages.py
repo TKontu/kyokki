@@ -1,11 +1,13 @@
 """Reply texts. Plain text only (no parse mode), so product names need no escaping."""
 
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from app.schemas.receipt import ReceiptResponse, ReceiptStatus
+from app.services.runout import TZ
 
 TELEGRAM_TEXT_LIMIT = 4096
 MAX_NEW_NAMES = 8
@@ -47,6 +49,24 @@ def received_text(ahead: int) -> str:
     if ahead <= 0:
         return "Received, reading the receipt…"
     return f"Received, queued ({ahead} ahead)…"
+
+
+def gpu_waiting_text(start: datetime | None, now: datetime) -> str:
+    """The receipt waits for the GPU (GQ2); ``start`` None when nobody knows how long."""
+    if start is None:
+        return "Waiting for the GPU."
+    local, today = start.astimezone(TZ), now.astimezone(TZ).date()
+    if local.date() == today:
+        day = ""
+    elif local.date() < today + timedelta(days=7):
+        day = f"on {local:%A} "
+    else:
+        day = f"on {local.day} {local:%B} "
+    return f"Waiting for the GPU. Reading should start {day}at about {local:%H:%M}."
+
+
+def gpu_refused_text() -> str:
+    return "The receipt is saved, but reading has stopped. Check the server settings."
 
 
 def unsupported_text() -> str:

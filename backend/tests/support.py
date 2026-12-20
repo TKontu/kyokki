@@ -55,3 +55,19 @@ def maintenance_url(database_url: str) -> str:
     """The same server, connected to the default database."""
     url = make_url(database_url).set(database=MAINTENANCE_DB)
     return url.render_as_string(hide_password=False)
+
+
+class FakeRedis:
+    """Just enough Redis for a reader: values in a dict, and a record of every read."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, bytes] = {}
+        self.reads: list[str] = []
+
+    async def client(self) -> FakeRedis:
+        """Stands in for ``broadcast_helpers.get_redis_client``."""
+        return self
+
+    async def get(self, key: str) -> bytes | None:
+        self.reads.append(key)
+        return self.values.get(key)

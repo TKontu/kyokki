@@ -9,7 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { http, HttpResponse } from 'msw'
 import { server, API_URL } from '@/test/msw/server'
 import ReceiptAuditPage from '../page'
-import type { ReceiptAudit } from '@/types/receipt'
+import type { GpuWait, ReceiptAudit } from '@/types/receipt'
 
 function audit(overrides: Partial<ReceiptAudit> = {}): ReceiptAudit {
   return {
@@ -308,5 +308,32 @@ describe('ReceiptAuditPage: display language (Post-MVP frontier item 13, phase 3
     )
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Kuittia ei löytynyt.')
+  })
+})
+
+/** A wait whose start is two hours off, whatever the clock says when the test runs. */
+const gpuWait = (overrides: Partial<GpuWait> = {}): GpuWait => ({
+  state: 'waiting',
+  since: new Date(Date.now() - 60_000).toISOString(),
+  predicted_start: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+  ...overrides,
+})
+
+describe('ReceiptAuditPage: waiting for the GPU (GQ2)', () => {
+  it('shows the wait of a queued receipt, and stops showing it, without a reload', async () => {
+    let current: GpuWait | null = gpuWait()
+    server.use(
+      http.get(`${API_URL}/receipts/r1`, () =>
+        HttpResponse.json({ id: 'r1', processing_status: 'queued', items: [], gpu_wait: current })
+      )
+    )
+    renderPage(audit({ processing_status: 'queued' }))
+
+    expect(await screen.findByText('Waiting for the GPU')).toBeInTheDocument()
+    expect(screen.getByText(/^Reading should start .*at about \d\d:\d\d\.$/)).toBeInTheDocument()
+
+    current = null
+    expect(await screen.findByText('Waiting to be read')).toBeInTheDocument()
+    expect(screen.queryByText(/Reading should start/)).not.toBeInTheDocument()
   })
 })

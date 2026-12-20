@@ -35,6 +35,7 @@ from app.schemas.receipt import (
 )
 from app.services import (
     display_names,
+    gpu_wait,
     min_stock,
     receipt_audit,
     receipt_confirm,
@@ -195,6 +196,7 @@ async def get_receipt(
         )
     response = ReceiptResponse.model_validate(receipt)
     await display_names.attach_receipt_display_names(db, response.items)
+    await gpu_wait.attach([response])
     return response
 
 
@@ -285,7 +287,9 @@ async def list_receipts(
         limit=limit,
         offset=offset,
     )
-    return [ReceiptSummary.model_validate(r) for r in receipts]
+    summaries = [ReceiptSummary.model_validate(r) for r in receipts]
+    await gpu_wait.attach(summaries)
+    return summaries
 
 
 @router.post(
