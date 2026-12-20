@@ -2,15 +2,16 @@
 
 One list for the operator: every Finnish text named by an open "Wording pass" point in
 `docs/TODO.md`, `docs/items/` and the PRs they cite (#168, #174, #179, #184, #189, #193, #225,
-#231), and the new texts of FI3. 124 rows, as they read in the app on 2026-12-20. FI3 changed no
+#231), and the new texts of FI3 and FI4. 126 rows, as they read in the app on 2026-12-20. FI3 changed no
 Finnish wording that was there before.
 
-**How to use it:** read the 13 rows marked **?** first; each has an alternative. For any row, write
+**How to use it:** read the 14 rows marked **?** first; each has an alternative. For any row, write
 the text you want. Everything you do not mention stays as it is.
 
 Words in braces are filled in by the app. "a / b" is the text for one and for several. The texts live
-in `frontend/lib/i18n/fi.ts`, except the areas (`lib/fridge.ts`), the locations (`lib/stock.ts`), how a
-receipt was read (`lib/receipts.ts`) and the Gone headline (`lib/gone.ts`).
+in `frontend/lib/i18n/fi.ts`, except the areas (`lib/fridge.ts`), the locations (`lib/stock.ts`), the shop
+names, a missing shop or date and how a receipt was read (`lib/receipts.ts`), and the Gone headline
+(`lib/gone.ts`).
 
 Not here, because no list named them: the 14 category names (#220), and the Finnish product names,
 which are data and are corrected on each product's sheet.
@@ -20,6 +21,7 @@ which are data and are corrected on each product's sheet.
 | Finnish | English | Where | Doubt and alternative |
 | --- | --- | --- | --- |
 | kpl, tl, rkl | pcs, tsp, tbsp | units: products page and sheet, receipt, and now (FI3) the shopping list and the list generator |  |
+| S-ryhmä, K-ryhmä | S-group, K-group | the shop on receipts, an item's sheet and a product's sheet; new in FI4 |  |
 | Tätä sivua ei löytynyt. | This page could not be found. | the page for a wrong address; new in FI3 |  |
 | Takaisin jääkaapille | Back to the fridge | its link to the fridge; new in FI3 |  |
 | **?** Toiminnot: {name} | More for {name} | read aloud only: the "…" button on a tile; new in FI3 | "Lisää: {name}" is closer to the English, but also means "Add" |
@@ -60,6 +62,7 @@ which are data and are corrected on each product's sheet.
 | **?** Heitä pois | Mark as gone | button | "Heitä pois" sounds like an order to throw it away; alternative "Merkitse heitetyksi" |
 | Kuitti {store}, {date}: {line} | From {store}, {date}: {line} | where the item came from, with the printed line |  |
 | Kuitti {store}, {date} | From {store}, {date} | the same without a line |  |
+| **?** Kuitti Tuntematon kauppa, päivää ei luettu | From Unknown store, date not read | the same when the shop and the date were not read | a capital letter in mid-sentence; alternative "Kuitti, kauppaa ja päivää ei luettu" |
 | {name} säilyy nyt {count} päivän / {name} säilyy nyt {count} päivää | {name} now keeps {count} day / {name} now keeps {count} days | toast after a corrected date |  |
 | Päiväys tallennettu vain tälle · {name} on avattu | Date saved for this item only · {name} is opened | toast after a corrected date |  |
 | Päiväys tallennettu vain tälle · {name} on pakastimessa | Date saved for this item only · {name} is in the freezer | toast after a corrected date |  |
