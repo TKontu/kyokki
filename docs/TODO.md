@@ -22,9 +22,9 @@ one tap on Confirm, with a tap on a line only to correct it, and no English text
 
 | ID | What | Size | Status |
 | --- | --- | --- | --- |
-| OP1 | Operator: `main` was deployed on 2026-12-20 about 11:17 UTC, with LU1, RV3 and SL1 but without UI1 and FI2. First reload each device once by hand, if not done since that deploy. Then deploy `main` again without reloading: the idle iPad should load it by itself (#226). Then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), the fridge scene (Q40-Q42, #206); and send one small receipt photo through Telegram (#208); split items off under an old product name and undo it (#212); confirm a receipt line whose name already exists, and search "maito" (#214); confirm one real receipt on the new review screen and count the taps (#217); open one receipt and Quick Add in Finnish and verify category & product names (#220); leave the iPad untouched overnight and check the home screen shows the right items next morning (#227); add one item with Quick Add and one missed item on a receipt (#225); add one fresh food straight to the freezer and check its date is months away (#229); double tap Add for a missed receipt item and check that nothing behind the sheet reacts (#230); in Finnish, switch Wi-Fi off, try to use up an item and read the messages (#231); run the matching report (command in `items/RV0.md`, updated in #219) and send the totals | - | operator |
+| OP1 | Operator: `main` was deployed on 2026-12-20 about 11:17 UTC, with LU1, RV3 and SL1 but without UI1, FI2, LU2 and FI3. First reload each device once by hand, if not done since that deploy. Then deploy `main` again without reloading: the idle iPad should load it by itself (#226). Then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), the fridge scene (Q40-Q42, #206); and send one small receipt photo through Telegram (#208); split items off under an old product name and undo it (#212); confirm a receipt line whose name already exists, and search "maito" (#214); confirm one real receipt on the new review screen and count the taps (#217); open one receipt and Quick Add in Finnish and verify category & product names (#220); leave the iPad untouched overnight and check the home screen shows the right items next morning (#227); add one item with Quick Add and one missed item on a receipt (#225); add one fresh food straight to the freezer and check its date is months away (#229); double tap Add for a missed receipt item and check that nothing behind the sheet reacts (#230); in Finnish, switch Wi-Fi off, try to use up an item and read the messages (#231); leave it idle for an hour on an area page and check that no "last updated" line shows (#233); in Finnish, read Undo, an item's sheet, the products page and "Luo ostoslista" (#234), and read the wording list, the 13 marked rows first ([`reviews/FI3-finnish-wording.md`](reviews/FI3-finnish-wording.md)); run the matching report (command in `items/RV0.md`, updated in #219) and send the totals | - | operator |
 | LU1 | An open page keeps itself current: the day change, changes made elsewhere, and a new app version. [`items/LU1.md`](items/LU1.md) | M | merged (#226, #227); not yet seen on the iPad |
-| LU2 | Leftovers of LU1: a stale Undo button, a false "last updated" line, old grey tiles, missing broadcasts, and two wrong messages when a load fails. [`items/LU2.md`](items/LU2.md) | S | ready |
+| LU2 | Leftovers of LU1: a stale Undo button, a false "last updated" line, old grey tiles, missing broadcasts, and two wrong messages when a load fails. [`items/LU2.md`](items/LU2.md) | S | merged (#233, #234); not yet seen on the iPad |
 | RV1 | Every line gets its best match, a same name joins by itself, and search finds Finnish names. [`items/RV1.md`](items/RV1.md) | M | merged (#214); not yet seen on the homelab |
 | RV2 | Review screen: matches pre-selected, uncertain ones highlighted, one Confirm. [`items/RV2.md`](items/RV2.md) | M | merged (#217); not yet seen on the iPad |
 | RV0 | Measure matching on the real receipts, to tune it after RV1. [`items/RV0.md`](items/RV0.md) | S | merged (#213); not yet seen on the homelab |
@@ -33,18 +33,19 @@ one tap on Confirm, with a tap on a line only to correct it, and no English text
 | RV3 | One way to add an item, the same on Quick Add and for a missed receipt line. [`items/RV3.md`](items/RV3.md) | M | merged (#225); not yet seen on the iPad |
 | UI1 | A tap just after a sheet closes reaches nothing behind it, on every screen. [`items/UI1.md`](items/UI1.md) | S | merged (#230); not yet seen on the iPad |
 | SL1 | An item added straight to the freezer gets a freezer date, and the add sheet shows it. [`items/SL1.md`](items/SL1.md) | S | merged (#229); not yet seen on the iPad |
-| SL2 | Taking an item out of the freezer keeps its freezer date, so food thawed, or put in the freezer by mistake and corrected, can claim months in the fridge. Decide what the date becomes (a thawing clock, or the date it had before), then apply it on the move. Since SL1 a direct add can reach this too | S | ready to detail |
+| SL2 | Taking an item out of the freezer keeps its freezer date, so food thawed, or put in the freezer by mistake and corrected, can claim months in the fridge. DEC-10 settled that this stays manual, so a change needs a ruling. Proposed: the date it had before when moved back the same day, else at most 3 days. Since SL1 a direct add can reach this too | S | waits for the operator (asked 2026-12-20); until then it stays manual |
 | RV4 | Tune matching from RV0's numbers (shortlist, selection prompt, catalog hint) | M | after RV0 has run on the homelab |
 | RV5 | The matching report knows the new outcomes: a same-name join, a match left untouched (not a tap), and the cook's own pick | S | merged (#219); not yet seen on the homelab |
 | FI2 | Errors, toasts and status messages in Finnish. [`items/FI2.md`](items/FI2.md) | M | merged (#231); not yet seen on the iPad |
-| FI3 | A test that fails on new untranslated text, the English left over from FI2 (listed in [`items/FI2.md`](items/FI2.md)), then one operator wording pass over all open "Wording pass" lists | S | ready to detail |
+| FI3 | The English that FI2 left, a test that fails on new untranslated text, and one wording list for the operator. [`items/FI3.md`](items/FI3.md) | S | merged (#234); not yet seen on the iPad; the wording list waits for the operator |
+| FI4 | Known English still shown in Finnish: "Unknown store" and "date not read" in the item sheet (`ItemEditSheet.tsx` calls `storeName` and `receiptDate` without the language), and the chain names "S-group" and "K-group" (`lib/receipts.ts`). Then the operator's answers to the wording list | S | first part ready |
 
 **What is wrong today**
 - **Matching (RV4).** How often matching misses and how many proposals are wrong is not measured on
   real receipts yet (RV0/RV5 were deployed on 2026-12-20; the report has not been run).
-- **Finnish (FI3).** A few names are still English: in Undo, the item sheet's category, the products page's
-  proposals and the list generator. Nothing yet stops new English text from being added.
-- **Freezer (SL2).** Food taken out of the freezer keeps its freezer date.
+- **Finnish (FI4).** A receipt without a store or date still reads "Unknown store" or "date not read" in the
+  item sheet, and the chains read "S-group" and "K-group" wherever they are named.
+- **Freezer (SL2).** Food taken out of the freezer keeps its freezer date, as DEC-10 settled; asked again.
 
 **Ruled (operator, 2026-12-14)**, recorded in `PRODUCT_IDENTITY_SPEC.md`, "Rulings (2026-12-14)":
 - **D1:** the system pre-selects its best match for every line and highlights the uncertain ones. The
@@ -2561,7 +2562,7 @@ deployed. No migration. Each PR had a verdict; #164 and #168 had fix passes.
   kept. The shopping page's remove sends its key.
   - [ ] Phase 3: the products, receipt and scan screens; `app/area/**` and `fridge-mocks` still
     read the English constants.
-  - [ ] **Operator wording pass:** "Autom.", "Heitä pois", "Komero" (location) vs "Kuivamuona"
+  - [x] (now in `reviews/FI3-finnish-wording.md`) **Operator wording pass:** "Autom.", "Heitä pois", "Komero" (location) vs "Kuivamuona"
     (area), "Heitit pois X/Y asiaa", "Kastikkeet", "Liha ja kala".
 - **Held:** ~~the Android share target and PWA camera scanning need a secure context~~ (HTTPS was
   already live; share target done in #185, camera scanning now waits on DEC-7 only); meal sections (frontier 14) need the operator's call; the
@@ -2600,7 +2601,7 @@ deployed. No migration. Each PR had a verdict; #164 and #168 had fix passes.
   - `backfill_display_names --refresh-model`.
 - **Finnish phase 3 (#174):** the receipt flow, scan, area and ProductSearch.
   - [x] Phase 4: the products screen and `ProductEditSheet` (#179, round 2026-10-04-1).
-  - [ ] Wording pass: "kpl", "Kotitaloustuote", "arvio"/"tiedossa", "luettu mallilla", plus the
+  - [x] (now in `reviews/FI3-finnish-wording.md`) Wording pass: "kpl", "Kotitaloustuote", "arvio"/"tiedossa", "luettu mallilla", plus the
     earlier list.
 - **Process:** two planner misses on shared components. ProductSearch is used by QuickAddSheet
   (#174 F1), and the text libs were missing from #168's ownership. Check the importers of a granted
@@ -2611,7 +2612,7 @@ deployed. No migration. Each PR had a verdict; #164 and #168 had fix passes.
 - **Finnish phase 4 (#179, frontier item 13):** `app/products/page.tsx`, `ProductEditSheet` and
   `ProductNamesList` use `useT()` (`products` and `productSheet` namespaces). English is byte-identical;
   unit labels read kpl/tl/rkl in Finnish. Operator on the iPad: "Suomi works".
-  - [ ] Wording pass: the PR body's "Wording to check" list, plus the earlier lists.
+  - [x] (now in `reviews/FI3-finnish-wording.md`) Wording pass: the PR body's "Wording to check" list, plus the earlier lists.
   - [ ] Some model-proposed Finnish display names are poor (operator, 2026-10-04). The cook can fix
     one on the product sheet; a bulk review or `backfill_display_names --refresh-model` is the
     operator's call.
@@ -2650,7 +2651,7 @@ handoff #182). Not yet deployed. No migration, no new setting.
 - **Several receipts per upload (#184, frontier item 8):** `/scan` takes `multiple`; uploads run one
   at a time with store and date applied to all; 409 counts as done; a failure keeps the page with a
   per-file result list. `?shared=failed` shows a note. One file behaves as before.
-  - [ ] Wording pass: the new `scan` keys (`uploadMany`, `manyHint`, `progress`, `results`,
+  - [x] (now in `reviews/FI3-finnish-wording.md`) Wording pass: the new `scan` keys (`uploadMany`, `manyHint`, `progress`, `results`,
     `resultUploaded`, `resultExisting`, `resultFailed`, `allReceipts`, `sharedFailed`).
 - **Shims removed (#183):** `app.services.{units,item_status,storage,product_names}` are gone;
   importers use `app.domain.*` and `app.crud.product_name`. `tests/test_layering.py` fails if one
@@ -2742,7 +2743,7 @@ Not yet deployed. Migration `d8f3a61c2b57` (`telegram_receipt_message`); new set
   says "{name} now keeps N days" or "Date saved for this item only" (opened / in the freezer / no
   purchase date). Opened items still teach nothing (the "pieces do not open" option is the
   operator's call).
-  - [ ] Wording pass: the new `inventory.itemEdit` keys.
+  - [x] (now in `reviews/FI3-finnish-wording.md`) Wording pass: the new `inventory.itemEdit` keys.
 - **CL2, #190:** receipt confirm, quick add and agent `stock/add` mark every open shopping row of the
   product purchased (`min_stock.after_stock_increase`, own transaction, never raises, one
   `shopping_list_update` "purchased" per row). Free text untouched; replays do nothing.
@@ -2772,7 +2773,7 @@ this round (`d8f3a61c2b57` from 2026-10-06-1 applied with the deploy).
   use; `reorder_quantity` or a week at the rate, rounded up to whole units); low stock wins when both
   pick a product. The Generate sheet (now "Generate shopping list" / "Luo ostoslista", planner
   fix-up 4923ffb) has both toggles on by default and dates the run-out lines.
-  - [ ] Wording pass: the new `shopping.generate` keys.
+  - [x] (now in `reviews/FI3-finnish-wording.md`) Wording pass: the new `shopping.generate` keys.
 - **Q18-S2, #194 (measurement):** 78 renders, 12 products x {S0 today, S1 emoji-shaded prompt, S2 S1 +
   Fluent 3D style board} x 2 seeds (`docs/spikes/q18_s2/`). **No winner.** S1 has the catalog look
   when it draws one object (Quark, Leek, Cottage cheese, Mineral water) but tiles 14/24 and brings
@@ -3140,6 +3141,10 @@ Scope = the MVP increment plan above, waves 1–6. Nothing from "Post-MVP fronti
 **A direct add to the freezer counts from the purchase date (planner, 2026-12-20, SL1)** — That is the best known day it went in, and it is what the add sheet shows. A later move into the freezer still counts from the day of the move. A product that lives in the freezer keeps its ordinary shelf life.
 
 **Errors get a code beside the text, not instead of it (planner, 2026-12-20, FI2)** — The API's English `detail` is unchanged, because the CLI and the bot read it. A code in the `X-Kyokki-Error-Code` header selects the Finnish text in the app; without a known code the screen shows its own Finnish fallback, never the server's English.
+
+**"Last updated" goes by the oldest list on screen that polls (planner, 2026-12-20, LU2)** — Not by the newest answer, because Undo polls on every stock page and would hide a stuck list. Allowed age: 6 minutes with a healthy stream, about 90 s without. A screen that must warn needs a `refetchInterval`; one where nothing polls never shows this line.
+
+**Emoji names are not translated (planner, 2026-12-20, FI3)** — The 166 names have no Finnish source in the repo, so in Finnish the picker shows the emoji alone rather than invented or English words.
 
 **Small images are enlarged before OCR** — an image whose shorter side is below
 `MINERU_UPSCALE_BELOW_WIDTH` (1000 px) is enlarged 1.25-3x before MinerU and before the vision

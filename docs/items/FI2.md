@@ -18,7 +18,7 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
   network failure. The header was seen to pass the production Next.js proxy on a GET and an upload. The
   list of every error a screen can receive is in #231.
 - **Residuals:**
-  - Still English in Finnish, for FI3: the product name in the header's Undo, the category name in the item
+  - Was still English in Finnish; closed by FI3 (#234): the product name in the header's Undo, the category name in the item
     sheet, product names in the products page's proposal and emoji lists and in the list generator, emoji
     names, and the default 404 page.
   - A refused split gives only "Siirto epäonnistui", also when the items changed meanwhile: its `invalid`
