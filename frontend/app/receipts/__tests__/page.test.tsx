@@ -164,6 +164,13 @@ describe('ReceiptsPage: display language (Post-MVP frontier item 13, phase 3)', 
     expect(within(link).getByText('luettu mallilla')).toBeInTheDocument()
   })
 
+  it("does not show the server's English reason for a failed read (FI2)", async () => {
+    renderPage([summary({ processing_status: 'failed', error: 'LLM timed out' })])
+
+    expect(await screen.findByText('Ei luettuja tuotteita')).toBeInTheDocument()
+    expect(screen.queryByText(/LLM/)).not.toBeInTheDocument()
+  })
+
   it('shows statuses in Finnish', async () => {
     renderPage([summary({ processing_status: 'completed' })])
 

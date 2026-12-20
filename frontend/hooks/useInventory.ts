@@ -62,7 +62,7 @@ export function useCreateInventoryItem() {
 
   return useMutation({
     // Named for the status banner, which offers a failed one back (H45)
-    meta: { label: 'Add' },
+    meta: { label: 'status.action.add' },
     mutationFn: (data: InventoryItemCreate) => inventoryAPI.create(data),
     onSuccess: () => {
       // Invalidate all list queries to refetch
@@ -79,7 +79,7 @@ export function useQuickAddInventoryItem() {
 
   return useMutation({
     // Named for the status banner, which offers a failed one back (H45)
-    meta: { label: 'Quick add' },
+    meta: { label: 'status.action.quickAdd' },
     mutationFn: (data: QuickAddRequest) => inventoryAPI.quickAdd(data),
     // Adding is not idempotent: a retry after a lost response would add the stock twice.
     retry: false,
@@ -99,7 +99,7 @@ export function useUpdateInventoryItem() {
 
   return useMutation({
     // Named for the status banner, which offers a failed one back (H45)
-    meta: { label: 'Save' },
+    meta: { label: 'status.action.save' },
     mutationFn: ({ id, data }: { id: string; data: InventoryItemUpdate }) =>
       inventoryAPI.update(id, data),
     // The only mutation here that used to retry. A correction is not idempotent - a quantity
@@ -135,7 +135,7 @@ export function useBulkInventoryMove() {
 
   return useMutation({
     // Named for the status banner, which offers a failed one back (H45)
-    meta: { label: 'Clear' },
+    meta: { label: 'status.action.clear' },
     mutationFn: ({ ids, event }: { ids: string[]; event: 'discard' | 'restore' }) =>
       event === 'discard'
         ? inventoryAPI.discardMany(ids)
@@ -156,7 +156,7 @@ export function useConsumeInventoryItem() {
 
   return useMutation({
     // Named for the status banner, which offers a failed one back (H45)
-    meta: { label: 'Consume' },
+    meta: { label: 'status.action.consume' },
     mutationFn: ({ id, data }: { id: string; data: ConsumeRequest }) =>
       inventoryAPI.consume(id, data),
     // Consuming is not idempotent: retrying after a lost response would consume twice, and
@@ -219,7 +219,7 @@ export function useUnconsumeInventoryItem() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    meta: { label: 'Bring back' },
+    meta: { label: 'status.action.bringBack' },
     mutationFn: (item: InventoryItem) =>
       inventoryAPI.update(item.id, { current_quantity: item.initial_quantity }),
     retry: false,
@@ -262,7 +262,7 @@ export function useDeleteInventoryItem() {
 
   return useMutation({
     // Named for the status banner, which offers a failed one back (H45)
-    meta: { label: 'Delete' },
+    meta: { label: 'status.action.delete' },
     mutationFn: (id: string) => inventoryAPI.delete(id),
     // A retried DELETE after a lost response would only 404; report the first outcome instead.
     retry: false,

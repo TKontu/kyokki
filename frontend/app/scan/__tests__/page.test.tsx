@@ -3,10 +3,11 @@
  */
 
 import React from 'react'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { http, HttpResponse } from 'msw'
 import { server, API_URL } from '@/test/msw/server'
+import { saveLanguage } from '@/lib/language'
 import ScanPage from '../page'
 
 const push = jest.fn()
@@ -355,16 +356,23 @@ describe('ScanPage: display language (Post-MVP frontier item 13, phase 3)', () =
 
   it('says why in Finnish when the file cannot be read', async () => {
     mockScan(() =>
-      HttpResponse.json({ detail: 'Unsupported file type: text/plain' }, { status: 400 })
+      HttpResponse.json(
+        { detail: 'Unsupported file type: text/plain' },
+        { status: 400, headers: { 'X-Kyokki-Error-Code': 'unsupported_file_type' } }
+      )
     )
     renderPage()
 
     chooseFi(pdf('notes.txt'))
     fireEvent.click(screen.getByRole('button', { name: 'Lähetä' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Unsupported file type: text/plain'
-    )
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Tätä tiedostotyyppiä ei voi lukea.')
+    expect(alert).not.toHaveTextContent('Unsupported')
+
+    // The line stays on screen, so it follows the language like everything around it
+    act(() => saveLanguage('en'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Unsupported file type: text/plain')
   })
 
   it('says something useful in Finnish when the upload never lands', async () => {

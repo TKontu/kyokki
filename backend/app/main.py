@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .api.auth import require_token
 from .api.endpoints import whoami
+from .api.errors import ERROR_CODE_HEADER
 from .api.router import api_router
 from .core.config import settings
 from .core.logging import get_logger, setup_logging
@@ -127,6 +128,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=[ERROR_CODE_HEADER],
 )
 
 # AG1: every /api route, current and future, needs a token once KYOKKI_API_TOKENS

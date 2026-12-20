@@ -49,7 +49,7 @@ export function useCreateShoppingItem() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    meta: { label: 'Add' },
+    meta: { label: 'status.action.add' },
     mutationFn: ({
       data,
       idempotencyKey,
@@ -69,7 +69,7 @@ export function useUpdateShoppingItem() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    meta: { label: 'Save' },
+    meta: { label: 'status.action.save' },
     mutationFn: ({ id, data }: { id: string; data: ShoppingListItemUpdate }) =>
       shoppingAPI.update(id, data),
     retry: false,
@@ -92,7 +92,7 @@ export function usePurchaseShoppingItem() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    meta: { label: 'Bought' },
+    meta: { label: 'status.action.bought' },
     mutationFn: ({
       id,
       purchased,
@@ -125,7 +125,7 @@ export function useRemoveShoppingItem() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    meta: { label: 'Remove' },
+    meta: { label: 'status.action.remove' },
     mutationFn: (vars: string | { id: string; idempotencyKey: string }) => {
       const { id, idempotencyKey } =
         typeof vars === 'string' ? { id: vars, idempotencyKey: newIdempotencyKey() } : vars
@@ -143,7 +143,7 @@ export function useClearPurchasedShoppingItems() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    meta: { label: 'Clear bought' },
+    meta: { label: 'status.action.clearBought' },
     mutationFn: () => shoppingAPI.clearPurchased(),
     retry: false,
     onSuccess: () => {
@@ -163,7 +163,7 @@ export function useGenerateShoppingList() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    meta: { label: 'Generate' },
+    meta: { label: 'status.action.generate' },
     mutationFn: ({
       idempotencyKey,
       ...body

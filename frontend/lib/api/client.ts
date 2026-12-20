@@ -6,6 +6,9 @@
 import { APIError, NetworkError } from './errors'
 import type { APIConfig, QueryValue, RequestOptions } from '@/types/api'
 
+/** `ERROR_CODE_HEADER` in backend/app/api/errors.py. */
+const ERROR_CODE_HEADER = 'X-Kyokki-Error-Code'
+
 /**
  * Human-readable message for a failed response. FastAPI sends `{ detail: string }` for
  * HTTPException and `{ detail: [{ msg, ... }] }` for validation errors.
@@ -39,12 +42,15 @@ function errorMessage(
 
 /**
  * The error code for a failed response. `AgentError` (backend/app/api/errors.py) answers
- * `{"detail": {"code": "...", "message": "...", ...}}`; a coded error there wins over any
- * top-level `code`. A plain FastAPI `HTTPException` (`{"detail": "text"}`) or a validation
- * error (`{"detail": [...]}`) has no coded detail, so this falls back to a top-level `code`
- * (today's behaviour) and then `UNKNOWN_ERROR`.
+ * `{"detail": {"code": "...", "message": "...", ...}}`; a coded error there wins over
+ * everything else. A plain-text `detail` carries its code beside it, in a header (FI2). With
+ * neither - a validation error (`{"detail": [...]}`), say - this falls back to a top-level
+ * `code` and then `UNKNOWN_ERROR`.
  */
-function errorCode(errorData: { code?: unknown; detail?: unknown }): string {
+function errorCode(
+  errorData: { code?: unknown; detail?: unknown },
+  response: { headers?: Headers }
+): string {
   if (
     errorData.detail &&
     typeof errorData.detail === 'object' &&
@@ -55,6 +61,8 @@ function errorCode(errorData: { code?: unknown; detail?: unknown }): string {
       return code
     }
   }
+  const header = response.headers?.get(ERROR_CODE_HEADER)
+  if (header) return header
   if (typeof errorData.code === 'string' && errorData.code) {
     return errorData.code
   }
@@ -124,7 +132,7 @@ export class APIClient {
         const errorData = await response.json().catch(() => ({}))
         const error = new APIError(
           response.status,
-          errorCode(errorData),
+          errorCode(errorData, response),
           errorMessage(errorData, response),
           errorDetails(errorData)
         )
@@ -212,7 +220,7 @@ export class APIClient {
         const errorData = await response.json().catch(() => ({}))
         const error = new APIError(
           response.status,
-          errorCode(errorData),
+          errorCode(errorData, response),
           errorMessage(errorData, response),
           errorDetails(errorData)
         )

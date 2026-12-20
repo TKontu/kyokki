@@ -12,8 +12,8 @@ import React from 'react'
 import { AddItemSheet, type AddItemChoice } from '@/components/inventory/AddItemSheet'
 import { useQuickAddInventoryItem } from '@/hooks/useInventory'
 import { useToast } from '@/hooks/useToast'
-import { isAPIError } from '@/lib/api/errors'
 import { displayName } from '@/lib/displayName'
+import { useErrorText } from '@/lib/errorText'
 import { useT } from '@/lib/i18n'
 import type { QuickAddRequest } from '@/types/inventory'
 
@@ -26,6 +26,7 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
   const toast = useToast()
   const quickAdd = useQuickAddInventoryItem()
   const { t, language } = useT()
+  const errorText = useErrorText()
 
   const submit = (choice: AddItemChoice) => {
     const productName =
@@ -57,13 +58,9 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
         )
         onClose()
       },
-      onError: (error) => {
-        // Keep the sheet open so nothing typed is lost; 4xx messages are meant for people.
-        const clientError = isAPIError(error) && error.status < 500 && error.message
-        toast.error(
-          clientError ? error.message : t('inventory.quickAdd.addError', { name: productName })
-        )
-      },
+      // Keep the sheet open so nothing typed is lost
+      onError: (error) =>
+        toast.error(errorText(error, t('inventory.quickAdd.addError', { name: productName }))),
     })
   }
 

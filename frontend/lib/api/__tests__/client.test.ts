@@ -362,6 +362,42 @@ describe('APIClient', () => {
     })
   })
 
+  describe('the error code (FI2)', () => {
+    const file = new File(['%PDF'], 'receipt.pdf', { type: 'application/pdf' })
+    const refuse = (body: unknown, headers: Record<string, string> = {}) =>
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        statusText: 'Conflict',
+        headers: new Headers(headers),
+        json: async () => body,
+      })
+
+    it.each([
+      ['request', () => client.post('/receipts/r1/confirm', {})],
+      ['upload', () => client.upload('/receipts/scan', file)],
+    ])('is read from the header by %s, with the message unchanged', async (_name, send) => {
+      refuse({ detail: 'Receipt already confirmed' }, { 'x-kyokki-error-code': 'receipt_done' })
+
+      await expect(send()).rejects.toMatchObject({
+        code: 'receipt_done',
+        message: 'Receipt already confirmed',
+      })
+    })
+
+    it.each([
+      ['request', () => client.post('/shopping/', {})],
+      ['upload', () => client.upload('/receipts/scan', file)],
+    ])('in the body wins over the header, in %s', async (_name, send) => {
+      refuse(
+        { detail: { code: 'not_found', message: 'gone' } },
+        { 'X-Kyokki-Error-Code': 'something_else' }
+      )
+
+      await expect(send()).rejects.toMatchObject({ code: 'not_found' })
+    })
+  })
+
   describe('Type guards', () => {
     it('should identify APIError', async () => {
       mockFetch.mockResolvedValueOnce({

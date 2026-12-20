@@ -247,6 +247,36 @@ describe('SplitSheet', () => {
     expect(moveButton()).toBeDisabled()
   })
 
+  it('offers the existing product by its Finnish name in Finnish (FI2)', async () => {
+    window.localStorage.setItem('kyokki.language', 'fi')
+    server.use(
+      http.get(`${API_URL}/products/p-2`, () =>
+        HttpResponse.json({ ...KARELIAN_PIE, display_names: { fi: 'Karjalanpiirakka' } })
+      )
+    )
+    mockSplit([
+      () =>
+        HttpResponse.json(
+          { detail: { code: 'name_exists', product_id: 'p-2', name: 'Karelian pie' } },
+          { status: 409 }
+        ),
+    ])
+    renderSheet()
+
+    fireEvent.change(screen.getByLabelText('Uuden tuotteen nimi'), {
+      target: { value: 'karjalanpiirakka' },
+    })
+    await waitFor(() => expect(screen.getByLabelText('Kategoria')).toHaveValue('bakery'))
+    fireEvent.click(screen.getByRole('button', { name: 'Siirrä' }))
+
+    expect(
+      await screen.findByText('Karjalanpiirakka on jo olemassa. Siirretäänkö siihen?')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Siirrä tuotteeseen Karjalanpiirakka' })
+    ).toBeInTheDocument()
+  })
+
   it('offers the existing product on 409 name_exists and moves to it', async () => {
     const bodies = mockSplit([
       () =>

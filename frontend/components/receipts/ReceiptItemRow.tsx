@@ -23,8 +23,8 @@ import {
 } from '@/components/ui/formStyles'
 import { useReanalyseLine } from '@/hooks/useReceipts'
 import { useToast } from '@/hooks/useToast'
-import { isAPIError } from '@/lib/api/errors'
 import { categoryName, displayName } from '@/lib/displayName'
+import { useErrorText } from '@/lib/errorText'
 import { useT, type TranslateParams } from '@/lib/i18n'
 import { storeName } from '@/lib/receipts'
 import type { Category } from '@/types/category'
@@ -137,6 +137,7 @@ export function ReceiptItemRow({
   const [reanalysing, setReanalysing] = useState(false)
   const [hint, setHint] = useState('')
   const toast = useToast()
+  const errorText = useErrorText()
   const reanalyse = useReanalyseLine()
   const { t, language } = useT()
   // Read at response time, not at click time (F3): a mutation can take a while, and an
@@ -193,11 +194,9 @@ export function ReceiptItemRow({
           setReanalysing(false)
           setHint('')
         },
-        onError: (error) => {
-          toast.error(
-            isAPIError(error) ? error.message : t('receipt.itemRow.reanalyseError')
-          )
-        },
+        // 'api': a model that is down or slow answers with a 5xx that says so
+        onError: (error) =>
+          toast.error(errorText(error, t('receipt.itemRow.reanalyseError'), 'api')),
       }
     )
   }

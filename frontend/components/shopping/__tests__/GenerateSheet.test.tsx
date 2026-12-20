@@ -170,6 +170,55 @@ describe('GenerateSheet', () => {
     expect(screen.getByText(/cannot be counted/)).toBeInTheDocument()
   })
 
+  describe('why a product was skipped, in the chosen language (FI2)', () => {
+    afterEach(() => window.localStorage.clear())
+
+    // Every reason `services/shopping_generate.py` gives on a skipped line
+    const REASONS = [
+      'stock in tsp cannot be counted against min_stock in g',
+      'the open list item is in pcs, which cannot hold a need in g',
+      'bunch is not a unit a need can be written in',
+    ]
+
+    const skipped = (reason: string) => ({
+      added: [],
+      updated: [],
+      unchanged: [],
+      skipped: [
+        {
+          product_id: 'p2',
+          name: 'Vehnäjauho',
+          need: null,
+          unit: 'g',
+          on_hand: null,
+          min_stock: 500,
+          item_id: null,
+          reason,
+        },
+      ],
+      dry_run: true,
+    })
+
+    it.each(REASONS)('says it in Finnish, without the server\'s English: %s', async (reason) => {
+      window.localStorage.setItem(LANGUAGE_KEY, 'fi')
+      api(skipped(reason))
+
+      renderSheet()
+
+      const line = await screen.findByText(/Vehnäjauho/)
+      expect(line).toHaveTextContent(/^Vehnäjauho · yksikköä ei voi muuntaa$/)
+      expect(document.body).not.toHaveTextContent(reason)
+    })
+
+    it.each(REASONS)('shows the server\'s own reason in English: %s', async (reason) => {
+      api(skipped(reason))
+
+      renderSheet()
+
+      expect(await screen.findByText(`Vehnäjauho · ${reason}`)).toBeInTheDocument()
+    })
+  })
+
   describe('sources (CL6: running out soon)', () => {
     const empty = { added: [], updated: [], unchanged: [], skipped: [], dry_run: true }
 

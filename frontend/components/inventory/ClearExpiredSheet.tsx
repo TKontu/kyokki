@@ -17,7 +17,7 @@ import BottomSheet from '@/components/ui/BottomSheet'
 import Button from '@/components/ui/Button'
 import { useBulkInventoryMove } from '@/hooks/useInventory'
 import { useToast } from '@/hooks/useToast'
-import { isAPIError } from '@/lib/api/errors'
+import { useErrorText } from '@/lib/errorText'
 import { formatExpiryDate } from '@/lib/dates'
 import { displayName } from '@/lib/displayName'
 import { useT } from '@/lib/i18n'
@@ -30,15 +30,12 @@ export interface ClearExpiredSheetProps {
   onClose: () => void
 }
 
-function errorText(error: unknown, fallback: string): string {
-  return isAPIError(error) && error.status < 500 && error.message ? error.message : fallback
-}
-
 export function ClearExpiredSheet({ items, open, onClose }: ClearExpiredSheetProps) {
   const move = useBulkInventoryMove()
   const toast = useToast()
   const [language] = useLanguage()
   const { t } = useT()
+  const errorText = useErrorText()
 
   if (!open || items.length === 0) return null
 

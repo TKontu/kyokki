@@ -8,6 +8,7 @@
  */
 
 import ErrorScreen from '@/components/ui/ErrorScreen'
+import { useLanguage } from '@/lib/language'
 
 export default function GlobalError({
   error,
@@ -16,8 +17,10 @@ export default function GlobalError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  // Reads this device's stored choice itself, so it needs no provider
+  const [language] = useLanguage()
   return (
-    <html lang="en">
+    <html lang={language}>
       {/* The font variables live on the failed layout, so fall back to the system stack. */}
       <body className="antialiased">
         <ErrorScreen error={error} reset={reset} />

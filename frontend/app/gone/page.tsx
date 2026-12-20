@@ -24,7 +24,7 @@ import {
 import { useUpdateInventoryItem } from '@/hooks/useInventory'
 import { useToast } from '@/hooks/useToast'
 import { useToday } from '@/hooks/useToday'
-import { isAPIError } from '@/lib/api/errors'
+import { useErrorText } from '@/lib/errorText'
 import { categoryName, displayName } from '@/lib/displayName'
 import {
   GONE_ACTIONS,
@@ -179,6 +179,7 @@ export default function Gone() {
   const restore = useUpdateInventoryItem()
   const [language] = useLanguage()
   const { t } = useT()
+  const errorText = useErrorText()
 
   const { data: rows, isLoading } = useConsumptionLog({
     action: GONE_ACTIONS,
@@ -200,11 +201,7 @@ export default function Gone() {
       {
         onSuccess: () => toast.success(t('gone.putBackToast', { name })),
         onError: (error) =>
-          toast.error(
-            isAPIError(error) && error.status < 500 && error.message
-              ? error.message
-              : t('gone.putBackError', { name })
-          ),
+          toast.error(errorText(error, t('gone.putBackError', { name }))),
       }
     )
   }

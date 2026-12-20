@@ -592,6 +592,10 @@ def _amount_in_item_units(
     return quantise(converted if converted is not None else quantity)
 
 
+class InsufficientStock(ValueError):
+    """More was asked for than the item has left."""
+
+
 async def consume_inventory_item(
     db: AsyncSession, item_id: UUID, quantity: Decimal, unit: str | None = None
 ) -> InventoryItem | None:
@@ -606,8 +610,9 @@ async def consume_inventory_item(
         Updated inventory item if found, None otherwise.
 
     Raises:
-        ValueError: If the amount is not consumable - more than is there, or so small it
-            rounds away to nothing.
+        InsufficientStock: More than is there (a ``ValueError``).
+        ValueError: The amount is not consumable otherwise, such as one so small it rounds
+            away to nothing.
         ItemFrozen: The item has been thrown away.
     """
     # Locked: two taps on Consume used to both read 4, both pass the check below, and both
@@ -624,7 +629,7 @@ async def consume_inventory_item(
         # logging it as one would say something happened that did not.
         raise ValueError(f"Cannot consume {quantity} - it rounds to nothing")
     if amount > row.current_quantity:
-        raise ValueError(
+        raise InsufficientStock(
             f"Cannot consume {quantity} - only {row.current_quantity} available"
         )
 

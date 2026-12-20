@@ -14,8 +14,8 @@ import BottomSheet from '@/components/ui/BottomSheet'
 import Button from '@/components/ui/Button'
 import { useConsumeInventoryItem } from '@/hooks/useInventory'
 import { useToast } from '@/hooks/useToast'
-import { isAPIError } from '@/lib/api/errors'
 import { displayName } from '@/lib/displayName'
+import { useErrorText } from '@/lib/errorText'
 import { useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import type { InventoryItem } from '@/types/inventory'
@@ -33,6 +33,7 @@ export function ConsumptionSheet({ item, open, onClose, onEdit }: ConsumptionShe
   const toast = useToast()
   const [language] = useLanguage()
   const { t } = useT()
+  const errorText = useErrorText()
 
   if (!item) return null
 
@@ -44,16 +45,10 @@ export function ConsumptionSheet({ item, open, onClose, onEdit }: ConsumptionShe
       { id: item.id, data: { quantity: item.current_quantity } },
       {
         onSuccess: () => toast.success(t('inventory.consumption.usedUpToast', { name: productName })),
-        onError: (error) => {
-          // 4xx messages come from the API and are meant for people ("Oat Milk has been
-          // thrown away"); server and network failures are not.
-          const clientError = isAPIError(error) && error.status < 500 && error.message
+        onError: (error) =>
           toast.error(
-            clientError
-              ? error.message
-              : t('inventory.consumption.usedUpError', { name: productName })
-          )
-        },
+            errorText(error, t('inventory.consumption.usedUpError', { name: productName }))
+          ),
       }
     )
     // The fridge already shows the optimistic value, so close right away.

@@ -1605,6 +1605,11 @@ describe('ReceiptReviewPage: display language (Post-MVP frontier item 13, phase 
     renderPage()
 
     expect(await screen.findByText('Tätä kuittia ei voitu lukea.')).toBeInTheDocument()
+    // What to do, in place of the server's English reason (FI2)
+    expect(
+      screen.getByText('Yritä lukea se uudelleen. Jos se ei auta, ota kuitista uusi kuva.')
+    ).toBeInTheDocument()
+    expect(screen.queryByText('LLM timed out')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Yritä uudelleen' })).toBeInTheDocument()
   })
 

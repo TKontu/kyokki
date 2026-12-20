@@ -73,8 +73,19 @@ class ReceiptNotConfirmable(Exception):
     """The receipt is already confirmed or has not been read yet."""
 
 
+class ReceiptAlreadyConfirmed(ReceiptNotConfirmable):
+    """The receipt's items are in stock already."""
+
+
 class InvalidConfirmItem(ValueError):
-    """An item cannot be resolved to a product; nothing was written."""
+    """An item cannot be resolved to a product; nothing was written.
+
+    Raised from the ``InvalidProductRequest`` when that is why, so ``__cause__`` says which.
+    """
+
+
+class UnknownReceiptLine(InvalidConfirmItem):
+    """An item names a line the receipt does not have, such as after a new read."""
 
 
 @dataclass
@@ -134,13 +145,13 @@ class _Confirmation:
                     if not candidate.get("name"):
                         break
                     return raw_index, candidate
-            raise InvalidConfirmItem(f"Item {position}: receipt has no line {wanted}")
+            raise UnknownReceiptLine(f"Item {position}: receipt has no line {wanted}")
 
         if item.index is None:
             return None, {}
         line = self.lines[item.index] if item.index < len(self.lines) else None
         if not isinstance(line, dict) or not line.get("name"):
-            raise InvalidConfirmItem(
+            raise UnknownReceiptLine(
                 f"Item {position}: receipt has no line {item.index}"
             )
         return item.index, line
@@ -521,7 +532,7 @@ async def confirm_receipt(
         if receipt is None:
             raise ReceiptNotFound(f"Receipt '{receipt_id}' not found")
         if receipt.processing_status == ReceiptStatus.CONFIRMED:
-            raise ReceiptNotConfirmable("Receipt already confirmed")
+            raise ReceiptAlreadyConfirmed("Receipt already confirmed")
         if receipt.processing_status != ReceiptStatus.COMPLETED:
             raise ReceiptNotConfirmable(
                 f"Receipt is not ready to confirm (status {receipt.processing_status})"

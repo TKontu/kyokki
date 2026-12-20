@@ -24,9 +24,11 @@ import { fieldHintClass, fieldInputClass, fieldLabelClass } from '@/components/u
 import { ProductSearch } from '@/components/products/ProductSearch'
 import { useCategories } from '@/hooks/useCategories'
 import { useSplitProduct, useUndoReassignment } from '@/hooks/useProductSplit'
+import { useProduct } from '@/hooks/useProducts'
 import { useToast } from '@/hooks/useToast'
 import { isAPIError } from '@/lib/api/errors'
 import { categoryName, displayName } from '@/lib/displayName'
+import { useErrorText } from '@/lib/errorText'
 import { useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import { storeName } from '@/lib/receipts'
@@ -56,11 +58,6 @@ export interface SplitSheetProps {
   onDone?: () => void
 }
 
-function errorText(error: unknown, fallback: string): string {
-  // 4xx messages come from the API and are meant for people; server and network failures are not
-  return isAPIError(error) && error.status < 500 && error.message ? error.message : fallback
-}
-
 function nameExists(error: unknown): NameExistsDetail | null {
   if (!isAPIError(error) || error.status !== 409 || error.code !== 'name_exists') return null
   const detail = (error.details ?? {}) as Partial<NameExistsDetail>
@@ -81,6 +78,7 @@ export function SplitSheet({
   const toast = useToast()
   const [language] = useLanguage()
   const { t } = useT()
+  const errorText = useErrorText()
   const categories = useCategories()
   const split = useSplitProduct()
   const undo = useUndoReassignment()
@@ -93,7 +91,8 @@ export function SplitSheet({
   const [pickedSelf, setPickedSelf] = useState(false)
   const [includeGroup, setIncludeGroup] = useState(true)
   const [conflict, setConflict] = useState<NameExistsDetail | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // The failure itself, not its text: the line stays up, so it is worded as it is shown
+  const [failed, setFailed] = useState<{ error: unknown } | null>(null)
 
   const sortedCategories = [...(categories.data ?? [])].sort(
     (a, b) => a.sort_order - b.sort_order
@@ -130,6 +129,14 @@ export function SplitSheet({
 
   const productLabel = (product: ProductMaster) =>
     displayName(product.display_names, product.canonical_name, language)
+
+  // A 409 names the product in English only, so its own name is looked up for other languages
+  const existing = useProduct(language === 'en' ? null : (conflict?.product_id ?? null))
+  const conflictName = existing.data
+    ? productLabel(existing.data)
+    : existing.isLoading
+      ? null // rather than the English name for a moment first
+      : (conflict?.name ?? null)
 
   const undoSplit = (result: ProductSplitResponse) => {
     undo
@@ -176,7 +183,7 @@ export function SplitSheet({
   }
 
   const submit = (target: ProductSplitTarget) => {
-    setError(null)
+    setFailed(null)
     setConflict(null)
     split.mutate(
       { productId, body: { item_ids: ids, target, move_keys: true } },
@@ -185,7 +192,7 @@ export function SplitSheet({
         onError: (failure) => {
           const existing = nameExists(failure)
           if (existing) setConflict(existing)
-          else setError(errorText(failure, t('split.error')))
+          else setFailed({ error: failure })
         },
       }
     )
@@ -199,11 +206,11 @@ export function SplitSheet({
     }
   }
 
-  const moveToExisting = (existing: NameExistsDetail) => {
+  const moveToExisting = (productId: string, name: string) => {
     setMode('existing')
-    setPicked({ id: existing.product_id, name: existing.name })
+    setPicked({ id: productId, name })
     setPickedSelf(false)
-    submit({ product_id: existing.product_id })
+    submit({ product_id: productId })
   }
 
   const pickExisting = (product: ProductMaster) => {
@@ -272,7 +279,7 @@ export function SplitSheet({
           onChange={(next) => {
             setMode(next)
             setConflict(null)
-            setError(null)
+            setFailed(null)
           }}
         />
 
@@ -351,25 +358,25 @@ export function SplitSheet({
 
         {keysNote && <p className={fieldHintClass}>{keysNote}</p>}
 
-        {conflict && (
+        {conflict && conflictName && (
           <div role="alert" className="flex flex-col gap-2">
             <p className="text-base text-ui-text dark:text-ui-dark-text">
-              {t('split.nameExists', { name: conflict.name })}
+              {t('split.nameExists', { name: conflictName })}
             </p>
             <Button
               variant="secondary"
               size="lg"
               loading={split.isPending}
-              onClick={() => moveToExisting(conflict)}
+              onClick={() => moveToExisting(conflict.product_id, conflictName)}
             >
-              {t('split.moveToExisting', { name: conflict.name })}
+              {t('split.moveToExisting', { name: conflictName })}
             </Button>
           </div>
         )}
 
-        {error && (
+        {failed && (
           <p role="alert" className="text-base text-red-600 dark:text-red-400">
-            {error}
+            {errorText(failed.error, t('split.error'))}
           </p>
         )}
       </div>

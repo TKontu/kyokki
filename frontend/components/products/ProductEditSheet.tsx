@@ -78,7 +78,7 @@ import {
   useUpdateProduct,
 } from '@/hooks/useProducts'
 import { iconUrl } from '@/lib/api/products'
-import { isAPIError } from '@/lib/api/errors'
+import { useErrorText } from '@/lib/errorText'
 import { categoryName, displayName } from '@/lib/displayName'
 import { formatDate, useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
@@ -205,6 +205,7 @@ export function ProductEditSheet({
   const toast = useToast()
   const [language] = useLanguage()
   const { t } = useT()
+  const errorText = useErrorText()
   // A unit the catalogue does not know (none today) shows as served, not as its key.
   const unitLabel = (value: string) => {
     const key = `productSheet.units.${value}`
@@ -343,10 +344,7 @@ export function ProductEditSheet({
     ?.frozen_shelf_life_days
   const categoryEmoji = sortedCategories.find((c) => c.id === liveProduct.category)?.icon ?? ''
 
-  const actionError = (error: unknown, fallback: string) => {
-    const readable = isAPIError(error) && error.status < 500 && error.message
-    toast.error(readable ? error.message : fallback)
-  }
+  const actionError = (error: unknown, fallback: string) => toast.error(errorText(error, fallback))
   const regenerateIcon = () => {
     redraw.mutate(
       { id: product.id, hint },
@@ -450,8 +448,7 @@ export function ProductEditSheet({
         },
         onError: (error) => {
           setAskKeepName(false)
-          const readable = isAPIError(error) && error.status < 500 && error.message
-          toast.error(readable ? error.message : t('productSheet.saveError'))
+          actionError(error, t('productSheet.saveError'))
         },
       }
     )

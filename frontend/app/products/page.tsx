@@ -37,7 +37,7 @@ import {
   useProductList,
   useRejectProductEmoji,
 } from '@/hooks/useProducts'
-import { isAPIError } from '@/lib/api/errors'
+import { useErrorText } from '@/lib/errorText'
 import type { EstimateScope } from '@/lib/api/products'
 import { categoryName as localizeCategory, displayName } from '@/lib/displayName'
 import { useT } from '@/lib/i18n'
@@ -276,13 +276,11 @@ function EmojiReviewList({ products }: { products: ProductMaster[] }) {
   const reject = useRejectProductEmoji()
   const toast = useToast()
   const { t } = useT()
+  const errorText = useErrorText()
 
   if (products.length === 0) return null
 
-  const onError = (error: unknown, fallback: string) => {
-    const readable = isAPIError(error) && error.status < 500 && error.message
-    toast.error(readable ? error.message : fallback)
-  }
+  const onError = (error: unknown, fallback: string) => toast.error(errorText(error, fallback))
 
   return (
     <section

@@ -20,6 +20,7 @@ import { fieldHintClass, fieldInputClass, fieldLabelClass } from '@/components/u
 import { useUploadReceipt } from '@/hooks/useReceipts'
 import { useT } from '@/lib/i18n'
 import { isAPIError } from '@/lib/api/errors'
+import { useErrorText } from '@/lib/errorText'
 import { downscaleImage } from '@/lib/images'
 
 const ACCEPT = 'image/*,application/pdf'
@@ -36,7 +37,7 @@ function existingReceiptId(error: unknown): string | null {
 /** What became of one picked file. */
 type Outcome =
   | { name: string; kind: 'uploaded' | 'existing'; id: string }
-  | { name: string; kind: 'failed'; message: string }
+  | { name: string; kind: 'failed'; error: unknown }
 
 export default function ScanPage() {
   // `useSearchParams` (the share target's `?shared=failed`) opts the page out of static
@@ -53,11 +54,13 @@ function ScanPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const { t } = useT()
+  const errorText = useErrorText()
   const upload = useUploadReceipt()
   const [files, setFiles] = useState<File[]>([])
   const [storeChain, setStoreChain] = useState('')
   const [purchaseDate, setPurchaseDate] = useState('')
-  const [message, setMessage] = useState<string | null>(null)
+  // The failed upload itself, not its text: the line stays up, so it is worded as it is shown
+  const [failure, setFailure] = useState<{ error: unknown } | null>(null)
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null)
   const [results, setResults] = useState<Outcome[] | null>(null)
   const [picked, setPicked] = useState(false)
@@ -79,18 +82,14 @@ function ScanPageContent() {
       const existing = existingReceiptId(error)
       // Nothing went wrong, the receipt is simply already here
       if (existing) return { name: file.name, kind: 'existing', id: existing }
-      return {
-        name: file.name,
-        kind: 'failed',
-        message: isAPIError(error) ? error.message : t('scan.uploadError'),
-      }
+      return { name: file.name, kind: 'failed', error }
     }
   }
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
     if (files.length === 0 || running) return
-    setMessage(null)
+    setFailure(null)
     setResults(null)
 
     // One request at a time, in the order picked: the worker reads one file at a time
@@ -108,12 +107,14 @@ function ScanPageContent() {
       return
     }
     const only = outcomes.length === 1 ? outcomes[0] : null
-    if (only?.kind === 'failed') setMessage(only.message)
+    if (only?.kind === 'failed') setFailure({ error: only.error })
     else setResults(outcomes)
   }
 
+  const failureText = (error: unknown) => errorText(error, t('scan.uploadError'), 'api')
+
   const outcomeText = (outcome: Outcome) => {
-    if (outcome.kind === 'failed') return t('scan.resultFailed', { message: outcome.message })
+    if (outcome.kind === 'failed') return t('scan.resultFailed', { message: failureText(outcome.error) })
     return t(outcome.kind === 'uploaded' ? 'scan.resultUploaded' : 'scan.resultExisting')
   }
 
@@ -150,7 +151,7 @@ function ScanPageContent() {
               onChange={(event) => {
                 setFiles(Array.from(event.target.files ?? []))
                 setPicked(true)
-                setMessage(null)
+                setFailure(null)
                 setResults(null)
               }}
             />
@@ -185,9 +186,9 @@ function ScanPageContent() {
             />
           </div>
 
-          {message && (
+          {failure && (
             <p role="alert" className="text-base text-red-700 dark:text-red-400">
-              {message}
+              {failureText(failure.error)}
             </p>
           )}
 

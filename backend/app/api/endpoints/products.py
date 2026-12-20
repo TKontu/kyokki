@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.endpoints.stock import IdempotencyKeyHeader, claim_request, replayed
-from app.api.errors import AgentError
+from app.api.errors import AgentError, ErrorCode, coded_error
 from app.api.exceptions import handle_integrity_errors, reference_conflict_detail
 from app.core.config import settings
 from app.crud import product_master as crud_product
@@ -263,13 +263,14 @@ async def update_product(
         async with handle_integrity_errors():
             product = await crud_product.update_product(db, product_id, product_update)
     except crud_product.DisplayNameTooLong as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        raise coded_error(
+            status.HTTP_400_BAD_REQUEST, str(exc), ErrorCode.NAME_TOO_LONG
         ) from exc
     if not product:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Product with ID '{product_id}' not found",
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND,
+            f"Product with ID '{product_id}' not found",
+            ErrorCode.NOT_FOUND,
         )
 
     changed = product_update.model_dump(exclude_unset=True)
@@ -347,21 +348,23 @@ async def redraw_product_icon(
           first). Allowed on a `cleared` product - it un-clears.
     """
     if not settings.COMFYUI_BASE_URL:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Icon generation is not configured on this server",
+        raise coded_error(
+            status.HTTP_409_CONFLICT,
+            "Icon generation is not configured on this server",
+            ErrorCode.ICON_GENERATION_OFF,
         )
     try:
         async with handle_integrity_errors():
             product = await product_icons.request_redraw(db, product_id)
     except product_icons.EmojiAlreadyShown as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        raise coded_error(
+            status.HTTP_409_CONFLICT, str(exc), ErrorCode.EMOJI_ALREADY_SHOWN
         ) from exc
     if product is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Product with ID '{product_id}' not found",
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND,
+            f"Product with ID '{product_id}' not found",
+            ErrorCode.NOT_FOUND,
         )
     hint = request.hint if request else None
     product_icons.schedule_icons(background_tasks, [product_id], hint)
@@ -380,9 +383,10 @@ async def clear_product_icon(
     async with handle_integrity_errors():
         product = await product_icons.clear_icon(db, product_id)
     if product is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Product with ID '{product_id}' not found",
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND,
+            f"Product with ID '{product_id}' not found",
+            ErrorCode.NOT_FOUND,
         )
     await broadcast_product_update(
         product_id, action="icon_updated", product_name=str(product.canonical_name)
@@ -412,9 +416,10 @@ async def set_product_emoji(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
     if product is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Product with ID '{product_id}' not found",
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND,
+            f"Product with ID '{product_id}' not found",
+            ErrorCode.NOT_FOUND,
         )
     await broadcast_product_update(
         product_id, action="icon_updated", product_name=str(product.canonical_name)
@@ -438,13 +443,14 @@ async def confirm_product_emoji(
         async with handle_integrity_errors():
             product = await product_emoji.confirm(db, product_id)
     except product_emoji.NotProposed as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        raise coded_error(
+            status.HTTP_409_CONFLICT, str(exc), ErrorCode.EMOJI_NOT_PROPOSED
         ) from exc
     if product is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Product with ID '{product_id}' not found",
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND,
+            f"Product with ID '{product_id}' not found",
+            ErrorCode.NOT_FOUND,
         )
     await broadcast_product_update(
         product_id, action="icon_updated", product_name=str(product.canonical_name)
@@ -466,13 +472,14 @@ async def reject_product_emoji(
         async with handle_integrity_errors():
             product = await product_emoji.reject(db, product_id)
     except product_emoji.NotProposed as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        raise coded_error(
+            status.HTTP_409_CONFLICT, str(exc), ErrorCode.EMOJI_NOT_PROPOSED
         ) from exc
     if product is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Product with ID '{product_id}' not found",
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND,
+            f"Product with ID '{product_id}' not found",
+            ErrorCode.NOT_FOUND,
         )
     await broadcast_product_update(
         product_id, action="icon_updated", product_name=str(product.canonical_name)
@@ -590,9 +597,10 @@ async def delete_product(product_id: UUID, db: AsyncSession = Depends(get_db)) -
     """
     references = await crud_product.references_to_product(db, product_id)
     if references:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=reference_conflict_detail(references),
+        raise coded_error(
+            status.HTTP_409_CONFLICT,
+            reference_conflict_detail(references),
+            ErrorCode.STILL_IN_USE,
         )
 
     async with handle_integrity_errors():
@@ -813,8 +821,8 @@ async def split_product(
                 **target_kwargs,
             )
     except SplitUnknownProduct as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND, str(exc), ErrorCode.PRODUCT_NOT_FOUND
         ) from exc
     except InvalidSplit as exc:
         raise HTTPException(

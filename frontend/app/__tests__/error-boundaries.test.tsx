@@ -8,6 +8,7 @@ import { act, render, screen } from '@testing-library/react'
 import { AUTO_RETRY_MS } from '@/components/ui/ErrorScreen'
 import ErrorBoundary from '../error'
 import GlobalError from '../global-error'
+import { LANGUAGE_KEY } from '@/lib/language'
 
 afterEach(() => jest.useRealTimers())
 
@@ -56,5 +57,18 @@ describe('app/global-error.tsx', () => {
       jest.advanceTimersByTime(AUTO_RETRY_MS)
     })
     expect(reset).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads in Finnish, and says so to a screen reader, with no provider (FI2)', () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'fi')
+    try {
+      const { container } = render(<GlobalError error={new Error('boom')} reset={jest.fn()} />)
+
+      expect(screen.getByRole('heading', { name: 'Jokin meni pieleen' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Yritä uudelleen' })).toBeInTheDocument()
+      expect(container.querySelector('html')).toHaveAttribute('lang', 'fi')
+    } finally {
+      window.localStorage.clear()
+    }
   })
 })

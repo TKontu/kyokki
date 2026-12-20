@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.errors import ErrorCode, coded_error
 from app.api.exceptions import handle_integrity_errors
 from app.crud import inventory_item as crud_inventory
 from app.crud.product_master import MovedInventoryItem
@@ -37,7 +38,11 @@ from app.services.broadcast_helpers import (
     broadcast_inventory_update,
     broadcast_product_update,
 )
-from app.services.generic_products import InvalidProductRequest
+from app.services.generic_products import (
+    CategoryRequired,
+    InvalidProductRequest,
+    UnknownProduct,
+)
 from app.services.quick_add import quick_add
 from app.services.shelf_life_learning import update_item
 from app.services.shelf_life_on_create import schedule_estimates
@@ -123,8 +128,8 @@ async def undo_last_change(
         async with handle_integrity_errors():
             result = await undo_service.undo(db, request.batch_id)
     except undo_service.UndoConflict as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        raise coded_error(
+            status.HTTP_409_CONFLICT, str(exc), ErrorCode.UNDO_STALE
         ) from exc
 
     for item in result.items:
@@ -216,6 +221,14 @@ async def quick_add_inventory_item(
     try:
         async with handle_integrity_errors():
             result = await quick_add(db, request)
+    except UnknownProduct as exc:
+        raise coded_error(
+            status.HTTP_400_BAD_REQUEST, str(exc), ErrorCode.PRODUCT_NOT_FOUND
+        ) from exc
+    except CategoryRequired as exc:
+        raise coded_error(
+            status.HTTP_400_BAD_REQUEST, str(exc), ErrorCode.CATEGORY_REQUIRED
+        ) from exc
     except InvalidProductRequest as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -253,14 +266,15 @@ async def update_inventory_item(
         async with handle_integrity_errors():
             result = await update_item(db, item_id, item_update)
     except ItemFrozen as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        raise coded_error(
+            status.HTTP_409_CONFLICT, str(exc), ErrorCode.ITEM_DISCARDED
         ) from exc
     item = result.item
     if not item:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Inventory item with ID '{item_id}' not found",
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND,
+            f"Inventory item with ID '{item_id}' not found",
+            ErrorCode.NOT_FOUND,
         )
 
     await broadcast_inventory_update(
@@ -388,9 +402,10 @@ async def delete_inventory_item(
     item = await crud_inventory.get_inventory_item(db, item_id)
 
     if not item:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Inventory item with ID '{item_id}' not found",
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND,
+            f"Inventory item with ID '{item_id}' not found",
+            ErrorCode.NOT_FOUND,
         )
 
     product_name = item.product_name
@@ -422,9 +437,10 @@ async def consume_inventory_item(
                 db, item_id, consume_request.quantity, consume_request.unit
             )
         if not item:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Inventory item with ID '{item_id}' not found",
+            raise coded_error(
+                status.HTTP_404_NOT_FOUND,
+                f"Inventory item with ID '{item_id}' not found",
+                ErrorCode.NOT_FOUND,
             )
 
         await broadcast_inventory_update(
@@ -441,8 +457,12 @@ async def consume_inventory_item(
 
         return item
     except ItemFrozen as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        raise coded_error(
+            status.HTTP_409_CONFLICT, str(exc), ErrorCode.ITEM_DISCARDED
+        ) from exc
+    except crud_inventory.InsufficientStock as exc:
+        raise coded_error(
+            status.HTTP_400_BAD_REQUEST, str(exc), ErrorCode.INSUFFICIENT_STOCK
         ) from exc
     except ValueError as e:
         raise HTTPException(
