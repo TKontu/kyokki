@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import { PHASE_PRODUCTION_BUILD } from 'next/constants.js'
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
@@ -13,4 +16,14 @@ const nextConfig = {
   },
 };
 
-export default nextConfig;
+/**
+ * A production build also gets an ID of its own, compiled into the browser and the server code
+ * alike, so an open page can tell that the server has moved on (LU1, lib/appVersion.ts). Next
+ * evaluates this file in several processes per build: the first one makes the ID and the others
+ * inherit it through the environment. `next dev` has none, which turns the check off.
+ */
+export default function config(phase) {
+  if (phase !== PHASE_PRODUCTION_BUILD) return nextConfig
+  process.env.KYOKKI_BUILD_ID ||= randomUUID()
+  return { ...nextConfig, env: { KYOKKI_BUILD_ID: process.env.KYOKKI_BUILD_ID } }
+}
