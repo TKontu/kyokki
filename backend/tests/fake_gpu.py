@@ -24,12 +24,14 @@ class FakeBroker(httpx.AsyncBaseTransport):
     grant: bool = True  # grant new and waiting leases at once
     down: bool = False
     refuse: str | None = None
+    refuse_beats: str | None = None  # answer every heartbeat with this 400
     model: str | None = None  # the id the lease names; None: the claimed one
     loads: dict[str, Any] = field(default_factory=lambda: {"loaded": True})
     predicted_start: float | None = None
     wait_scale: float = 0.001  # a 10 s long poll takes 10 ms
     leases: dict[str, dict[str, Any]] = field(default_factory=dict)
     calls: list[tuple[str, str, Any]] = field(default_factory=list)
+    waits: list[float] = field(default_factory=list)  # the long polls, in seconds
     on_wait: Callable[[], None] | None = None
 
     # -- what the tests look at
@@ -49,6 +51,9 @@ class FakeBroker(httpx.AsyncBaseTransport):
 
     def sent(self, method: str, suffix: str = "") -> list[Any]:
         return [b for m, p, b in self.calls if m == method and p.endswith(suffix)]
+
+    def holders(self) -> list[dict[str, Any]]:
+        return [body["holder"] for body in self.sent("POST", "/leases")]
 
     def passes(self) -> list[str]:
         return [lease["pass"] for lease in self.leases.values()]
@@ -74,8 +79,11 @@ class FakeBroker(httpx.AsyncBaseTransport):
         lease = self.leases.get(parts[1]) if len(parts) > 1 else None
         if lease is None:
             return httpx.Response(404, json={"error": "no such lease"})
+        if parts[2:] == ["heartbeat"] and self.refuse_beats is not None:
+            return httpx.Response(400, json={"error": self.refuse_beats})
         if parts[2:] == ["wait"]:
-            await self._wait(lease, float(request.url.params["timeout"]))
+            self.waits.append(float(request.url.params["timeout"]))
+            await self._wait(lease, self.waits[-1])
         elif request.method == "DELETE":
             if lease["state"] == "queued":
                 lease["state"] = "cancelled"

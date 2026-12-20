@@ -14,7 +14,9 @@ This is the only module that knows the broker. What the callers use:
 - ``held.model_for(name)`` and ``held.api_key`` - the model id and the key to send.
 - :func:`patient` - a caller that may wait for hours says so. Without it a call waits at most
   ``GPUQUEUE_INTERACTIVE_WAIT`` and then raises :class:`GpuBusy`. Patient callers of one process
-  take turns, so one confirmed receipt never puts four jobs in the queue.
+  take turns, so one confirmed receipt never puts four jobs in the queue. Nobody waits for
+  them either, so their leases name no ``service``: the broker puts a lease that names one
+  ahead of other projects' development work, within a small hourly allowance.
 - :class:`Request` and :func:`use` - for the receipt worker, which must go on polling its folder
   and mailbox while it waits, and reads several receipts under one lease.
 
@@ -30,7 +32,6 @@ or an error text.
 from __future__ import annotations
 
 import asyncio
-import sys
 import time
 import weakref
 from collections.abc import AsyncIterator, Coroutine, Iterator, Sequence
@@ -96,19 +97,6 @@ def enabled() -> bool:
 
 def model_claim(model: str | None = None) -> str:
     return f"llm={model or settings.LLM_MODEL}"
-
-
-def _service() -> str:
-    """Which process this is, for the queue's dashboard, from how it was started."""
-    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
-    name = getattr(spec, "name", None) or ""
-    if name.startswith("app.worker"):
-        return "worker"
-    if name.startswith("app.telegram_bot"):
-        return "bot"
-    if name.startswith("scripts."):
-        return "script"
-    return "api"
 
 
 async def _call(
@@ -251,12 +239,12 @@ class Lease:
 
     @property
     def has_pass(self) -> bool:
-        return self._secret is not None and not self.lost
+        return self._secret is not None and not self.lost and not self.released
 
     @property
     def api_key(self) -> str:
         """What to send the model gateway: this lease's pass, else ``LLM_API_KEY``."""
-        if self._secret is not None and not self.lost:
+        if self._secret is not None and self.has_pass:
             return self._secret
         return settings.LLM_API_KEY
 
@@ -269,13 +257,17 @@ class Lease:
         if self.id is None or self.lost or self.released:
             return False
         try:
-            view = await _call("GET", f"/leases/{self.id}")
+            ended = await self._ended()
         except (_BrokerDown, GpuQueueRefused):
-            view = None
-        if view is None or view.get("state") != "granted":
+            ended = True
+        if ended:
             self._mark_lost()
-            return False
-        return True
+        return not ended
+
+    async def _ended(self) -> bool:
+        """Whether the broker says this lease is over. Raises when it does not say."""
+        view = await _call("GET", f"/leases/{self.id}")
+        return view is None or view.get("state") != "granted"
 
     async def release(self) -> None:
         """Give the lease back. Safe to call twice."""
@@ -329,18 +321,35 @@ class Lease:
                 failing = True
                 if isinstance(exc, GpuQueueRefused):
                     owed = 0.0
+                    with suppress(_BrokerDown, GpuQueueRefused):
+                        if await self._ended():
+                            self._mark_lost()
+                            return
                 elif owed:
                     await asyncio.sleep(BROKER_RETRY_PAUSE)
 
 
 class Request:
-    """A place in the queue. :meth:`step` until it returns a lease, or :meth:`cancel`."""
+    """A place in the queue. :meth:`step` until it returns a lease, or :meth:`cancel`.
 
-    def __init__(self, claims: Sequence[str], *, est: float, note: str) -> None:
+    ``service`` names the part of Kyokki a person is waiting for; leave it out for any other
+    work (see the module docstring).
+    """
+
+    def __init__(
+        self,
+        claims: Sequence[str],
+        *,
+        est: float,
+        note: str,
+        service: str | None = None,
+    ) -> None:
         self.claims = tuple(claims)
         self.predicted_start: float | None = None  # epoch seconds
         self._est = max(1, min(MAX_BOOKING, round(est)))
-        self._note = note
+        self._holder = {"project": "kyokki", "repo": "kyokki", "note": note}
+        if service is not None:
+            self._holder["service"] = service
         self._id: str | None = None
         self._secret: str | None = None
         self._was_queued = False
@@ -398,12 +407,7 @@ class Request:
                 "POST",
                 "/leases",
                 body={
-                    "holder": {
-                        "project": "kyokki",
-                        "repo": "kyokki",
-                        "service": _service(),
-                        "note": self._note,
-                    },
+                    "holder": self._holder,
                     "claims": list(self.claims),
                     "est": self._est,
                     "priority": 0,
@@ -537,7 +541,7 @@ async def lease(
     unhurried = _patient.get()
     async with _turn() if unhurried else nullcontext():
         granted = await _acquire(
-            Request(claims, est=est, note=note),
+            Request(claims, est=est, note=note, service=None if unhurried else "api"),
             None if unhurried else settings.GPUQUEUE_INTERACTIVE_WAIT,
         )
         try:

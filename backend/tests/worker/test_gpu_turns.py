@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select, update
@@ -16,7 +17,7 @@ from app.db.session import get_db
 from app.main import app
 from app.models.receipt import Receipt
 from app.schemas.receipt import ReceiptStatus
-from app.services import gpuqueue, receipt_processing, receipt_queue
+from app.services import gpu_wait, gpuqueue, llm_http, receipt_processing, receipt_queue
 from app.worker import gpu_turns, receipt_worker
 from app.worker.gpu_turns import GpuTurns, plan_batch
 from tests.fake_gpu import until
@@ -32,6 +33,34 @@ ANSWER = json.dumps(
         "te": False,
         "p": [],
         "x": [{"l": 1, "k": "header", "a": None}],
+    }
+)
+
+
+# It read the milk of "MAITO 1,49 / RUISLEIPA 4,99 / YHTEENSA 6,48" and not the bread
+ONE_LINE_SHORT = json.dumps(
+    {
+        "s": "S-MARKET",
+        "d": "2026-12-01",
+        "lc": "fi",
+        "cc": "FI",
+        "t": 6.48,
+        "te": False,
+        "p": [
+            {
+                "n": "MAITO",
+                "l": [1],
+                "p": 1.49,
+                "g": "Milk",
+                "q": 1,
+                "w": None,
+                "c": None,
+                "pw": None,
+                "sl": None,
+                "os": None,
+            }
+        ],
+        "x": [],
     }
 )
 
@@ -63,6 +92,10 @@ class FakeRedis:
         self.values[key] = value
         self.writes.append(json.loads(value))
         self.lifetimes.append(ex)
+
+    async def get(self, key: str) -> bytes | None:
+        value = self.values.get(key)
+        return None if value is None else value.encode()
 
     async def delete(self, key: str) -> None:
         await self._answer()
@@ -236,6 +269,18 @@ class TestTheWholeWait:
         assert all(r.claims == ["mineru", MODEL] for r in gpu_host.seen)
         assert len(broker.leases) == 1
 
+    async def test_no_step_waits_longer_than_ten_seconds(
+        self, broker, reader, turns, tmp_path
+    ) -> None:
+        """The folder and the mailbox are polled between two steps."""
+        await _queued(tmp_path)
+        broker.grant = False
+        for _ in range(4):
+            before = len(broker.waits)
+            await turns.step()
+            assert sum(broker.waits[before:]) <= 10
+        assert len(broker.waits) == 3  # the first step only asks
+
     async def test_no_connection_is_held_while_it_waits(
         self, broker, reader, turns, tmp_path
     ) -> None:
@@ -270,6 +315,7 @@ class TestBatches:
         assert reader.read == ids
         assert reader.granted == [["mineru", MODEL]] * 3
         assert broker.states() == ["released"]
+        assert [holder["service"] for holder in broker.holders()] == ["worker"]
 
     async def test_it_is_given_back_before_the_next_scan(
         self, broker, reader, turns, tmp_path
@@ -434,7 +480,6 @@ class TestWhenItGoesWrong:
         self, committed_db_session, broker, gpu_host, clock, tmp_path
     ) -> None:
         """Through the real pipeline: neither `failed` nor a reading without its OCR text."""
-        import httpx
 
         receipt_id = await _queued(tmp_path)
         gpu_host.special = lambda request: httpx.Response(
@@ -448,6 +493,70 @@ class TestWhenItGoesWrong:
         assert row.processing_started_at is None
         assert row.error is None
         assert broker.nothing_left()
+
+    @pytest.mark.parametrize("second", ["busy", "pass refused"])
+    async def test_nor_does_the_second_model_call_settle_for_less(
+        self,
+        committed_db_session,
+        broker,
+        gpu_host,
+        clock,
+        redis,
+        tmp_path,
+        monkeypatch,
+        second,
+    ) -> None:
+        """The first read left a line out; the model was then not free for the re-read."""
+        monkeypatch.setattr(llm_http, "PASS_RETRY_WAIT", 0.001)
+        receipt_id = await _queued(tmp_path)
+        chats = 0
+
+        def answer(request: httpx.Request) -> httpx.Response | None:
+            nonlocal chats
+            if request.url.path == "/file_parse":
+                text = "MAITO 1,49\nRUISLEIPA 4,99\nYHTEENSA 6,48"
+                results = {"receipt": {"md_content": text}}
+                return httpx.Response(200, json={"results": results}, request=request)
+            chats += 1
+            if chats == 1:
+                message = {"message": {"content": ONE_LINE_SHORT}}
+                return httpx.Response(200, json={"choices": [message]}, request=request)
+            if second == "busy":
+                return httpx.Response(
+                    503, headers={"Retry-After": "900"}, request=request
+                )
+            return httpx.Response(403, request=request)
+
+        gpu_host.special = answer
+        turns = GpuTurns(_sessions, receipt_worker._read_claimed, clock=clock)
+        await _wait_out(turns)
+        assert chats > 1
+        row = await _row(receipt_id)
+        assert row.processing_status == ReceiptStatus.QUEUED
+        assert row.processing_started_at is None
+        state = "waiting" if second == "busy" else "refused"
+        assert redis.writes[-1]["state"] == state
+        await turns.close()
+        assert broker.nothing_left()
+
+    async def test_a_database_error_while_waiting_leaves_the_queue(
+        self, broker, reader, turns, tmp_path, monkeypatch
+    ) -> None:
+        """A lease granted meanwhile would hold a GPU that nobody uses."""
+        receipt_id = await _queued(tmp_path)
+        broker.grant = False
+        await turns.step()
+        with monkeypatch.context() as broken:
+            broken.setattr(
+                receipt_queue, "next_waiting", AsyncMock(side_effect=OSError("db"))
+            )
+            with pytest.raises(OSError):
+                await turns.step()
+        assert broker.states() == ["cancelled"]
+
+        broker.grant = True
+        await _wait_out(turns)
+        assert reader.read == [receipt_id]
 
     async def test_a_crash_outside_a_read_gives_the_lease_back(
         self, broker, reader, turns, tmp_path, monkeypatch
@@ -510,6 +619,59 @@ class TestWhatTheScreensAreTold:
         reader.during = self._gone(redis)
         await _wait_out(turns)
         assert redis.values == {}
+
+    async def test_since_is_when_this_state_began(
+        self, broker, reader, turns, clock, redis, tmp_path
+    ) -> None:
+        await _queued(tmp_path)
+        broker.refuse = "every card is paused"
+        await turns.step()
+        broker.refuse, broker.grant = None, False
+        clock.now += gpu_turns.ASK_AGAIN_SECONDS
+        await turns.step()
+        broker.refuse = "every card is paused"
+        broker.end("expired")
+        await turns.step()  # lost
+        await turns.step()  # and refused
+
+        began: list[tuple[str, str]] = []
+        for write in redis.writes:
+            if (write["state"], write["since"]) not in began:
+                began.append((write["state"], write["since"]))
+        assert [state for state, _ in began] == ["refused", "waiting", "refused"]
+        times = [since for _, since in began]
+        assert times == sorted(set(times))
+
+    @pytest.mark.parametrize("start", [None, 1_800_000_000.0])
+    async def test_the_reader_understands_what_the_worker_writes(
+        self, broker, reader, turns, redis, tmp_path, monkeypatch, start
+    ) -> None:
+        monkeypatch.setattr(gpu_wait, "get_redis_client", AsyncMock(return_value=redis))
+        assert await gpu_wait.current() is None
+        await _queued(tmp_path)
+        broker.grant = False
+        broker.predicted_start = start
+        await turns.step()
+        seen = await gpu_wait.current()
+        assert seen is not None and seen.state == "waiting"
+        assert seen.since == datetime.fromisoformat(redis.writes[0]["since"])
+        told = seen.predicted_start
+        assert (told and told.timestamp()) == start
+
+        broker.grant = True
+        await _wait_out(turns)
+        assert await gpu_wait.current() is None
+
+    async def test_and_a_refusal(
+        self, broker, reader, turns, redis, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(gpu_wait, "get_redis_client", AsyncMock(return_value=redis))
+        await _queued(tmp_path)
+        broker.refuse = "every card is paused"
+        await turns.step()
+        seen = await gpu_wait.current()
+        assert seen is not None
+        assert (seen.state, seen.predicted_start) == ("refused", None)
 
     @staticmethod
     def _gone(redis: FakeRedis):

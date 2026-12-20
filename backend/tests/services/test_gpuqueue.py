@@ -54,23 +54,23 @@ class TestTaking:
         }
         assert broker.states() == ["released"]
 
-    @pytest.mark.parametrize(
-        ("started_as", "service"),
-        [
-            ("app.worker.__main__", "worker"),
-            ("app.telegram_bot.__main__", "bot"),
-            ("scripts.backfill_icons", "script"),
-            ("uvicorn.__main__", "api"),
-            (None, "api"),
-        ],
-    )
-    def test_the_service_is_the_process(self, monkeypatch, started_as, service) -> None:
-        import sys
-        from types import SimpleNamespace
+    async def test_only_work_somebody_waits_for_names_a_service(self, broker) -> None:
+        """The broker puts every lease with a `service` ahead of development work."""
+        with gpuqueue.patient():
+            async with _lease():
+                pass
+        request = gpuqueue.Request(MODEL, est=60, note="a test", service="worker")
+        held = await request.step(1)
+        assert held is not None
+        await held.release()
 
-        spec = SimpleNamespace(name=started_as) if started_as else None
-        monkeypatch.setitem(sys.modules, "__main__", SimpleNamespace(__spec__=spec))
-        assert gpuqueue._service() == service
+        nobody_waits, somebody_waits = broker.holders()
+        assert nobody_waits == {
+            "project": "kyokki",
+            "repo": "kyokki",
+            "note": "a test",
+        }
+        assert somebody_waits["service"] == "worker"
 
     async def test_no_booking_is_above_900_seconds(self, broker) -> None:
         async with _lease(est=5000):
@@ -266,6 +266,38 @@ class TestKeeping:
             await until(lambda: len(broker.calls) > before + 2)
             assert not held.lost
             broker.down = False
+
+    async def test_a_refused_heartbeat_of_a_lease_that_ended_loses_it(
+        self, broker, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(gpuqueue, "HEARTBEAT_SECONDS", 0.005)
+        async with _lease() as held:
+            broker.refuse_beats = "lease is not active"
+            broker.end("expired")
+            await until(lambda: held.lost, seconds=1)
+            assert held.api_key == REAL_KEY
+
+    @pytest.mark.parametrize("broker_dies", [False, True])
+    async def test_a_refused_heartbeat_alone_does_not(
+        self, broker, monkeypatch, broker_dies
+    ) -> None:
+        """It still stands, or nobody can say: the next heartbeat asks again."""
+        monkeypatch.setattr(gpuqueue, "HEARTBEAT_SECONDS", 0.005)
+        async with _lease() as held:
+            broker.refuse_beats = "try again"
+            await until(lambda: len(broker.sent("POST", "/heartbeat")) >= 2)
+            broker.down = broker_dies
+            beats = len(broker.sent("POST", "/heartbeat"))
+            await until(lambda: len(broker.sent("POST", "/heartbeat")) >= beats + 2)
+            assert not held.lost
+            assert held.api_key == "gqp_secret1"
+            broker.down = False
+
+    async def test_a_released_lease_no_longer_offers_its_pass(self, broker) -> None:
+        async with _lease() as held:
+            assert held.has_pass
+        assert not held.has_pass
+        assert held.api_key == REAL_KEY
 
     async def test_a_model_that_must_load_books_the_time(self, broker) -> None:
         broker.loads = {"loaded": False, "typical_s": 40, "slowest_s": 130}

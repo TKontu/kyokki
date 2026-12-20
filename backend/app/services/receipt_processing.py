@@ -695,6 +695,9 @@ async def reconcile_text_read(
 
     Model products the checks cannot place are kept as read; nothing is dropped, and a
     failing re-read never fails the receipt.
+
+    Raises:
+        gpuqueue.GpuQueueError: no GPU for the re-read now (GQ1).
     """
     receipt = _Receipt.of(text, extraction.receipt_total)
     lines = receipt.lines
@@ -745,6 +748,8 @@ async def reconcile_text_read(
             retry = await extract_unaccounted_lines(
                 [(n, lines[n]) for n in sorted(context)], categories
             )
+        except gpuqueue.GpuQueueError:
+            raise  # not a bad re-read: the receipt goes back in the queue (GQ1)
         except Exception as exc:  # a bad re-read never fails the receipt (verdict #19)
             logger.warning(
                 "Targeted re-read failed; listing unaccounted lines as printed",

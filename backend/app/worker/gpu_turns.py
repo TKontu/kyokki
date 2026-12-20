@@ -111,7 +111,7 @@ class _WaitNotice:
     async def show(
         self, state: WaitState, predicted: float | None, waiting: Sequence[UUID]
     ) -> None:
-        if self._state is None:
+        if state != self._state:
             self._since = datetime.now(UTC).isoformat()
         changed = state != self._state or self._moved(predicted)
         self._state = state
@@ -199,8 +199,10 @@ class GpuTurns:
                 return False
             return await self._wait(waiting)
         except Exception:
-            # Never sit on a GPU while something else (the database) is broken
+            # Never sit on a GPU while something else (the database) is broken, nor be
+            # granted one meanwhile
             await self._release()
+            await self._leave_queue()
             raise
 
     async def close(self) -> None:
@@ -219,7 +221,10 @@ class GpuTurns:
             batch = await plan_batch([each.path for each in waiting])
             self._left = batch.receipts
             self._request = gpuqueue.Request(
-                batch.claims, est=batch.seconds, note="reading receipts"
+                batch.claims,
+                est=batch.seconds,
+                note="reading receipts",
+                service="worker",
             )
         request = self._request
         try:
@@ -287,9 +292,12 @@ class GpuTurns:
         if lease is not None:
             await lease.release()
 
-    async def _stop_waiting(self) -> None:
+    async def _leave_queue(self) -> None:
         request, self._request = self._request, None
-        self._paused = None
         if request is not None:
             await request.cancel()
+
+    async def _stop_waiting(self) -> None:
+        self._paused = None
+        await self._leave_queue()
         await self._notice.clear()

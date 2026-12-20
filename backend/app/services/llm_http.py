@@ -130,14 +130,17 @@ async def post_chat(
             it. The caller keeps its own ``response.raise_for_status()`` for status
             errors, including a 503 this function gave up retrying.
     """
-    claim = gpuqueue.model_claim(payload.get("model"))
+    model = payload.get("model")
+    claim = gpuqueue.model_claim(model)
     async with gpuqueue.lease(
         [claim], est=MODEL_CALL_SECONDS, note="one model call"
     ) as lease:
+        if model:
+            payload = {**payload, "model": lease.model_for(model)}
         return await _post_under(
             lease,
             client,
-            {**payload, "model": lease.model_for(payload["model"])},
+            payload,
             budget=budget + lease.take_load_seconds(claim),
             sleep=sleep,
             clock=clock,
@@ -181,6 +184,10 @@ async def _post_under(
                 pass_retries > MAX_PASS_RETRIES
                 or (clock() - started) + PASS_RETRY_WAIT >= budget
             ):
+                logger.error(
+                    "The model gateway refused a GPU lease that still stands",
+                    extra={"lease_id": lease.id, "status_code": response.status_code},
+                )
                 raise gpuqueue.GpuQueueRefused(
                     "the model gateway does not accept this lease "
                     f"(HTTP {response.status_code})"

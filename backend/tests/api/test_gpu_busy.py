@@ -82,6 +82,7 @@ class TestAScreenRequest:
         assert response.headers[ERROR_CODE_HEADER] == "gpu_busy"
         assert broker.states() == ["cancelled"]
         assert gpu_host.seen == []
+        assert [holder["service"] for holder in broker.holders()] == ["api"]
 
     async def test_says_so_when_the_queue_refuses(
         self, api, paths, broker, gpu_host, button

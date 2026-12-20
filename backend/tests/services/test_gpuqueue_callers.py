@@ -11,6 +11,8 @@ import asyncio
 import contextlib
 import json
 import logging
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -276,12 +278,56 @@ class TestTheModelRequest:
         assert {r.key for r in gpu_host.seen} == {"Bearer gqp_secret1"}
         assert sleep.await_count == 2
 
-    async def test_and_is_never_reported_as_a_wrong_key(self, broker, gpu_host) -> None:
+    async def test_and_is_never_reported_as_a_wrong_key(
+        self, broker, gpu_host, caplog
+    ) -> None:
         gpu_host.special = lambda request: httpx.Response(403, request=request)
-        with pytest.raises(gpuqueue.GpuQueueRefused) as caught:
+        with (
+            caplog.at_level(logging.ERROR),
+            pytest.raises(gpuqueue.GpuQueueRefused) as caught,
+        ):
             await _chat(sleep=AsyncMock())
         assert len(gpu_host.seen) == MAX_PASS_RETRIES + 1
         assert "gqp_" not in str(caught.value)
+        # An error, as a claim the broker refuses is: somebody must look at it
+        (record,) = [r for r in caplog.records if r.name.endswith("llm_http")]
+        assert record.levelno == logging.ERROR
+        assert "gqp_" not in str(vars(record))
+
+    async def test_a_lease_given_back_mid_call_finishes_with_the_key(
+        self, broker, gpu_host
+    ) -> None:
+        """A shutdown releases every lease; the call under way must not go round for ever."""
+
+        def refuse_the_pass(request: httpx.Request) -> httpx.Response | None:
+            assert len(gpu_host.seen) < 5, "it keeps sending the pass"
+            if "gqp_" in request.headers["authorization"]:
+                return httpx.Response(403, request=request)
+            return None
+
+        gpu_host.special = refuse_the_pass
+        async with gpuqueue.lease([MODEL], est=60, note="a test") as held:
+            real_still_held = held.still_held
+
+            async def released_meanwhile() -> bool:
+                await held.release()
+                return await real_still_held()
+
+            held.still_held = released_meanwhile
+            response = await _chat()
+        assert response.status_code == 200
+        assert gpu_host.seen[-1].key == f"Bearer {REAL_KEY}"
+
+    @pytest.mark.parametrize("queue", ["on", "off"])
+    async def test_a_payload_without_a_model_is_sent_as_it_is(
+        self, broker, gpu_host, monkeypatch, queue
+    ) -> None:
+        if queue == "off":
+            monkeypatch.setattr(settings, "GPUQUEUE_URL", "")
+        async with httpx.AsyncClient() as client:
+            response = await post_chat(client, {"messages": []}, budget=10.0)
+        assert response.status_code == 200
+        assert [request.model for request in gpu_host.seen] == [None]
 
     async def test_a_refused_key_still_is(self, broker, gpu_host) -> None:
         broker.down = True  # no lease, so no pass
@@ -466,6 +512,41 @@ class TestNewProducts:
         assert stored.default_shelf_life_days == 10
         assert stored.icon_status == "failed"  # never "Generating..." for ever
 
+    @pytest.mark.parametrize(
+        "job",
+        [
+            shelf_life_on_create.decorate_new_products,
+            shelf_life_on_create.estimate_new_products,
+            product_emoji.apply_emoji_for_new_products,
+            display_names.propose_display_names_for_new_products,
+            product_icons.draw_icons,
+        ],
+        ids=lambda job: job.__name__,
+    )
+    async def test_each_job_outlasts_the_short_wait_at_the_normal_level(
+        self, committed_db_session, broker, gpu_host, monkeypatch, job
+    ) -> None:
+        """Nobody waits for it: it may take hours, and it goes ahead of no one."""
+        product = await _product(committed_db_session)
+        monkeypatch.setattr(settings, "GPUQUEUE_INTERACTIVE_WAIT", 0.01)
+        broker.grant = False
+        waits = 0
+
+        def later() -> None:
+            nonlocal waits
+            waits += 1
+            broker.grant = waits >= 4  # each of them is longer than the short wait
+
+        broker.on_wait = later
+        gpu_host.special = _answer_new_products(product)
+        with patch.object(product_icons, "_downscale", return_value=b"icon"):
+            await job([product.id])
+
+        assert waits >= 4
+        assert gpu_host.seen, "gave up"
+        assert set(broker.states()) == {"released"}
+        assert all("service" not in holder for holder in broker.holders())
+
     def test_with_the_queue_on_they_are_scheduled_as_one_job(self, broker) -> None:
         from fastapi import BackgroundTasks
 
@@ -550,3 +631,67 @@ class TestAWaitingIcon:
             await job
         assert order[-1] == "locks under ['comfyui.a2000']"
         assert set(order[:-1]) == {"waits"}
+
+
+class TestScripts:
+    """A bulk script never goes ahead of the work of other projects."""
+
+    def test_a_blocking_one(self, broker, gpu_host) -> None:
+        from scripts._gpu import run_under_lease
+
+        def work(_lease: gpuqueue.Lease) -> int:
+            return asyncio.run(_chat()).status_code
+
+        assert run_under_lease(work, model="c2.muse-glimmer", est=60, note="x") == 200
+        assert gpu_host.seen[0].claims == [MODEL]
+        assert [set(holder) for holder in broker.holders()] == [
+            {"project", "repo", "note"}
+        ]
+
+    async def test_an_async_one(self, broker) -> None:
+        from scripts.backfill_emoji import propose_in_batches
+
+        await propose_in_batches([ProductMaster(id=uuid4(), canonical_name="Milk")])
+        assert [set(holder) for holder in broker.holders()] == [
+            {"project", "repo", "note"}
+        ]
+
+    def test_ctrl_c_stops_a_blocking_one(self) -> None:
+        """Its thread cannot be stopped and would take a new lease for every request."""
+        script = """
+import asyncio, signal, threading, time
+from app.core.config import settings
+from app.services import gpuqueue
+from scripts._gpu import run_under_lease
+from tests.fake_gpu import FakeBroker
+
+class Broker(FakeBroker):
+    async def handle_async_request(self, request):
+        print(request.method, request.url.path, flush=True)
+        return await super().handle_async_request(request)
+
+async def one_request():
+    async with gpuqueue.lease([gpuqueue.model_claim()], est=60, note="x"):
+        pass
+
+def work(_lease):
+    signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+    for _ in range(20):
+        time.sleep(0.05)
+        asyncio.run(one_request())
+
+settings.GPUQUEUE_URL = "http://broker.test"
+gpuqueue._transport = Broker()
+run_under_lease(work, model=settings.LLM_MODEL, est=60, note="x")
+"""
+        done = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=Path(__file__).resolve().parents[2],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        calls = done.stdout.splitlines()
+        assert calls.count("POST /leases") == 1, done.stdout + done.stderr
+        assert "DELETE /leases/lease1" in calls
+        assert done.returncode == 130

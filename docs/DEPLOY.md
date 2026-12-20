@@ -430,9 +430,12 @@ The other settings can stay empty: `GPUQUEUE_INTERACTIVE_WAIT` (20 s),
 - The broker refuses a claim (an unknown model, every card paused): the receipt stays queued, the
   reason is in the `kyokki-worker` log, and the worker asks again every minute.
 
-**Turn it off:** empty `GPUQUEUE_URL` and redeploy. Kyokki then calls the services straight away,
-as before. The GPU work a container was doing is released when it stops; a lease whose container
-was killed ends by itself after five minutes.
+**Turn it off:** empty `GPUQUEUE_URL`, put `LLM_MODEL` back to the name it had before
+(`c2.muse-glimmer` unless you chose another), and redeploy. The plain name `muse-glimmer` is for
+the queue, which turns it into the copy on the card it grants; without the queue the gateway gets
+`LLM_MODEL` exactly as written, so it must be a name the gateway lists. Kyokki then calls the
+services straight away, as before. The GPU work a container was doing is released when it stops;
+a lease whose container was killed ends by itself after five minutes.
 
 ## Agent access tokens
 
