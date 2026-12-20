@@ -337,6 +337,43 @@ describe('ItemEditSheet: where the item came from (Q26)', () => {
     await waitFor(() => expect(screen.getByLabelText('Expiry')).toBeInTheDocument())
     expect(screen.queryByText(/^From /)).not.toBeInTheDocument()
   })
+
+  describe('in Finnish (FI4)', () => {
+    beforeEach(() => window.localStorage.setItem('kyokki.language', 'fi'))
+    afterEach(() => window.localStorage.clear())
+
+    const answer = (source: Record<string, unknown>) => {
+      mockApi()
+      server.use(
+        http.get(`${API_URL}/inventory/item-oat/source`, () =>
+          HttpResponse.json({ receipt_id: 'receipt-1', line_index: null, ...source })
+        )
+      )
+      renderSheet(FROM_RECEIPT)
+    }
+
+    it('says so when neither the store nor the date was read', async () => {
+      answer({ store_chain: null, purchase_date: null, line_text: null })
+
+      expect(
+        await screen.findByRole('link', { name: 'Kuitti Tuntematon kauppa, päivää ei luettu' })
+      ).toBeInTheDocument()
+    })
+
+    it('names the chain in Finnish and leaves the printed line as it is', async () => {
+      answer({
+        store_chain: 's-group',
+        purchase_date: '2026-09-26',
+        line_text: 'KOKKIKARTANO KERMAINEN LOHIKEITTO',
+      })
+
+      expect(
+        await screen.findByRole('link', {
+          name: 'Kuitti S-ryhmä, 26.9.2026: KOKKIKARTANO KERMAINEN LOHIKEITTO',
+        })
+      ).toBeInTheDocument()
+    })
+  })
 })
 
 describe('while the item moves underneath the sheet (H25)', () => {

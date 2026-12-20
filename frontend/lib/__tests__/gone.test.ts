@@ -58,7 +58,8 @@ describe('groupByDay', () => {
         row({ id: 'c', logged_at: '2026-09-21T08:00:00Z' }),
         row({ id: 'd', logged_at: '2026-09-02T08:00:00Z' }),
       ],
-      AT
+      AT,
+      'en'
     )
 
     expect(groups.map((group) => group.label)).toEqual(['Today', 'Yesterday', '2 September'])
@@ -70,14 +71,14 @@ describe('groupByDay', () => {
   })
 
   describe('display language (review F1, round 2026-10-03-1)', () => {
-    it('reads Tänään/Eilen in Finnish when asked, English by default', () => {
+    it('reads Tänään/Eilen and Today/Yesterday in the language asked for', () => {
       const rows = [
         row({ id: 'a', logged_at: '2026-09-22T08:00:00Z' }),
         row({ id: 'b', logged_at: '2026-09-21T19:00:00Z' }),
         row({ id: 'd', logged_at: '2026-09-02T08:00:00Z' }),
       ]
 
-      expect(groupByDay(rows, AT).map((g) => g.label)).toEqual([
+      expect(groupByDay(rows, AT, 'en').map((g) => g.label)).toEqual([
         'Today',
         'Yesterday',
         '2 September',
@@ -96,33 +97,32 @@ describe('groupByDay', () => {
   })
 
   it('keeps the order it was given', () => {
-    const groups = groupByDay([row({ id: 'newer' }), row({ id: 'older' })], AT)
+    const groups = groupByDay([row({ id: 'newer' }), row({ id: 'older' })], AT, 'en')
 
     expect(groups).toHaveLength(1)
     expect(groups[0].rows.map((r) => r.id)).toEqual(['newer', 'older'])
   })
 
   it('has nothing to group when nothing happened', () => {
-    expect(groupByDay([], AT)).toEqual([])
+    expect(groupByDay([], AT, 'en')).toEqual([])
   })
 })
 
 describe('summaryLine', () => {
   it('counts items, not amounts (V2, presence not amounts)', () => {
-    expect(summaryLine({ events: 8, totals: { g: 1400, pcs: 6 } })).toBe('8 items')
+    expect(summaryLine({ events: 8, totals: { g: 1400, pcs: 6 } }, 'en')).toBe('8 items')
   })
 
   it('says one item as one item', () => {
-    expect(summaryLine({ events: 1, totals: { dl: 10 } })).toBe('1 item')
+    expect(summaryLine({ events: 1, totals: { dl: 10 } }, 'en')).toBe('1 item')
   })
 
   it('says nothing happened rather than showing a zero', () => {
-    expect(summaryLine(undefined)).toBe('none')
+    expect(summaryLine(undefined, 'en')).toBe('none')
   })
 
   describe('display language (review F1, round 2026-10-03-1)', () => {
-    it('reads in Finnish when asked, English by default', () => {
-      expect(summaryLine({ events: 8, totals: {} })).toBe('8 items')
+    it('reads in the language asked for', () => {
       expect(summaryLine({ events: 8, totals: {} }, 'en')).toBe('8 items')
       expect(summaryLine({ events: 8, totals: {} }, 'fi')).toBe('8 tuotetta')
       expect(summaryLine({ events: 1, totals: {} }, 'fi')).toBe('1 tuote')
@@ -142,23 +142,22 @@ const stats = (overrides: Partial<WasteStats> = {}): WasteStats => ({
 
 describe('wasteRateLine', () => {
   it('says what the window cost, as a percentage', () => {
-    expect(wasteRateLine(stats())).toBe('You threw away 3 of 10 things (30 %)')
+    expect(wasteRateLine(stats(), 'en')).toBe('You threw away 3 of 10 things (30 %)')
   })
 
   it('rounds to a whole percent', () => {
-    expect(wasteRateLine(stats({ discarded: 1, finished: 2, total: 3, rate: 1 / 3 }))).toBe(
+    expect(wasteRateLine(stats({ discarded: 1, finished: 2, total: 3, rate: 1 / 3 }), 'en')).toBe(
       'You threw away 1 of 3 things (33 %)'
     )
   })
 
   it('is a plain empty state rather than 0 % or NaN when nothing happened', () => {
-    expect(wasteRateLine(stats({ discarded: 0, finished: 0, total: 0, rate: null }))).toBeNull()
-    expect(wasteRateLine(undefined)).toBeNull()
+    expect(wasteRateLine(stats({ discarded: 0, finished: 0, total: 0, rate: null }), 'en')).toBeNull()
+    expect(wasteRateLine(undefined, 'en')).toBeNull()
   })
 
   describe('display language (review F1, round 2026-10-03-1)', () => {
-    it('reads in Finnish when asked, English by default', () => {
-      expect(wasteRateLine(stats())).toBe('You threw away 3 of 10 things (30 %)')
+    it('reads in the language asked for', () => {
       expect(wasteRateLine(stats(), 'en')).toBe('You threw away 3 of 10 things (30 %)')
       expect(wasteRateLine(stats(), 'fi')).toBe('Heitit pois 3/10 asiaa (30 %)')
     })
@@ -200,13 +199,12 @@ describe('topWastingCategories', () => {
 
 describe('weekLabel', () => {
   it('reads a week_start date as a short label', () => {
-    expect(weekLabel({ week_start: '2026-01-12' } as WasteWeek)).toBe('12 Jan')
+    expect(weekLabel({ week_start: '2026-01-12' } as WasteWeek, 'en')).toBe('12 Jan')
   })
 
   describe('display language (review F1, round 2026-10-03-1)', () => {
-    it('reads in Finnish when asked, English by default', () => {
+    it('reads in the language asked for', () => {
       const week = { week_start: '2026-01-12' } as WasteWeek
-      expect(weekLabel(week)).toBe('12 Jan')
       expect(weekLabel(week, 'en')).toBe('12 Jan')
       expect(weekLabel(week, 'fi')).toBe('12.1.')
     })
@@ -214,10 +212,9 @@ describe('weekLabel', () => {
 })
 
 describe('windowLabel', () => {
-  it('reads the window labels in Finnish when asked, English by default', () => {
+  it('reads the window labels in the language asked for', () => {
     const sevenDays = WINDOWS.find((w) => w.days === 7)!
     const all = WINDOWS.find((w) => w.days === null)!
-    expect(windowLabel(sevenDays)).toBe('7 days')
     expect(windowLabel(sevenDays, 'en')).toBe('7 days')
     expect(windowLabel(sevenDays, 'fi')).toBe('7 päivää')
     expect(windowLabel(all, 'fi')).toBe('Kaikki')

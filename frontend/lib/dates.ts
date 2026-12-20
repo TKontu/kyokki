@@ -2,11 +2,11 @@
  * Date and Expiry Utilities
  * Handles date calculations and expiry urgency logic for inventory items
  *
- * `formatAgo`/`formatExpiryDate` take an optional `Language` (review F1, round 2026-10-03-1):
+ * `formatAgo`/`formatExpiryDate` take the `Language` (review F1, round 2026-10-03-1):
  * the planner's original spec never granted this file, so a Finnish screen still read "Today"
  * and "3 days ago" in English. No hooks here, by design - the caller (already holding
- * `useLanguage()`/`useT()`) passes the language in. Defaulting to `'en'` keeps every existing
- * caller's output byte-identical without touching their call sites.
+ * `useLanguage()`/`useT()`) passes the language in, and one that forgets it does not
+ * compile (FI4).
  */
 
 import type { Language } from './language'
@@ -104,7 +104,7 @@ const DAY_MS = 24 * HOUR_MS
  */
 export function formatAgo(
   when: string | number,
-  language: Language = 'en',
+  language: Language,
   now: Date = new Date()
 ): string {
   const at = typeof when === 'number' ? when : new Date(when).getTime()
@@ -134,7 +134,7 @@ export function formatAgo(
  * @param expiryDate - ISO date string
  * @returns Formatted string (e.g., "3 weeks ago", "Yesterday", "Today", "2 days", "1 week")
  */
-export function formatExpiryDate(expiryDate: string, language: Language = 'en'): string {
+export function formatExpiryDate(expiryDate: string, language: Language): string {
   const days = calculateDaysUntilExpiry(expiryDate)
 
   if (language === 'fi') {

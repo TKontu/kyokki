@@ -247,11 +247,11 @@ describe('ReceiptAuditPage: display language (Post-MVP frontier item 13, phase 3
     window.localStorage.clear()
   })
 
-  it('shows the chrome in Finnish, with the store/date unchanged', async () => {
+  it('shows the chrome and the store in Finnish', async () => {
     renderPage(audit())
 
     expect(screen.getByRole('heading', { name: 'Kuitin tarkastus' })).toBeInTheDocument()
-    expect(await screen.findByText('S-group, 26.9.2026')).toBeInTheDocument()
+    expect(await screen.findByText('S-ryhmä, 26.9.2026')).toBeInTheDocument()
     expect(screen.getByText('Lisätty varastoon')).toBeInTheDocument()
   })
 

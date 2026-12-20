@@ -96,9 +96,8 @@ describe('areaOf', () => {
 })
 
 describe('areaLabel: display language (review F1, round 2026-10-03-1)', () => {
-  it('reads AREAS[].label by default, English - unchanged for AREAS\'s own callers (e.g. app/area/[id])', () => {
+  it('reads AREAS[].label in English - unchanged for AREAS\'s own callers (e.g. app/area/[id])', () => {
     for (const area of AREAS) {
-      expect(areaLabel(area.id)).toBe(area.label)
       expect(areaLabel(area.id, 'en')).toBe(area.label)
     }
   })

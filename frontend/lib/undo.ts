@@ -11,11 +11,11 @@
  * correction logged before the backend could tell (an old row, or one this build predates);
  * that reads "Put back" too, same as before this build knew to ask (2026-10-02).
  *
- * `describeUndo` takes an optional `Language` (review F1, round 2026-10-03-1): the planner's
+ * `describeUndo` takes the `Language` (review F1, round 2026-10-03-1): the planner's
  * original spec never granted this file, so a Finnish screen still read "Used some · Apples".
  * No hooks here, by design - the caller (already holding `useLanguage()`) passes the language
- * in. Defaulting to `'en'` keeps every existing caller's output byte-identical. The food reads in
- * that language too, where the product has a name in it (FI3).
+ * in, and one that forgets it does not compile (FI4). The food reads in that language too, where
+ * the product has a name in it (FI3).
  */
 
 import type { UndoPreview, UndoStep } from '@/types/consumption'
@@ -48,7 +48,7 @@ function what(step: UndoStep, language: Language): string {
   return VERBS[step.action] ?? step.action
 }
 
-export function describeUndo(preview: UndoPreview, language: Language = 'en'): string {
+export function describeUndo(preview: UndoPreview, language: Language): string {
   const [first] = preview.steps
   if (preview.steps.length === 1) {
     const name = displayName(first.product_display_names, first.product_name, language)

@@ -531,6 +531,19 @@ describe('matching names (H52)', () => {
     )
   })
 
+  it('names the chain beside a printed name, not its key (FI4)', async () => {
+    const [printed] = NAMES.printed
+    server.use(
+      http.get(`${API_URL}/products/p-1/names`, () =>
+        HttpResponse.json({ ...NAMES, printed: [{ ...printed, store_chain: 's-group' }] })
+      )
+    )
+    renderSheet()
+
+    const row = (await screen.findByText('NAUDAN JAUHELIHA 400G')).closest('li')
+    expect(row).toHaveTextContent('S-group')
+  })
+
   it('offers no way to remove the product’s own name', async () => {
     renderSheet()
 
@@ -1070,6 +1083,19 @@ describe('ProductEditSheet chrome in Finnish (Post-MVP frontier item 13, phase 4
     expect(
       screen.getByRole('button', { name: 'Vahvista poisto: minced pork' })
     ).toHaveTextContent('Poistetaanko?')
+  })
+
+  it('names the chain beside a printed name in Finnish (FI4)', async () => {
+    const [printed] = NAMES.printed
+    server.use(
+      http.get(`${API_URL}/products/p-1/names`, () =>
+        HttpResponse.json({ ...NAMES, printed: [{ ...printed, store_chain: 's-group' }] })
+      )
+    )
+    renderSheet()
+
+    const row = (await screen.findByText('NAUDAN JAUHELIHA 400G')).closest('li')
+    expect(row).toHaveTextContent('S-ryhmä')
   })
 
   it('toasts a removed name in Finnish', async () => {

@@ -12,26 +12,26 @@ describe('readMethod', () => {
   it('names a model read so a good read is not silence', () => {
     // Before Q9 only `heuristic` said anything, so "the model ran" and "nobody looked"
     // were the same empty space on screen.
-    expect(readMethod({ extraction_method: 'text' })).toEqual({
+    expect(readMethod({ extraction_method: 'text' }, 'en')).toEqual({
       label: 'read by the model',
       ok: true,
     })
-    expect(readMethod({ extraction_method: 'vision' })?.ok).toBe(true)
+    expect(readMethod({ extraction_method: 'vision' }, 'en')?.ok).toBe(true)
   })
 
   it('flags a read the model never touched', () => {
-    expect(readMethod({ extraction_method: 'heuristic' })).toEqual({
+    expect(readMethod({ extraction_method: 'heuristic' }, 'en')).toEqual({
       label: 'read without the model',
       ok: false,
     })
   })
 
   it('says nothing about a receipt that has not been read', () => {
-    expect(readMethod({ extraction_method: null })).toBeNull()
+    expect(readMethod({ extraction_method: null }, 'en')).toBeNull()
   })
 
   describe('display language (Post-MVP frontier item 13, phase 3)', () => {
-    it('reads English by default, unchanged', () => {
+    it('reads English when asked', () => {
       expect(readMethod({ extraction_method: 'text' }, 'en')).toEqual({
         label: 'read by the model',
         ok: true,
@@ -60,9 +60,15 @@ describe('readMethod', () => {
 })
 
 describe('storeName: display language (Post-MVP frontier item 13, phase 3)', () => {
-  it('keeps a known chain name the same in both languages - a proper noun, not translated', () => {
-    expect(storeName({ store_chain: 's-group' }, 'en')).toBe('S-group')
-    expect(storeName({ store_chain: 's-group' }, 'fi')).toBe('S-group')
+  it.each([
+    ['s-group', 'S-group', 'S-ryhmä'],
+    ['k-group', 'K-group', 'K-ryhmä'],
+    ['lidl', 'Lidl', 'Lidl'],
+    ['tokmanni', 'Tokmanni', 'Tokmanni'],
+    ['Corner Shop', 'Corner Shop', 'Corner Shop'],
+  ])('names the chain %s in the chosen language (FI4)', (store_chain, english, finnish) => {
+    expect(storeName({ store_chain }, 'en')).toBe(english)
+    expect(storeName({ store_chain }, 'fi')).toBe(finnish)
   })
 
   it('translates the fallback for a receipt with no chain read', () => {

@@ -154,11 +154,11 @@ describe('ReceiptsPage: display language (Post-MVP frontier item 13, phase 3)', 
     window.localStorage.clear()
   })
 
-  it('names the store (unchanged) and shows the Finnish chrome', async () => {
+  it('names the store and shows the chrome in Finnish', async () => {
     renderPage([summary()])
 
     expect(screen.getByRole('heading', { name: 'Kuitit' })).toBeInTheDocument()
-    const link = await screen.findByRole('link', { name: /S-group/ })
+    const link = await screen.findByRole('link', { name: /S-ryhmä/ })
     expect(within(link).getByText(/2\.9\.2026/)).toBeInTheDocument()
     expect(within(link).getByText('41 tuotetta luettu, 3 jo tiedossa')).toBeInTheDocument()
     expect(within(link).getByText('luettu mallilla')).toBeInTheDocument()

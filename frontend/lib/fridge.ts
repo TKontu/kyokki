@@ -11,7 +11,7 @@
  * `app/area/[id]/page.tsx` (out of scope this phase) reads it directly, and the planner's
  * original spec never granted this file, so a Finnish screen still read "Meat & fish".
  * `areaLabel` is the language-aware way to read the same name - no hooks here, by design;
- * the caller (already holding `useLanguage()`) passes the language in, defaulting to `'en'`.
+ * the caller (already holding `useLanguage()`) has to pass the language in (FI4).
  */
 
 import { calculateDaysUntilExpiry } from '@/lib/dates'
@@ -91,8 +91,8 @@ const AREA_LABELS_FI: Record<AreaId, string> = {
   other: 'Muut',
 }
 
-/** An area's own name, in the chosen language - English (`AREAS[].label`) by default. */
-export function areaLabel(id: AreaId, language: Language = 'en'): string {
+/** An area's own name, in the chosen language (`AREAS[].label` in English). */
+export function areaLabel(id: AreaId, language: Language): string {
   return language === 'fi' ? AREA_LABELS_FI[id] : AREA_LABELS_EN[id]
 }
 

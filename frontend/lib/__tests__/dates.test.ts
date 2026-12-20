@@ -97,52 +97,51 @@ describe('Date Utilities', () => {
     it('says how long ago a past date was', () => {
       // Every past date used to read the one word "Expired", so yesterday's yoghurt and last
       // June's mince were indistinguishable on a display where they pile up.
-      expect(formatExpiryDate('2024-01-14')).toBe('Yesterday')
-      expect(formatExpiryDate('2024-01-10')).toBe('5 days ago')
-      expect(formatExpiryDate('2023-12-25')).toBe('3 weeks ago')
+      expect(formatExpiryDate('2024-01-14', 'en')).toBe('Yesterday')
+      expect(formatExpiryDate('2024-01-10', 'en')).toBe('5 days ago')
+      expect(formatExpiryDate('2023-12-25', 'en')).toBe('3 weeks ago')
     })
 
     it('should return "Today" for current date', () => {
-      expect(formatExpiryDate('2024-01-15')).toBe('Today')
+      expect(formatExpiryDate('2024-01-15', 'en')).toBe('Today')
     })
 
     it('should return "Tomorrow" for next day', () => {
-      expect(formatExpiryDate('2024-01-16')).toBe('Tomorrow')
+      expect(formatExpiryDate('2024-01-16', 'en')).toBe('Tomorrow')
     })
 
     it('should return "2 days" for day after tomorrow', () => {
-      expect(formatExpiryDate('2024-01-17')).toBe('2 days')
+      expect(formatExpiryDate('2024-01-17', 'en')).toBe('2 days')
     })
 
     it('should return "X days" for 3-6 days away', () => {
-      expect(formatExpiryDate('2024-01-18')).toBe('3 days')
-      expect(formatExpiryDate('2024-01-19')).toBe('4 days')
-      expect(formatExpiryDate('2024-01-20')).toBe('5 days')
-      expect(formatExpiryDate('2024-01-21')).toBe('6 days')
+      expect(formatExpiryDate('2024-01-18', 'en')).toBe('3 days')
+      expect(formatExpiryDate('2024-01-19', 'en')).toBe('4 days')
+      expect(formatExpiryDate('2024-01-20', 'en')).toBe('5 days')
+      expect(formatExpiryDate('2024-01-21', 'en')).toBe('6 days')
     })
 
     it('should return "1 week" for 7 days away', () => {
-      expect(formatExpiryDate('2024-01-22')).toBe('1 week')
+      expect(formatExpiryDate('2024-01-22', 'en')).toBe('1 week')
     })
 
     it('should return "X weeks" for 8-13 days away', () => {
-      expect(formatExpiryDate('2024-01-23')).toBe('1 week')
-      expect(formatExpiryDate('2024-01-29')).toBe('2 weeks')
+      expect(formatExpiryDate('2024-01-23', 'en')).toBe('1 week')
+      expect(formatExpiryDate('2024-01-29', 'en')).toBe('2 weeks')
     })
 
     it('should return "2 weeks" for 14+ days away', () => {
-      expect(formatExpiryDate('2024-01-29')).toBe('2 weeks')
-      expect(formatExpiryDate('2024-02-15')).toBe('4 weeks')
+      expect(formatExpiryDate('2024-01-29', 'en')).toBe('2 weeks')
+      expect(formatExpiryDate('2024-02-15', 'en')).toBe('4 weeks')
     })
 
     it('should handle ISO datetime strings', () => {
-      expect(formatExpiryDate('2024-01-15T23:59:59Z')).toBe('Today')
-      expect(formatExpiryDate('2024-01-16T00:00:01Z')).toBe('Tomorrow')
+      expect(formatExpiryDate('2024-01-15T23:59:59Z', 'en')).toBe('Today')
+      expect(formatExpiryDate('2024-01-16T00:00:01Z', 'en')).toBe('Tomorrow')
     })
 
     describe('display language (Post-MVP frontier item 13, review F1)', () => {
-      it('reads Today/Yesterday/Tomorrow in Finnish when asked, English by default', () => {
-        expect(formatExpiryDate('2024-01-15')).toBe('Today')
+      it('reads Today/Yesterday/Tomorrow in the language asked for', () => {
         expect(formatExpiryDate('2024-01-15', 'en')).toBe('Today')
         expect(formatExpiryDate('2024-01-15', 'fi')).toBe('Tänään')
         expect(formatExpiryDate('2024-01-14', 'fi')).toBe('Eilen')
@@ -232,7 +231,7 @@ describe('Date Utilities', () => {
       const expiryDate = '2024-01-10'
       const days = calculateDaysUntilExpiry(expiryDate)
       const urgency = getExpiryUrgency(expiryDate)
-      const formatted = formatExpiryDate(expiryDate)
+      const formatted = formatExpiryDate(expiryDate, 'en')
       const color = getExpiryColor(urgency)
 
       expect(days).toBeLessThan(0)
@@ -245,7 +244,7 @@ describe('Date Utilities', () => {
       const expiryDate = '2024-01-15'
       const days = calculateDaysUntilExpiry(expiryDate)
       const urgency = getExpiryUrgency(expiryDate)
-      const formatted = formatExpiryDate(expiryDate)
+      const formatted = formatExpiryDate(expiryDate, 'en')
       const color = getExpiryColor(urgency)
 
       expect(days).toBe(0)
@@ -258,7 +257,7 @@ describe('Date Utilities', () => {
       const expiryDate = '2024-01-20'
       const days = calculateDaysUntilExpiry(expiryDate)
       const urgency = getExpiryUrgency(expiryDate)
-      const formatted = formatExpiryDate(expiryDate)
+      const formatted = formatExpiryDate(expiryDate, 'en')
       const color = getExpiryColor(urgency)
 
       expect(days).toBe(5)
@@ -289,25 +288,24 @@ describe('formatAgo: how old the thing on screen is', () => {
     [60 * 60_000, '1 hour ago'],
     [5 * 60 * 60_000, '5 hours ago'],
   ])('reads %i ms back as "%s"', (ago, expected) => {
-    expect(formatAgo(MOCK_NOW.getTime() - ago)).toBe(expected)
+    expect(formatAgo(MOCK_NOW.getTime() - ago, 'en')).toBe(expected)
   })
 
   it('stops counting hours at a day and gives the date instead', () => {
     // "37 hours ago" is a number nobody converts; a wall display should say the day.
-    expect(formatAgo(new Date('2024-01-13T23:00:00Z').getTime())).toBe('13 January')
+    expect(formatAgo(new Date('2024-01-13T23:00:00Z').getTime(), 'en')).toBe('13 January')
   })
 
   it('takes an ISO string as readily as a timestamp', () => {
-    expect(formatAgo('2024-01-15T11:56:00Z')).toBe('4 minutes ago')
+    expect(formatAgo('2024-01-15T11:56:00Z', 'en')).toBe('4 minutes ago')
   })
 
   it('does not count into the future when a clock disagrees', () => {
-    expect(formatAgo(MOCK_NOW.getTime() + 60_000)).toBe('just now')
+    expect(formatAgo(MOCK_NOW.getTime() + 60_000, 'en')).toBe('just now')
   })
 
   describe('display language (Post-MVP frontier item 13, review F1)', () => {
-    it('reads in Finnish when asked, English by default', () => {
-      expect(formatAgo(MOCK_NOW.getTime())).toBe('just now')
+    it('reads in the language asked for', () => {
       expect(formatAgo(MOCK_NOW.getTime(), 'en')).toBe('just now')
       expect(formatAgo(MOCK_NOW.getTime(), 'fi')).toBe('Juuri nyt')
     })

@@ -12,9 +12,8 @@ import {
 import type { Language } from '@/lib/language'
 
 export interface ExpiryBadgeProps {
-  /** The display language (review F1, round 2026-10-03-1); defaults to English, same as
-   * `formatExpiryDate` itself, so this component's only current caller (`components-demo`,
-   * out of scope) is unaffected. */
+  /** The display language (review F1, round 2026-10-03-1); defaults to English for
+   * this component's only current caller (`components-demo`, out of scope). */
   language?: Language
   /**
    * ISO date string for expiry date

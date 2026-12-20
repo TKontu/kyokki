@@ -287,21 +287,21 @@ function ItemEditForm({
         )}
 
         {/* Where this item came from (Q26): traces "fish soup" back to the printed receipt
-            line it was confirmed from, and links to the receipt's audit view. The store name
-            and date are the receipt's own text (never translated); only the surrounding
-            words follow the chosen language. */}
+            line it was confirmed from, and links to the receipt's audit view. The printed line
+            is the receipt's own text (never translated); the store, the date and the words
+            around them follow the chosen language. */}
         {source.data && (
           <p className="text-sm text-ui-text-secondary dark:text-ui-dark-text-secondary">
             <Link href={`/receipts/${source.data.receipt_id}`} className="underline">
               {source.data.line_text
                 ? t('inventory.itemEdit.fromLineAndText', {
-                    store: storeName(source.data),
-                    date: receiptDate(source.data),
+                    store: storeName(source.data, language),
+                    date: receiptDate(source.data, language),
                     line: source.data.line_text,
                   })
                 : t('inventory.itemEdit.fromLine', {
-                    store: storeName(source.data),
-                    date: receiptDate(source.data),
+                    store: storeName(source.data, language),
+                    date: receiptDate(source.data, language),
                   })}
             </Link>
           </p>
