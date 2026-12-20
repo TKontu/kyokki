@@ -2,39 +2,36 @@
  * How a receipt is named on screen. Shared by the receipts list (MVP-R8) and the review
  * page (MVP-R7), which see different shapes of the same receipt.
  *
- * `storeName`/`receiptDate`/`readMethod` take an optional `Language` (Post-MVP frontier item
- * 13, phase 3, round 2026-10-03-3), the same no-hooks pattern as `lib/dates.ts` and
- * `lib/fridge.ts`'s `areaLabel`: the caller (already holding `useT()`) passes the language in,
- * defaulting to `'en'` so every existing caller - including `components/inventory/ItemEditSheet.tsx`,
- * out of scope this phase - keeps its English output untouched. The chain names in
- * `STORE_NAMES` and the `d.m.yyyy` date shape are proper nouns and a locale-neutral format
- * respectively, not translated.
+ * `storeName`/`receiptDate`/`readMethod` use no hooks, like `lib/dates.ts` and `lib/fridge.ts`'s
+ * `areaLabel`: the caller (already holding `useT()`) passes the language in. It is required, so
+ * a caller that forgets it does not compile (FI4). The two chain groups have a Finnish name;
+ * Lidl, Tokmanni and the `d.m.yyyy` date shape are the same in both languages.
  */
 
 import type { Language } from './language'
 import type { Receipt } from '@/types/receipt'
 
-const STORE_NAMES: Record<string, string> = {
-  's-group': 'S-group',
-  'k-group': 'K-group',
-  lidl: 'Lidl',
-  tokmanni: 'Tokmanni',
+const STORE_NAMES: Record<string, Record<Language, string>> = {
+  's-group': { en: 'S-group', fi: 'S-ryhmä' },
+  'k-group': { en: 'K-group', fi: 'K-ryhmä' },
+  lidl: { en: 'Lidl', fi: 'Lidl' },
+  tokmanni: { en: 'Tokmanni', fi: 'Tokmanni' },
 }
 
 /** The chain as a person would write it; an unknown chain keeps whatever was read. */
 export function storeName(
   receipt: Pick<Receipt, 'store_chain'>,
-  language: Language = 'en'
+  language: Language
 ): string {
   if (!receipt.store_chain) return language === 'fi' ? 'Tuntematon kauppa' : 'Unknown store'
-  return STORE_NAMES[receipt.store_chain] ?? receipt.store_chain
+  return STORE_NAMES[receipt.store_chain]?.[language] ?? receipt.store_chain
 }
 
 /** Day.month.year (the same shape in both languages), or a plain note when the reader did
  * not find a date. */
 export function receiptDate(
   receipt: Pick<Receipt, 'purchase_date'>,
-  language: Language = 'en'
+  language: Language
 ): string {
   if (!receipt.purchase_date) return language === 'fi' ? 'päivää ei luettu' : 'date not read'
   const [year, month, day] = receipt.purchase_date.split('-')
@@ -53,7 +50,7 @@ export function receiptDate(
  */
 export function readMethod(
   receipt: Pick<Receipt, 'extraction_method'>,
-  language: Language = 'en'
+  language: Language
 ): { label: string; ok: boolean } | null {
   if (language === 'fi') {
     switch (receipt.extraction_method) {

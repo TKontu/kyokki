@@ -67,9 +67,8 @@ describe('STALENESS', () => {
   })
 
   describe('stalenessLabel: display language (review F1, round 2026-10-03-1)', () => {
-    it('reads STALENESS[tier].label by default, English - unchanged for STALENESS\'s own callers', () => {
+    it('reads STALENESS[tier].label in English - unchanged for STALENESS\'s own callers', () => {
       for (const tier of Object.keys(STALENESS) as Array<keyof typeof STALENESS>) {
-        expect(stalenessLabel(tier)).toBe(STALENESS[tier].label)
         expect(stalenessLabel(tier, 'en')).toBe(STALENESS[tier].label)
       }
     })

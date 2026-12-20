@@ -3,11 +3,11 @@
  * Pure functions over inventory items so optimistic cache updates re-render consistently.
  * How the stock screen groups them is `lib/fridge.ts` (V3).
  *
- * `locationOptions` takes an optional `Language` (review F1, round 2026-10-03-1): the
+ * `locationOptions` takes the `Language` (review F1, round 2026-10-03-1): the
  * planner's original spec never granted this file, so a Finnish screen still read "Fridge".
  * No hooks here, by design - the caller (already holding `useLanguage()`) passes the language
- * in. Defaulting to `'en'` returns `LOCATION_OPTIONS` by reference, unchanged, for every
- * existing caller.
+ * in, and one that forgets it does not compile (FI4). English returns `LOCATION_OPTIONS` by
+ * reference.
  */
 
 import type { Language } from '@/lib/language'
@@ -41,8 +41,8 @@ function translatedLocationOptions(): { value: InventoryLocation; label: string 
  * value keeps it visible, keeps it checked, and lets the cook move the item somewhere known.
  */
 export function locationOptions(
-  current?: string,
-  language: Language = 'en'
+  current: string | undefined,
+  language: Language
 ): { value: string; label: string }[] {
   const base = language === 'fi' ? translatedLocationOptions() : LOCATION_OPTIONS
   if (!current || base.some((option) => option.value === current)) {

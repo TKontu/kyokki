@@ -1558,7 +1558,7 @@ describe('ReceiptReviewPage: display language (Post-MVP frontier item 13, phase 
     mockApi(receipt())
     renderPage()
 
-    expect(await screen.findByText(/S-group/)).toBeInTheDocument()
+    expect(await screen.findByText(/S-ryhmä/)).toBeInTheDocument()
     expect(screen.getByText(/1 tuote luettu, 0 jo tiedossa/)).toBeInTheDocument()
     // The printed receipt line is data, never translated (operator ruling).
     expect(screen.getByText('PRINTED 0')).toBeInTheDocument()

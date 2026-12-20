@@ -4,12 +4,11 @@
  * What left the kitchen, thrown away or finished, newest first. The history keeps everything
  * for good - metrics will be built on it - so the screen, not the data, is what has a window.
  *
- * Every text-producing function here takes an optional `Language` (review F1, round
+ * Every text-producing function here takes the `Language` (review F1, round
  * 2026-10-03-1): the planner's original spec never granted this file, so a Finnish screen
  * still read "Today", "7 days" and "You threw away...". No hooks here, by design - the
- * caller (already holding `useLanguage()`/`useT()`) passes the language in. Defaulting to
- * `'en'` keeps every existing caller's output byte-identical without touching their call
- * sites, and keeps the existing positional `now` parameters where tests already pass one.
+ * caller (already holding `useLanguage()`/`useT()`) passes the language in, and
+ * one that forgets it does not compile (FI4).
  */
 
 import type { Language } from '@/lib/language'
@@ -53,7 +52,7 @@ const WINDOW_LABELS_FI: Record<string, string> = {
 
 /** A window's own label, in the chosen language. `window.label` (English) is the lookup key,
  * not the display text, once a language is given. */
-export function windowLabel(window: Window, language: Language = 'en'): string {
+export function windowLabel(window: Window, language: Language): string {
   if (language === 'fi') return WINDOW_LABELS_FI[window.label] ?? window.label
   return window.label
 }
@@ -94,7 +93,7 @@ function dayLabel(logged: Date, now: Date, language: Language): string {
 export function groupByDay(
   rows: ConsumptionLogEntry[],
   now: Date = new Date(),
-  language: Language = 'en'
+  language: Language
 ): DayGroup[] {
   const groups: DayGroup[] = []
   for (const entry of rows) {
@@ -110,7 +109,7 @@ export function groupByDay(
  * "8 items" - how many things, not how much of each (V2, presence not amounts). The history
  * still records the amounts; the screen stopped reading them out.
  */
-export function summaryLine(summary: ActionSummary | undefined, language: Language = 'en'): string {
+export function summaryLine(summary: ActionSummary | undefined, language: Language): string {
   if (language === 'fi') {
     if (!summary || summary.events === 0) return 'ei mitään'
     return `${summary.events} ${summary.events === 1 ? 'tuote' : 'tuotetta'}`
@@ -126,7 +125,7 @@ export function summaryLine(summary: ActionSummary | undefined, language: Langua
  */
 export function wasteRateLine(
   stats: WasteStats | undefined,
-  language: Language = 'en'
+  language: Language
 ): string | null {
   if (!stats || stats.total === 0 || stats.rate === null) return null
   const percent = Math.round(stats.rate * 100)
@@ -144,7 +143,7 @@ export function topWastingCategories(categories: CategoryWaste[], count = 3): Ca
 
 /** A short label for one week's bar on the trend: "12 Jan" ("12.1." in Finnish - `Intl`'s own
  * short form, which drops the month name rather than abbreviate it oddly). */
-export function weekLabel(week: WasteWeek, language: Language = 'en'): string {
+export function weekLabel(week: WasteWeek, language: Language): string {
   return new Date(`${week.week_start}T00:00:00`).toLocaleDateString(localeFor(language), {
     day: 'numeric',
     month: 'short',

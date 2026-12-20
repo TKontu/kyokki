@@ -19,6 +19,7 @@ import { fieldHintClass, fieldLabelClass } from '@/components/ui/formStyles'
 import { useForgetName, useProductNames } from '@/hooks/useProducts'
 import { useToast } from '@/hooks/useToast'
 import { useT } from '@/lib/i18n'
+import { storeName } from '@/lib/receipts'
 import type { NameSource } from '@/types/product'
 
 type Kind = 'name' | 'printed'
@@ -79,7 +80,7 @@ function RemoveButton({
 
 export function ProductNamesList({ productId }: { productId: string }) {
   const toast = useToast()
-  const { t } = useT()
+  const { t, language } = useT()
   const names = useProductNames(productId)
   const forget = useForgetName(productId)
   const [armed, setArmed] = useState<string | null>(null)
@@ -128,7 +129,7 @@ export function ProductNamesList({ productId }: { productId: string }) {
           <li key={alias.id} className="flex items-center gap-2 py-1.5">
             <span className="flex-1">
               <span className="font-mono text-sm">{alias.receipt_name}</span>
-              <span className={`ml-2 ${fieldHintClass} inline`}>{alias.store_chain}</span>
+              <span className={`ml-2 ${fieldHintClass} inline`}>{storeName(alias, language)}</span>
             </span>
             {alias.verified ? (
               <Badge variant="success" size="sm">

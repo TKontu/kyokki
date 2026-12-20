@@ -412,7 +412,7 @@ describe('SplitSheet', () => {
     expect(screen.getByRole('button', { name: 'Siirrä' })).toBeInTheDocument()
     expect(
       screen.getByRole('checkbox', {
-        name: 'Siirrä myös 2 muuta kohdetta, jotka tulivat rivillä KARJALANPAISTI (S-group)',
+        name: 'Siirrä myös 2 muuta kohdetta, jotka tulivat rivillä KARJALANPAISTI (S-ryhmä)',
       })
     ).toBeInTheDocument()
   })

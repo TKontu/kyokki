@@ -64,19 +64,19 @@ describe('stock', () => {
   // answer and an edit sheet's diff never saw a change (H04).
   describe('locationOptions', () => {
     it('offers the three known locations and nothing else', () => {
-      expect(locationOptions('freezer')).toBe(LOCATION_OPTIONS)
-      expect(locationOptions()).toBe(LOCATION_OPTIONS)
-      expect(locationOptions('')).toBe(LOCATION_OPTIONS)
+      expect(locationOptions('freezer', 'en')).toBe(LOCATION_OPTIONS)
+      expect(locationOptions(undefined, 'en')).toBe(LOCATION_OPTIONS)
+      expect(locationOptions('', 'en')).toBe(LOCATION_OPTIONS)
     })
 
     it('adds a location it does not know as its own option, labelled raw', () => {
-      const options = locationOptions('cellar')
+      const options = locationOptions('cellar', 'en')
       expect(options).toHaveLength(LOCATION_OPTIONS.length + 1)
       expect(options[options.length - 1]).toEqual({ value: 'cellar', label: 'cellar' })
     })
 
     it('does not mutate the shared option list', () => {
-      locationOptions('cellar')
+      locationOptions('cellar', 'en')
       expect(LOCATION_OPTIONS.map((option) => option.value)).toEqual([
         'main_fridge',
         'freezer',
@@ -85,8 +85,7 @@ describe('stock', () => {
     })
 
     describe('display language (review F1, round 2026-10-03-1)', () => {
-      it('reads LOCATION_OPTIONS by reference, English by default - unchanged for callers that never pass a language', () => {
-        expect(locationOptions('freezer')).toBe(LOCATION_OPTIONS)
+      it('returns LOCATION_OPTIONS by reference in English', () => {
         expect(locationOptions('freezer', 'en')).toBe(LOCATION_OPTIONS)
       })
 

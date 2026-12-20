@@ -40,7 +40,7 @@ describe('describeUndo', () => {
       'Corrected down · Apples',
     ],
   ])('names one change by what happened to the food', (only, text) => {
-    expect(describeUndo(preview(only))).toBe(text)
+    expect(describeUndo(preview(only), 'en')).toBe(text)
   })
 
   it('counts a cleared shelf rather than listing it', () => {
@@ -50,7 +50,7 @@ describe('describeUndo', () => {
       step({ action: 'discard', product_name: 'Cream' })
     )
 
-    expect(describeUndo(shelf)).toBe('Thrown away · 3 items')
+    expect(describeUndo(shelf, 'en')).toBe('Thrown away · 3 items')
   })
 
   it('counts several tiles put back', () => {
@@ -59,16 +59,15 @@ describe('describeUndo', () => {
       step({ action: 'correct', product_name: 'Milk' })
     )
 
-    expect(describeUndo(two)).toBe('Put back · 2 items')
+    expect(describeUndo(two, 'en')).toBe('Put back · 2 items')
   })
 
   it('shows an action this build has never heard of rather than hiding it', () => {
-    expect(describeUndo(preview(step({ action: 'composted' })))).toBe('composted · Apples')
+    expect(describeUndo(preview(step({ action: 'composted' })), 'en')).toBe('composted · Apples')
   })
 
   describe('display language (review F1, round 2026-10-03-1)', () => {
-    it('reads in Finnish when asked, English by default - the product name is untouched', () => {
-      expect(describeUndo(preview(step()))).toBe('Used some · Apples')
+    it('reads in the language asked for - the product name is untouched', () => {
       expect(describeUndo(preview(step()), 'en')).toBe('Used some · Apples')
       expect(describeUndo(preview(step()), 'fi')).toBe('Käytetty osittain · Apples')
     })

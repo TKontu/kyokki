@@ -11,7 +11,7 @@
  * `components/fridge-mocks/**` (out of scope) reads it directly, and the planner's original
  * spec never granted this file, so a Finnish screen still read "going stale". `stalenessLabel`
  * is the language-aware way to read the same word - no hooks here, by design; the caller
- * (already holding `useLanguage()`) passes the language in, defaulting to `'en'`.
+ * (already holding `useLanguage()`) has to pass the language in (FI4).
  */
 
 import { calculateDaysUntilExpiry } from '@/lib/dates'
@@ -65,8 +65,8 @@ const STALENESS_LABEL_FI: Record<Staleness, string> = {
   consumed: 'käytetty loppuun',
 }
 
-/** A tier's word, in the chosen language - English (`STALENESS[tier].label`) by default. */
-export function stalenessLabel(tier: Staleness, language: Language = 'en'): string {
+/** A tier's word, in the chosen language (`STALENESS[tier].label` in English). */
+export function stalenessLabel(tier: Staleness, language: Language): string {
   return language === 'fi' ? STALENESS_LABEL_FI[tier] : STALENESS[tier].label
 }
 
