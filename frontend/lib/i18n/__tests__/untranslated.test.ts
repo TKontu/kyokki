@@ -13,6 +13,8 @@
  * - text that reaches a screen through a variable, a function's return value or a prop whose
  *   name does not sound like text, and anything in `lib/` or `hooks/`;
  * - a key put together at run time (`t(`errors.${code}`)`) or held in a constant;
+ * - a key inside an expression passed to `t()`, such as `t(x || 'some.key')`;
+ * - a toast function destructured from `useToast()` and called under another name;
  * - text that comes from the API, and Finnish that is wrong or still English in `fi.ts`.
  */
 
@@ -163,6 +165,15 @@ function scan(file: string, source: string): Finding[] {
   const call = (node: ts.CallExpression) => {
     const { expression: callee, arguments: args } = node
     if (ts.isPropertyAccessExpression(callee)) {
+      // `window.confirm(...)` and `globalThis.confirm(...)` read the same as a bare call
+      if (
+        ts.isIdentifier(callee.expression) &&
+        ['window', 'globalThis'].includes(callee.expression.text) &&
+        ['alert', 'confirm', 'prompt'].includes(callee.name.text)
+      ) {
+        shown(args[0])
+        return
+      }
       const isToast = TOAST.test(callee.expression.getText(tree))
       if (isToast && ['success', 'error'].includes(callee.name.text)) shown(args[0])
       return
@@ -269,6 +280,7 @@ describe('the walk', () => {
     ['a toast', "toast.success('Saved')", ['Saved']],
     ['a toast in a template', 'toast.error(`Could not save ${name}`)', ['Could not save …']],
     ["a toast's action", "toast.success(t('gone.title'), { action: { label: 'Undo' } })", ['Undo']],
+    ['a window.confirm', "window.confirm('Discard changes?')", ['Discard changes?']],
     ["an error's fallback", "errorText(error, 'It failed')", ['It failed']],
     ['an option', "const options = [{ value: 'a', label: 'Pantry' }]", ['Pantry']],
     ['props for later', "const props = { 'aria-label': 'Close' }", ['Close']],
