@@ -595,8 +595,9 @@ describe('BottomSheet', () => {
 
       tap(close());
       expect(clicks(added)).toHaveLength(1);
+      removed.mockClear();
       pass(GUARD_MS);
-      expect(clicks(removed)).toContainEqual(clicks(added)[0]);
+      expect(clicks(removed)).toEqual(clicks(added));
 
       added.mockRestore();
       removed.mockRestore();
