@@ -1,5 +1,5 @@
 import React, { StrictMode, useState } from 'react';
-import { act, cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { act, cleanup, createEvent, render, screen, fireEvent } from '@testing-library/react';
 import BottomSheet from '../BottomSheet';
 
 function Harness({
@@ -577,6 +577,27 @@ describe('BottomSheet', () => {
       expect(onBehind).toHaveBeenCalledTimes(1);
     });
 
+    // A busy page handles a tap late: at a sixth of the CPU speed the second half of an 80 ms double
+    // tap arrived after 571 ms, when the guard was already gone, and confirmed the receipt
+    it('a tap made in time but handled late does nothing; one made after the time works', () => {
+      const onBehind = jest.fn();
+      const tapMadeAt = (timeStamp: number) => {
+        const event = createEvent.click(pageButton(), { detail: 1 });
+        Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+        fireEvent(pageButton(), event);
+      };
+      render(<Page onBehind={onBehind} />);
+
+      const closedAt = performance.now();
+      tap(close());
+      pass(GUARD_MS + 200);
+      tapMadeAt(closedAt + 80);
+      expect(onBehind).not.toHaveBeenCalled();
+
+      tapMadeAt(closedAt + GUARD_MS + 100);
+      expect(onBehind).toHaveBeenCalledTimes(1);
+    });
+
     it('a keyboard click works at once', () => {
       const onBehind = jest.fn();
       render(<Page onBehind={onBehind} />);
@@ -596,7 +617,7 @@ describe('BottomSheet', () => {
       tap(close());
       expect(clicks(added)).toHaveLength(1);
       removed.mockClear();
-      pass(GUARD_MS);
+      pass(GUARD_MS + 2000);
       expect(clicks(removed)).toEqual(clicks(added));
 
       added.mockRestore();

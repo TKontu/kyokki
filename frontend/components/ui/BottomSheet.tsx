@@ -92,13 +92,16 @@ function unlockBody(): void {
  * Kept here and not in the sheet, which is gone by then - often together with its parent.
  */
 const TAP_THROUGH_MS = 500;
+/** How much longer the guard listens for taps made in time that a busy page handles late. */
+const LATE_TAP_MS = 2000;
 
 let guardedUntil = 0;
 let guardTimer: ReturnType<typeof setTimeout> | undefined;
 
 function swallowTap(event: MouseEvent): void {
-  // The timer can run late (a hidden tab); the clock decides
-  if (performance.now() >= guardedUntil) return;
+  // When the tap was made, not when a busy page got round to it: on a slow device the second half
+  // of an 80 ms double tap was handled after 571 ms. Never later than now, whatever the stamp says
+  if (Math.min(event.timeStamp, performance.now()) >= guardedUntil) return;
   // A keyboard or scripted click is not the second half of a double tap
   if (event.detail === 0) return;
   // An open sheet, its backdrop included, works at once: one sheet may hand over to another
@@ -119,7 +122,7 @@ function guardUntil(time: number): void {
   if (left <= 0) return;
   guardedUntil = time;
   document.addEventListener('click', swallowTap, true);
-  guardTimer = setTimeout(endGuard, left);
+  guardTimer = setTimeout(endGuard, left + LATE_TAP_MS);
 }
 
 /** Start the guard; returns what puts it back as it was. */
