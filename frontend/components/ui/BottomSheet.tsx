@@ -83,6 +83,56 @@ function unlockBody(): void {
 }
 
 /*
+ * The tap-through guard, shared by every sheet.
+ *
+ * A sheet's buttons lie over the page and the sheet goes at the first tap, so the second half of a
+ * double tap lands on whatever was under it: the receipt's Confirm lies right under Add (RV3).
+ * For this long after a sheet closes, taps on the page do nothing.
+ *
+ * Kept here and not in the sheet, which is gone by then - often together with its parent.
+ */
+const TAP_THROUGH_MS = 500;
+/** How much longer the guard listens for taps made in time that a busy page handles late. */
+const LATE_TAP_MS = 2000;
+
+let guardedUntil = 0;
+let guardTimer: ReturnType<typeof setTimeout> | undefined;
+
+function swallowTap(event: MouseEvent): void {
+  // When the tap was made, not when a busy page got round to it: on a slow device the second half
+  // of an 80 ms double tap was handled after 571 ms. Never later than now, whatever the stamp says
+  if (Math.min(event.timeStamp, performance.now()) >= guardedUntil) return;
+  // A keyboard or scripted click is not the second half of a double tap
+  if (event.detail === 0) return;
+  // An open sheet, its backdrop included, works at once: one sheet may hand over to another
+  if (event.target instanceof Element && event.target.closest('[data-bottom-sheet]')) return;
+  event.stopPropagation();
+  event.preventDefault();
+}
+
+function endGuard(): void {
+  clearTimeout(guardTimer);
+  guardedUntil = 0;
+  document.removeEventListener('click', swallowTap, true);
+}
+
+function guardUntil(time: number): void {
+  endGuard();
+  const left = time - performance.now();
+  if (left <= 0) return;
+  guardedUntil = time;
+  document.addEventListener('click', swallowTap, true);
+  guardTimer = setTimeout(endGuard, left + LATE_TAP_MS);
+}
+
+/** Start the guard; returns what puts it back as it was. */
+function guardPage(): () => void {
+  const before = guardedUntil;
+  guardUntil(performance.now() + TAP_THROUGH_MS);
+  return () => guardUntil(before);
+}
+
+/*
  * Whether this page has hydrated. The first sheet waits one render before it portals into
  * `document.body` (there is none on the server). Every sheet after that renders its panel - and
  * takes the scroll lock - in the very render it mounts, which is what lets one sheet hand over
@@ -135,6 +185,17 @@ function SheetPanel({
     lockBody();
   }, []);
   useEffect(() => unlockBody, []);
+
+  // Armed in the layout phase, so there is no moment when the sheet is gone and the page is not yet
+  // guarded. React's development mode runs this cleanup once right after mounting, with no sheet
+  // closed: the effect then runs again in the same sheet and takes that back.
+  const undoGuardRef = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    undoGuardRef.current?.();
+    return () => {
+      undoGuardRef.current = guardPage();
+    };
+  }, []);
 
   // A field still focused when the sheet goes (a tap on Save does not take focus off the field
   // on iOS) is let go of while it is still in the page, so the keyboard closes the normal way
@@ -229,6 +290,7 @@ function SheetPanel({
     <div
       ref={backdropRef}
       data-testid="bottom-sheet-backdrop"
+      data-bottom-sheet
       // touch-none: no pan or zoom starts on the backdrop (the panel's scroll area is its own
       // scroll container, so it still pans); overscroll-contain: nothing chains to the page.
       className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 touch-none overscroll-contain"

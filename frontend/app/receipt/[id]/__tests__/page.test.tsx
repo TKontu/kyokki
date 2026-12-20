@@ -1060,8 +1060,10 @@ describe('ReceiptReviewPage completeness (Q27)', () => {
   })
 })
 
-/** The page ignores its own button for this long after the sheet closes. */
+/** A closed sheet keeps taps off the page behind it for this long (BottomSheet, UI1). */
 const TAP_THROUGH_MS = 500
+/** A tap, as a browser reports it: `detail: 0`, fireEvent's default, is a keyboard click. */
+const tapOn = (element: HTMLElement) => fireEvent.click(element, { detail: 1 })
 
 describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
   const openSheet = async () => {
@@ -1069,11 +1071,11 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
     return screen.getByRole('dialog')
   }
   const addInSheet = () =>
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add' }))
+    tapOn(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add' }))
   /** Press the page's own button as a person does: not in the same instant the sheet closes. */
   const confirmReceipt = async () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, TAP_THROUGH_MS)))
-    fireEvent.click(addButton())
+    tapOn(addButton())
   }
   const handAdded = () => screen.getByRole('list', { name: 'Added by hand' })
 
@@ -1145,7 +1147,7 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
 
   it.each([
     ['Add', () => addInSheet()],
-    ['the backdrop', () => fireEvent.click(screen.getByTestId('bottom-sheet-backdrop'))],
+    ['the backdrop', () => tapOn(screen.getByTestId('bottom-sheet-backdrop'))],
   ])('a double tap on %s does not confirm the receipt behind the sheet', async (_, tap) => {
     const posts = recordPosts()
     const confirms = mockApi(receipt())
@@ -1154,13 +1156,48 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
 
     // The sheet goes at the first tap, so the second lands on the button that was under it
     tap()
-    fireEvent.click(addButton())
+    tapOn(addButton())
     await act(() => new Promise((resolve) => setTimeout(resolve, TAP_THROUGH_MS / 2)))
     expect(addButton()).toBeEnabled()
     expect(posts).toEqual([])
 
     await confirmReceipt()
     await waitFor(() => expect(confirms).toHaveLength(1))
+  })
+
+  it('a double tap does not open the household fold, so Confirm teaches nothing from it', async () => {
+    const confirms = mockApi(
+      receipt({}, [
+        item(0),
+        item(1, { generic_name: 'Compost bag', suggested_category: null, non_food: true }),
+      ])
+    )
+    renderPage()
+    await pickMilk()
+
+    addInSheet()
+    tapOn(screen.getByRole('button', { name: 'Show' }))
+    expect(screen.getByRole('button', { name: 'Show' })).toBeInTheDocument()
+
+    await confirmReceipt()
+    await waitFor(() => expect(confirms).toHaveLength(1))
+    expect(confirms[0].non_food_indexes).toEqual([])
+  })
+
+  it('a double tap does not read the receipt again with the model', async () => {
+    const posts = recordPosts()
+    mockApi(receipt({ extraction_method: 'heuristic', fallback_reason: 'Model unavailable' }))
+    renderPage()
+    await pickMilk()
+
+    const readAgain = screen.getByRole('button', { name: 'Read again with the model' })
+    addInSheet()
+    tapOn(readAgain)
+    await act(() => new Promise((resolve) => setTimeout(resolve, TAP_THROUGH_MS)))
+    expect(posts).toEqual([])
+
+    tapOn(readAgain)
+    await waitFor(() => expect(posts).toEqual(['/api/receipts/r1/process']))
   })
 
   it('sends a new product by name and category, as one piece', async () => {

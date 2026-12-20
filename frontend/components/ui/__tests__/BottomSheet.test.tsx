@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import React, { StrictMode, useState } from 'react';
+import { act, cleanup, createEvent, render, screen, fireEvent } from '@testing-library/react';
 import BottomSheet from '../BottomSheet';
 
 function Harness({
@@ -442,6 +442,220 @@ describe('BottomSheet', () => {
       rerender(<Editing open={false} />);
 
       expect(blurred).toEqual([true]);
+    });
+  });
+
+  // A sheet's buttons lie over the page, and the sheet goes at the first tap: the second half of a
+  // double tap used to land on whatever was under it (RV3, UI1).
+  describe('Tap-through', () => {
+    const GUARD_MS = 500;
+    const pass = (ms: number) => act(() => jest.advanceTimersByTime(ms));
+    /** A tap or a mouse click. Keyboard and scripted clicks carry `detail: 0`. */
+    const tap = (element: HTMLElement) => fireEvent.click(element, { detail: 1 });
+    const pageButton = () => screen.getByRole('button', { name: 'Behind' });
+    const pageLink = () => screen.getByRole('link', { name: 'Elsewhere' });
+    const close = () => screen.getByRole('button', { name: 'Close' });
+
+    // The tests above close their sheets on the real clock; let that guard run out first
+    beforeAll(() => new Promise((resolve) => setTimeout(resolve, GUARD_MS)));
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => {
+      cleanup();
+      jest.runOnlyPendingTimers();
+      jest.useRealTimers();
+    });
+
+    /** A page with a button and a link, and sheets A and B over it. */
+    function Page({
+      onBehind,
+      onInside,
+      initial = 'a',
+      closeTo = null,
+    }: {
+      onBehind?: () => void;
+      onInside?: () => void;
+      initial?: 'a' | 'b' | null;
+      closeTo?: 'b' | null;
+    }) {
+      const [sheet, setSheet] = useState<'a' | 'b' | null>(initial);
+      return (
+        <>
+          <button onClick={onBehind}>Behind</button>
+          <a
+            href="#elsewhere"
+            onClick={() => {
+              onBehind?.();
+            }}
+          >
+            Elsewhere
+          </a>
+          <button onClick={() => setSheet('b')}>Open B</button>
+          {/* Goes with its parent, as every sheet in the app does: `open` never turns false */}
+          {sheet === 'a' && (
+            <BottomSheet key="a" open title="A" onClose={() => setSheet(closeTo)}>
+              <p>content</p>
+            </BottomSheet>
+          )}
+          <BottomSheet key="b" open={sheet === 'b'} title="B" onClose={() => setSheet(null)}>
+            <button onClick={onInside}>In B</button>
+          </BottomSheet>
+        </>
+      );
+    }
+
+    it.each([
+      ['unmounted by its parent', 'a' as const],
+      ['closed with `open`', 'b' as const],
+    ])('a sheet %s: a tap on a button behind it does nothing for 500 ms', (_, initial) => {
+      const onBehind = jest.fn();
+      render(<Page onBehind={onBehind} initial={initial} />);
+
+      tap(close());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      tap(pageButton());
+      pass(GUARD_MS - 1);
+      tap(pageButton());
+      expect(onBehind).not.toHaveBeenCalled();
+
+      pass(1);
+      tap(pageButton());
+      expect(onBehind).toHaveBeenCalledTimes(1);
+    });
+
+    it('a tap on a link behind a closed sheet neither runs its handler nor navigates', () => {
+      const onBehind = jest.fn();
+      render(<Page onBehind={onBehind} />);
+
+      tap(close());
+      // fireEvent returns false when the default action (here the navigation) was prevented
+      expect(tap(pageLink())).toBe(false);
+      expect(onBehind).not.toHaveBeenCalled();
+
+      pass(GUARD_MS);
+      expect(tap(pageLink())).toBe(true);
+      expect(onBehind).toHaveBeenCalledTimes(1);
+    });
+
+    it('is armed when the whole screen goes with its open sheet', () => {
+      const onBehind = jest.fn();
+      const { rerender } = render(<Page key="one" />);
+
+      rerender(<Page key="two" initial={null} onBehind={onBehind} />);
+      tap(pageButton());
+      expect(onBehind).not.toHaveBeenCalled();
+
+      pass(GUARD_MS);
+      tap(pageButton());
+      expect(onBehind).toHaveBeenCalledTimes(1);
+    });
+
+    it('a tap inside the sheet that took over works at once, its own ✕ and backdrop too', () => {
+      const onInside = jest.fn();
+      render(<Page onInside={onInside} closeTo="b" />);
+
+      tap(close());
+      tap(screen.getByRole('button', { name: 'In B' }));
+      expect(onInside).toHaveBeenCalledTimes(1);
+
+      tap(screen.getByTestId('bottom-sheet-backdrop'));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('a second sheet closing starts the 500 ms again', () => {
+      const onBehind = jest.fn();
+      render(<Page onBehind={onBehind} closeTo="b" />);
+
+      tap(close());
+      pass(GUARD_MS - 100);
+      tap(close());
+      pass(GUARD_MS - 1);
+      tap(pageButton());
+      expect(onBehind).not.toHaveBeenCalled();
+
+      pass(1);
+      tap(pageButton());
+      expect(onBehind).toHaveBeenCalledTimes(1);
+    });
+
+    // A busy page handles a tap late: at a sixth of the CPU speed the second half of an 80 ms double
+    // tap arrived after 571 ms, when the guard was already gone, and confirmed the receipt
+    it('a tap made in time but handled late does nothing; one made after the time works', () => {
+      const onBehind = jest.fn();
+      const tapMadeAt = (timeStamp: number) => {
+        const event = createEvent.click(pageButton(), { detail: 1 });
+        Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+        fireEvent(pageButton(), event);
+      };
+      render(<Page onBehind={onBehind} />);
+
+      const closedAt = performance.now();
+      tap(close());
+      pass(GUARD_MS + 200);
+      tapMadeAt(closedAt + 80);
+      expect(onBehind).not.toHaveBeenCalled();
+
+      tapMadeAt(closedAt + GUARD_MS + 100);
+      expect(onBehind).toHaveBeenCalledTimes(1);
+    });
+
+    it('a keyboard click works at once', () => {
+      const onBehind = jest.fn();
+      render(<Page onBehind={onBehind} />);
+
+      tap(close());
+      fireEvent.click(pageButton(), { detail: 0 });
+
+      expect(onBehind).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves no listener behind once the time is up', () => {
+      const added = jest.spyOn(document, 'addEventListener');
+      const removed = jest.spyOn(document, 'removeEventListener');
+      render(<Page />);
+      const clicks = (spy: jest.SpyInstance) => spy.mock.calls.filter(([type]) => type === 'click');
+
+      tap(close());
+      expect(clicks(added)).toHaveLength(1);
+      removed.mockClear();
+      pass(GUARD_MS + 2000);
+      expect(clicks(removed)).toEqual(clicks(added));
+
+      added.mockRestore();
+      removed.mockRestore();
+    });
+
+    // React's development mode runs every effect's cleanup once right after mounting
+    describe('in StrictMode', () => {
+      it('opening a sheet swallows nothing, and closing it still guards', () => {
+        const onBehind = jest.fn();
+        render(<Page onBehind={onBehind} />, { wrapper: StrictMode });
+
+        tap(pageButton());
+        expect(onBehind).toHaveBeenCalledTimes(1);
+
+        tap(close());
+        tap(pageButton());
+        expect(onBehind).toHaveBeenCalledTimes(1);
+
+        pass(GUARD_MS);
+        tap(pageButton());
+        expect(onBehind).toHaveBeenCalledTimes(2);
+      });
+
+      it('a sheet opening right after another closed neither ends nor extends the guard', () => {
+        const onBehind = jest.fn();
+        render(<Page onBehind={onBehind} />, { wrapper: StrictMode });
+
+        tap(close());
+        pass(300);
+        fireEvent.click(screen.getByRole('button', { name: 'Open B' }));
+        tap(pageButton());
+        expect(onBehind).not.toHaveBeenCalled();
+
+        pass(GUARD_MS - 300);
+        tap(pageButton());
+        expect(onBehind).toHaveBeenCalledTimes(1);
+      });
     });
   });
 });
