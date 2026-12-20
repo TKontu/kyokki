@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { http, HttpResponse } from 'msw'
 import { server, API_URL } from '@/test/msw/server'
 import ReceiptsPage from '../page'
-import type { ReceiptStatus, ReceiptSummary } from '@/types/receipt'
+import type { GpuWait, ReceiptStatus, ReceiptSummary } from '@/types/receipt'
 
 function summary(overrides: Partial<ReceiptSummary> = {}): ReceiptSummary {
   return {
@@ -185,5 +185,45 @@ describe('ReceiptsPage: display language (Post-MVP frontier item 13, phase 3)', 
       'href',
       '/scan'
     )
+  })
+})
+
+/** A wait whose start is two hours off, whatever the clock says when the test runs. */
+const gpuWait = (overrides: Partial<GpuWait> = {}): GpuWait => ({
+  state: 'waiting',
+  since: new Date(Date.now() - 60_000).toISOString(),
+  predicted_start: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+  ...overrides,
+})
+
+describe('ReceiptsPage: waiting for the GPU (GQ2)', () => {
+  const queued = { processing_status: 'queued', extraction_method: null, items_extracted: 0 } as const
+
+  it('says so on every queued row, with the expected start', async () => {
+    renderPage([
+      summary({ id: 'r-1', ...queued, gpu_wait: gpuWait() }),
+      summary({ id: 'r-2', ...queued, gpu_wait: gpuWait() }),
+      summary({ id: 'r-done', gpu_wait: null }),
+    ])
+
+    expect(await screen.findAllByText('Waiting for the GPU')).toHaveLength(2)
+    expect(screen.getAllByText(/^Reading should start .*at about \d\d:\d\d\.$/)).toHaveLength(2)
+    expect(screen.getByText('Waiting for review')).toBeInTheDocument()
+  })
+
+  it('explains a refusal without changing the chip', async () => {
+    renderPage([
+      summary({ ...queued, gpu_wait: gpuWait({ state: 'refused', predicted_start: null }) }),
+    ])
+
+    expect(await screen.findByText('Waiting to be read')).toBeInTheDocument()
+    expect(screen.getByText(/^Reading has stopped: the GPU queue refused/)).toBeInTheDocument()
+  })
+
+  it('reads exactly as before when nothing waits', async () => {
+    renderPage([summary({ ...queued, gpu_wait: null })])
+
+    const link = await screen.findByRole('link', { name: /S-group/ })
+    expect(link).toHaveTextContent(/^S-group, 2\.9\.2026No items read yetWaiting to be read$/)
   })
 })

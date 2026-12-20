@@ -1,15 +1,20 @@
 """The notifier edits the acknowledgement once the worker has read the receipt (MVP-R3)."""
 
+import json
 import logging
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 
+from app.crud import telegram_receipt_message as crud_messages
 from app.models.receipt import Receipt
 from app.models.telegram_receipt_message import TelegramReceiptMessage
 from app.schemas.receipt import ReceiptStatus
+from app.services import gpu_wait
 from app.telegram_bot.client import TelegramError
 from app.telegram_bot.notifier import ResultNotifier
+from tests.support import FakeRedis
 
 from .conftest import FakeTelegram
 
@@ -337,3 +342,243 @@ async def test_without_a_public_url_there_is_no_link(db_session, session_factory
     text = telegram.edited[0][2]
     assert "/receipt/" not in text
     assert text.endswith("Review on the iPad.")
+
+
+# GQ2: while the receipt worker waits for the GPU, the acknowledgement says so.
+
+WAIT_KEY = "kyokki:gpu_wait:receipts"
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)  # 14:00 in Helsinki, a Sunday
+START = datetime(2026, 12, 20, 14, 10, tzinfo=UTC)  # 16:10 in Helsinki
+AT_1610 = "Waiting for the GPU. Reading should start at about 16:10."
+
+
+class NoEdit(FakeTelegram):
+    """Telegram refuses every edit, and counts how often it was asked."""
+
+    def __init__(self):
+        super().__init__()
+        self.attempts = 0
+
+    async def edit_message_text(self, chat_id, message_id, text):
+        self.attempts += 1
+        raise TelegramError(
+            "Telegram editMessageText failed: message to edit not found"
+        )
+
+
+class Wait:
+    """What the worker writes, as the contract pins it."""
+
+    def __init__(self, redis: FakeRedis):
+        self.redis = redis
+
+    def set(self, start: datetime | None, state: str = "waiting") -> None:
+        self.redis.values[WAIT_KEY] = json.dumps(
+            {
+                "state": state,
+                "since": NOW.isoformat(),
+                "predicted_start": start.isoformat() if start else None,
+            }
+        ).encode()
+
+    def end(self) -> None:
+        self.redis.values.pop(WAIT_KEY, None)
+
+
+@pytest.fixture
+def wait(monkeypatch) -> Wait:
+    redis = FakeRedis()
+    monkeypatch.setattr(gpu_wait, "get_redis_client", redis.client)
+    return Wait(redis)
+
+
+def _notifier(telegram, session_factory, **kwargs) -> ResultNotifier:
+    return ResultNotifier(telegram, session_factory, now=lambda: NOW, **kwargs)
+
+
+async def _queued(db, notifier, chat_id=1001, message_id=55) -> Receipt:
+    receipt = await _receipt(db, ReceiptStatus.QUEUED)
+    await notifier.watch(receipt.id, chat_id=chat_id, message_id=message_id)
+    return receipt
+
+
+async def _finish(db, receipt) -> None:
+    receipt.processing_status = ReceiptStatus.COMPLETED
+    receipt.ocr_structured = {"method": "text", "lines": LINES}
+    await db.commit()
+
+
+async def test_a_wait_edits_the_acknowledgement_once(db_session, session_factory, wait):
+    telegram = FakeTelegram()
+    notifier = _notifier(telegram, session_factory)
+    receipt = await _queued(db_session, notifier)
+    wait.set(START)
+
+    assert await notifier.check_once() == 0
+    await notifier.check_once()
+
+    assert telegram.edited == [(1001, 55, AT_1610)]
+    assert telegram.sent == []
+    assert (receipt.id, 1001) in notifier.pending
+
+
+async def test_the_edit_follows_the_start_only_in_steps_of_15_minutes(
+    db_session, session_factory, wait
+):
+    telegram = FakeTelegram()
+    notifier = _notifier(telegram, session_factory)
+    await _queued(db_session, notifier)
+
+    # Small moves add up: they are measured from the start the message shows
+    for minutes in (0, 5, -10, 14, 15):
+        wait.set(START + timedelta(minutes=minutes))
+        await notifier.check_once()
+    wait.set(START)
+    await notifier.check_once()
+
+    assert [text for _, _, text in telegram.edited] == [
+        AT_1610,
+        "Waiting for the GPU. Reading should start at about 16:25.",
+        AT_1610,
+    ]
+
+
+async def test_an_unknown_start_is_left_out_and_added_once_known(
+    db_session, session_factory, wait
+):
+    telegram = FakeTelegram()
+    notifier = _notifier(telegram, session_factory)
+    await _queued(db_session, notifier)
+
+    for start in (None, None, START, None, START):
+        wait.set(start)
+        await notifier.check_once()
+
+    # A start that becomes unknown again is no better news than the one already shown
+    assert [text for _, _, text in telegram.edited] == ["Waiting for the GPU.", AT_1610]
+
+
+async def test_a_start_already_past_is_not_promised(db_session, session_factory, wait):
+    telegram = FakeTelegram()
+    notifier = _notifier(telegram, session_factory)
+    await _queued(db_session, notifier)
+    wait.set(NOW - timedelta(minutes=1))
+
+    await notifier.check_once()
+
+    assert [text for _, _, text in telegram.edited] == ["Waiting for the GPU."]
+
+
+async def test_a_refusal_and_its_end_are_each_said_once(
+    db_session, session_factory, wait
+):
+    telegram = FakeTelegram()
+    notifier = _notifier(telegram, session_factory)
+    await _queued(db_session, notifier)
+
+    for state in ("waiting", "refused", "refused", "waiting"):
+        wait.set(START, state)
+        await notifier.check_once()
+
+    assert [text for _, _, text in telegram.edited] == [
+        AT_1610,
+        "The receipt is saved, but reading has stopped. Check the server settings.",
+        AT_1610,
+    ]
+    assert telegram.sent == []
+
+
+async def test_the_result_replaces_the_wait(db_session, session_factory, wait):
+    telegram = FakeTelegram()
+    notifier = _notifier(telegram, session_factory)
+    receipt = await _queued(db_session, notifier)
+    wait.set(START)
+    await notifier.check_once()
+
+    wait.end()
+    receipt.processing_status = ReceiptStatus.PROCESSING
+    await db_session.commit()
+    assert await notifier.check_once() == 0
+    await _finish(db_session, receipt)
+    assert await notifier.check_once() == 1
+
+    assert len(telegram.edited) == 2
+    assert telegram.edited[-1][2].startswith("S-group, date not read: 1 item")
+    assert telegram.sent == []
+    assert notifier.pending == {}
+
+
+async def test_a_failed_wait_edit_sends_nothing_and_is_not_hammered(
+    db_session, session_factory, wait
+):
+    telegram = NoEdit()
+    notifier = _notifier(telegram, session_factory)
+    receipt = await _queued(db_session, notifier)
+    wait.set(START)
+
+    await notifier.check_once()
+    await notifier.check_once()
+
+    assert telegram.attempts == 1
+    assert telegram.sent == []
+
+    # The result still arrives, as a new message as it always did
+    await _finish(db_session, receipt)
+    assert await notifier.check_once() == 1
+    ((chat_id, text),) = telegram.sent
+    assert chat_id == 1001
+    assert text.startswith("S-group, date not read: 1 item")
+
+
+async def test_the_result_still_arrives_after_a_restart_during_the_wait(
+    db_session, session_factory, wait
+):
+    before = _notifier(FakeTelegram(), session_factory)
+    receipt = await _queued(db_session, before)
+    wait.set(START)
+    await before.check_once()
+
+    telegram = FakeTelegram()
+    after = _notifier(telegram, session_factory)
+    await after.check_once()
+    await after.check_once()
+    # What the last process showed is not stored: the same text goes out once more
+    assert telegram.edited == [(1001, 55, AT_1610)]
+
+    await _finish(db_session, receipt)
+    assert await after.check_once() == 1
+    assert telegram.edited[-1][2].startswith("S-group, date not read: 1 item")
+    assert telegram.sent == []
+
+
+async def test_a_receipt_without_an_acknowledgement_gets_no_message_about_the_wait(
+    db_session, session_factory, wait
+):
+    receipt = await _receipt(db_session, ReceiptStatus.QUEUED)
+    await crud_messages.claim_for_chats(db_session, receipt.id, [1001])
+    await db_session.commit()
+    telegram = FakeTelegram()
+    wait.set(START)
+
+    await _notifier(telegram, session_factory, chat_ids=[1001]).check_once()
+
+    assert (telegram.sent, telegram.edited) == ([], [])
+
+
+async def test_one_poll_reads_the_wait_once_and_only_for_a_queued_receipt(
+    db_session, session_factory, wait
+):
+    telegram = FakeTelegram()
+    notifier = _notifier(telegram, session_factory)
+    reading = await _receipt(db_session, ReceiptStatus.PROCESSING)
+    await notifier.watch(reading.id, chat_id=1001, message_id=50)
+    wait.set(START)
+    await notifier.check_once()
+    assert wait.redis.reads == []
+
+    for message_id in (55, 56, 57):
+        await _queued(db_session, notifier, message_id=message_id)
+    await notifier.check_once()
+
+    assert wait.redis.reads == [WAIT_KEY]
+    assert sorted(message for _, message, _ in telegram.edited) == [55, 56, 57]

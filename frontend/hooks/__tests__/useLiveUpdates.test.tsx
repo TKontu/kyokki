@@ -165,6 +165,22 @@ describe('useLiveUpdates', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: productKeys.all })
   })
 
+  it('refreshes an open receipt and the list when a receipt is queued still (GQ2)', () => {
+    // The worker says `queued` again when the wait for the GPU begins or changes
+    const queryClient = newClient()
+    queryClient.setQueryData(receiptKeys.detail('r1'), { id: 'r1' })
+    queryClient.setQueryData(receiptKeys.list({ limit: 50 }), [])
+    renderHook(() => useLiveUpdates(queryClient))
+
+    act(() => {
+      latestSource().emitMessage(message('receipt_status', { status: 'queued' }))
+      jest.advanceTimersByTime(300)
+    })
+
+    expect(queryClient.getQueryState(receiptKeys.detail('r1'))?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(receiptKeys.list({ limit: 50 }))?.isInvalidated).toBe(true)
+  })
+
   it('coalesces a burst into one refetch per key, not one per message', () => {
     const queryClient = newClient()
     const invalidate = jest.spyOn(queryClient, 'invalidateQueries')

@@ -10,7 +10,7 @@ import { server, API_URL } from '@/test/msw/server'
 import { ToastProvider } from '@/components/ui/Toast'
 import ReceiptReviewPage from '../page'
 import { SEARCH_DEBOUNCE_MS } from '@/hooks/useProducts'
-import type { ExtractedItem, Receipt, ReceiptStatus } from '@/types/receipt'
+import type { ExtractedItem, GpuWait, Receipt, ReceiptStatus } from '@/types/receipt'
 
 const push = jest.fn()
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push, back: jest.fn() }) }))
@@ -1822,5 +1822,48 @@ describe('ReceiptReviewPage uncertain matches, ordering and confirm contract (RV
     expect(screen.getAllByText('Tarkista')).toHaveLength(2)
     expect(screen.getByText('mallin valitsema')).toBeInTheDocument()
     window.localStorage.clear()
+  })
+})
+
+/** A wait whose start is two hours off, whatever the clock says when the test runs. */
+const gpuWait = (overrides: Partial<GpuWait> = {}): GpuWait => ({
+  state: 'waiting',
+  since: new Date(Date.now() - 60_000).toISOString(),
+  predicted_start: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+  ...overrides,
+})
+
+describe('ReceiptReviewPage: waiting for the GPU (GQ2)', () => {
+  const queued = (gpu_wait: GpuWait | null) =>
+    receipt({ processing_status: 'queued', extraction_method: null, gpu_wait }, [])
+
+  it('shows the wait, and stops showing it, without a reload', async () => {
+    let current = queued(null)
+    server.use(
+      http.get(`${API_URL}/categories`, () => HttpResponse.json(CATEGORIES)),
+      http.get(`${API_URL}/receipts/r1`, () => HttpResponse.json(current))
+    )
+    renderPage()
+    // Nothing waits: the page says what it always said
+    expect(await screen.findByText(/still reading this receipt/i)).toBeInTheDocument()
+    expect(screen.queryByText(/GPU/)).not.toBeInTheDocument()
+
+    current = queued(gpuWait())
+    expect(await screen.findByText('Waiting for the GPU')).toBeInTheDocument()
+    expect(screen.getByText(/^Reading should start .*at about \d\d:\d\d\.$/)).toBeInTheDocument()
+    // "It usually takes about a minute" would contradict the line above it
+    expect(screen.queryByText(/still reading this receipt/i)).not.toBeInTheDocument()
+
+    current = { ...queued(null), processing_status: 'processing' }
+    expect(await screen.findByText(/still reading this receipt/i)).toBeInTheDocument()
+    expect(screen.queryByText(/GPU/)).not.toBeInTheDocument()
+  })
+
+  it('explains a refusal', async () => {
+    mockApi(queued(gpuWait({ state: 'refused', predicted_start: null })))
+    renderPage()
+
+    expect(await screen.findByText(/^Reading has stopped: the GPU queue refused/)).toBeInTheDocument()
+    expect(screen.getByText('Waiting to be read')).toBeInTheDocument()
   })
 })

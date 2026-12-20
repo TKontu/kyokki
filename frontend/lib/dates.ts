@@ -124,6 +124,43 @@ export function formatAgo(
   return new Date(at).toLocaleDateString(localeFor(language), { day: 'numeric', month: 'long' })
 }
 
+/** A clock time on this device, 24-hour: "09:05" in English, "9.05" in Finnish. */
+export function formatClock(when: string, language: Language): string {
+  return new Date(when).toLocaleTimeString(localeFor(language), {
+    hour: language === 'fi' ? 'numeric' : '2-digit',
+    minute: '2-digit',
+  })
+}
+
+/** "On Monday" is one inflected word in Finnish, which `Intl` gives only in the nominative. */
+const ON_WEEKDAY: Record<Language, string[]> = {
+  en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+  fi: [
+    'sunnuntaina',
+    'maanantaina',
+    'tiistaina',
+    'keskiviikkona',
+    'torstaina',
+    'perjantaina',
+    'lauantaina',
+  ],
+}
+
+/**
+ * The day of a coming moment, for the middle of a sentence: null when it is today, the weekday
+ * for the six days after it, and from then on the date, as the same weekday would read as today.
+ */
+export function formatComingDay(
+  when: string,
+  language: Language,
+  now: Date = new Date()
+): string | null {
+  const day = toISODate(new Date(when))
+  if (day === toISODate(now)) return null
+  if (day < addDaysISO(7, now)) return ON_WEEKDAY[language][new Date(when).getDay()]
+  return new Date(when).toLocaleDateString(localeFor(language), { day: 'numeric', month: 'long' })
+}
+
 /**
  * Format expiry date as human-readable string
  *
