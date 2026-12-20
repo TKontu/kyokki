@@ -71,6 +71,20 @@ function locationFor(storageType: string): string {
   return STORAGE_LOCATION[storageType] ?? storageType
 }
 
+/**
+ * How many days an item keeps where it is going, by the server's rule (SL1): the frozen figure
+ * when it goes into the freezer and does not live there anyway, the usual one otherwise - also
+ * when nobody has a frozen figure.
+ */
+function shelfLifeAt(
+  location: string,
+  ownShelf: string,
+  usualDays: number,
+  frozenDays: number | null | undefined
+): number {
+  return location === 'freezer' && ownShelf !== 'freezer' ? (frozenDays ?? usualDays) : usualDays
+}
+
 /** Mount it only while open: it starts empty each time and fetches nothing when closed. */
 export function AddItemSheet({
   onClose,
@@ -89,8 +103,8 @@ export function AddItemSheet({
   const [locationChosen, setLocationChosen] = useState(false)
   // A plain string: a product may name a storage type this build does not know (H04)
   const [location, setLocation] = useState<string>('main_fridge')
-  const [expiry, setExpiry] = useState('')
-  const [expiryTouched, setExpiryTouched] = useState(false)
+  // The date the cook set; null while the sheet shows the server's own
+  const [typedExpiry, setTypedExpiry] = useState<string | null>(null)
 
   const sortedCategories = useMemo(
     () => [...(categories.data ?? [])].sort((a, b) => a.sort_order - b.sort_order),
@@ -105,12 +119,37 @@ export function AddItemSheet({
   const defaultExpiry = (days: number) =>
     addDaysISO(days, expiryFrom ? new Date(`${expiryFrom}T00:00:00`) : undefined)
 
+  /** The date the server will store for what is chosen so far; '' before a category is. */
+  const shownExpiry = (): string => {
+    if (selection?.kind === 'existing') {
+      const { product } = selection
+      return defaultExpiry(
+        shelfLifeAt(
+          location,
+          locationFor(product.storage_type),
+          product.default_shelf_life_days,
+          product.frozen_shelf_life_days ??
+            categoryById.get(product.category)?.frozen_shelf_life_days
+        )
+      )
+    }
+    const category = categoryId === null ? undefined : categoryById.get(categoryId)
+    if (!category) return ''
+    return defaultExpiry(
+      shelfLifeAt(
+        location,
+        locationFor(category.default_storage),
+        category.default_shelf_life_days,
+        category.frozen_shelf_life_days
+      )
+    )
+  }
+
   const pickExisting = (product: ProductMaster) => {
     setSelection({ kind: 'existing', product })
     setLocationChosen(false)
     setLocation(locationFor(product.storage_type))
-    setExpiry(defaultExpiry(product.default_shelf_life_days))
-    setExpiryTouched(false)
+    setTypedExpiry(null)
   }
 
   const pickNew = (name: string) => {
@@ -118,8 +157,7 @@ export function AddItemSheet({
     setCategoryId(null)
     setLocationChosen(false)
     setLocation('main_fridge')
-    setExpiry('')
-    setExpiryTouched(false)
+    setTypedExpiry(null)
   }
 
   const pickCategory = (category: Category) => {
@@ -128,9 +166,6 @@ export function AddItemSheet({
     // same one, and would derive a better one if the name resolves to an existing product.
     // It never replaces a location the cook already chose.
     if (!locationChosen) setLocation(locationFor(category.default_storage))
-    if (!expiryTouched) {
-      setExpiry(defaultExpiry(category.default_shelf_life_days))
-    }
   }
 
   const canAdd = (selection?.kind === 'existing' || categoryId !== null) && !pending
@@ -140,7 +175,7 @@ export function AddItemSheet({
     const details = {
       location,
       locationChosen,
-      expiryDate: expiryTouched && expiry ? expiry : undefined,
+      expiryDate: typedExpiry || undefined,
     }
     if (selection.kind === 'existing') onAdd({ ...selection, ...details })
     else if (categoryId) onAdd({ ...selection, category: categoryId, ...details })
@@ -231,11 +266,8 @@ export function AddItemSheet({
           <input
             id="quick-add-expiry"
             type="date"
-            value={expiry}
-            onChange={(event) => {
-              setExpiry(event.target.value)
-              setExpiryTouched(true)
-            }}
+            value={typedExpiry ?? shownExpiry()}
+            onChange={(event) => setTypedExpiry(event.target.value)}
             className={`${fieldInputClass} mt-1`}
           />
         </div>

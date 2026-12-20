@@ -10,6 +10,7 @@ What may be recomputed is deliberately narrow, and the guards already existed:
 
     expiry_source == 'manual'      the cook typed this date      -> never touched
     expiry_source == 'scanned'     a barcode said so             -> never touched
+    expiry_source == 'frozen'      the freezer's clock           -> never touched
     purchase_date is None          nothing to count from         -> skipped
     status empty / discarded       gone from the kitchen         -> skipped
 

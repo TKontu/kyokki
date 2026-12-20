@@ -44,7 +44,8 @@ async def quick_add(db: AsyncSession, request: QuickAddRequest) -> QuickAddResul
         InvalidProductRequest: unknown product, or a new product without a valid category.
     """
     try:
-        product, created = await ProductResolver(db).resolve(
+        resolver = ProductResolver(db)
+        product, created = await resolver.resolve(
             product_id=request.product_id,
             name=request.name,
             category=request.category,
@@ -62,6 +63,7 @@ async def quick_add(db: AsyncSession, request: QuickAddRequest) -> QuickAddResul
             purchase_date=request.purchase_date or date.today(),
             expiry_date=request.expiry_date,
             location=request.location,
+            frozen_days=await resolver.frozen_days(product, request.location),
             # CL8 provenance: joined by an exact name key or the given id, or new.
             join_source="created" if created else "quick_add",
             join_key=normalize_product_name(request.name) or None,

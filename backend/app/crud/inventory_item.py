@@ -22,6 +22,7 @@ from app.domain.item_status import (
     opens_the_pack,
 )
 from app.domain.units import quantise, to_canonical_decimal, unit_type_for
+from app.models.category import Category
 from app.models.inventory_item import InventoryItem
 from app.models.product_master import ProductMaster
 from app.schemas.inventory_item import InventoryItemCreate, InventoryItemUpdate
@@ -234,6 +235,19 @@ def _start_opened_clock(item: InventoryItem) -> None:
         row.expiry_date = opened_expiry
 
 
+def frozen_shelf_life(product: ProductMaster, category: Category | None) -> int | None:
+    """Days this product keeps frozen, or None when nobody has a figure.
+
+    The product's own figure wins over its category's (H52): bacon is meat but does not
+    keep 180 days frozen. The category is passed in rather than read off the product,
+    because a lazy load of it fails under async.
+    """
+    days: Any = product.frozen_shelf_life_days
+    if days is None and category is not None:
+        days = category.frozen_shelf_life_days
+    return None if days is None else int(days)
+
+
 def _start_frozen_clock(item: InventoryItem, update_data: dict[str, Any]) -> None:
     """Re-date an item that is going into the freezer (Q12, DEC-10).
 
@@ -245,20 +259,17 @@ def _start_frozen_clock(item: InventoryItem, update_data: dict[str, Any]) -> Non
     shelf-life correction re-dates `calculated` stock (Q12's other half), and thawing the
     clock again every time the catalog learned something would undo this immediately.
 
-    The product's own figure wins over its category's (H52): bacon is meat but does not
-    keep 180 days frozen. With neither, nothing happens at all - there is no useful
-    answer for a frozen bottle of squash, and inventing one is worse than leaving the
-    date alone.
+    With no figure on the product or its category (`frozen_shelf_life`), nothing happens
+    at all - there is no useful answer for a frozen bottle of squash, and inventing one is
+    worse than leaving the date alone.
     """
     product = item.product_master
     if product is None:
         return
-    frozen_days = product.frozen_shelf_life_days
-    if frozen_days is None and product.category_rel is not None:
-        frozen_days = product.category_rel.frozen_shelf_life_days
+    frozen_days = frozen_shelf_life(product, product.category_rel)
     if frozen_days is None:
         return
-    update_data["expiry_date"] = date.today() + timedelta(days=int(frozen_days))
+    update_data["expiry_date"] = date.today() + timedelta(days=frozen_days)
     update_data["expiry_source"] = "frozen"
 
 

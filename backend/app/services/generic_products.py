@@ -6,14 +6,15 @@ canonical or cook name, never one the model taught (CL8, `services/product_ident
 new product takes its shelf life and storage from its category.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import cast
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.crud.category import get_category
+from app.crud.category import get_categories, get_category
+from app.crud.inventory_item import frozen_shelf_life
 from app.crud.product_master import MovedInventoryItem
 from app.crud.product_name import learn_product_name
 from app.domain.product_names import normalize_product_name
@@ -44,6 +45,8 @@ class UnknownProduct(InvalidProductRequest):
 # A sane cap for a key stored on an item; names and printed lines are far shorter.
 JOIN_KEY_MAX_LENGTH = 500
 
+FREEZER = "freezer"
+
 
 def tidy_name(name: str | None) -> str:
     return " ".join((name or "").split())
@@ -64,6 +67,29 @@ class ProductResolver:
         if category_id not in self._categories:
             self._categories[category_id] = await get_category(self.db, category_id)
         return self._categories[category_id]
+
+    async def frozen_days(
+        self, product: ProductMaster, location: str | None
+    ) -> int | None:
+        """Days to date this item with because it goes straight into the freezer (SL1).
+
+        None when its ordinary shelf life applies: it goes anywhere else, nobody has a
+        frozen figure, or the product lives in the freezer, where the ordinary figure
+        already says how long it keeps there.
+
+        The categories are read all at once, and only when one is needed, so a receipt adds
+        at most one query however many of its lines go to the freezer.
+        """
+        own_shelf = location_for_storage(str(product.storage_type))
+        if location != FREEZER or own_shelf == FREEZER:
+            return None
+        if product.frozen_shelf_life_days is not None:
+            return frozen_shelf_life(product, None)
+        category_id = str(product.category)
+        if category_id not in self._categories:
+            for category in await get_categories(self.db):
+                self._categories[str(category.id)] = category
+        return frozen_shelf_life(product, self._categories.get(category_id))
 
     @staticmethod
     def _fill_gaps(
@@ -279,6 +305,7 @@ def build_inventory_item(
     purchase_date: date,
     expiry_date: date | None = None,
     location: str | None = None,
+    frozen_days: int | None = None,
     receipt_id: UUID | None = None,
     join_source: JoinSource | None = None,
     join_key: str | None = None,
@@ -290,12 +317,19 @@ def build_inventory_item(
 
     The unit is the product's own when the caller did not name one (H25): quick add resolves a
     typed name to a product the client cannot see, so its guess would be about the wrong thing.
+
+    ``frozen_days`` is `ProductResolver.frozen_days`'s answer for this product and location. It
+    counts from the purchase date, the best known day it went in, where a later move to the
+    freezer counts from the day of the move. The source is `frozen`, as it is after such a
+    move, so a shelf life learned later leaves the date alone.
     """
     quantity, unit = quantity_for_product(
         product, quantity, unit or str(product.default_unit)
     )
     if expiry_date is not None:
         expiry, source = expiry_date, "manual"
+    elif frozen_days is not None:
+        expiry, source = purchase_date + timedelta(days=frozen_days), "frozen"
     else:
         expiry = sealed_expiry(product, purchase_date)
         source = "calculated"
