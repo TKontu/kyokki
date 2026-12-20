@@ -108,6 +108,8 @@ interface EmojiGridProps {
   emojiMatch: EmojiMatch | null
   disabled: boolean
   noneLabel: string
+  /** The reference list's names are English only: without them the emoji speaks for itself. */
+  named: boolean
   onPick: (chosen: string | null) => void
 }
 
@@ -123,6 +125,7 @@ const EmojiGrid = memo(function EmojiGrid({
   emojiMatch,
   disabled,
   noneLabel,
+  named,
   onPick,
 }: EmojiGridProps) {
   return (
@@ -152,8 +155,8 @@ const EmojiGrid = memo(function EmojiGrid({
           <button
             key={entry.emoji}
             type="button"
-            title={entry.name}
-            aria-label={entry.name}
+            title={named ? entry.name : undefined}
+            aria-label={named ? entry.name : undefined}
             aria-pressed={selected}
             disabled={disabled}
             onClick={() => onPick(entry.emoji)}
@@ -652,6 +655,7 @@ export function ProductEditSheet({
             emojiMatch={emojiMatch}
             disabled={setEmoji.isPending}
             noneLabel={t('productSheet.emoji.none')}
+            named={language === 'en'}
             onPick={onPickEmoji}
           />
         </div>

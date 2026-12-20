@@ -86,6 +86,16 @@ describe('describeUndo', () => {
       expect(describeUndo(preview(only), 'fi')).toBe(text)
     })
 
+    it('names the food in Finnish when the product has a Finnish name (FI3)', () => {
+      const apples = preview(step({ product_display_names: { fi: 'Omenat' } }))
+
+      expect(describeUndo(apples, 'fi')).toBe('Käytetty osittain · Omenat')
+      expect(describeUndo(apples, 'en')).toBe('Used some · Apples')
+      expect(describeUndo(preview(step({ product_display_names: {} })), 'fi')).toBe(
+        'Käytetty osittain · Apples'
+      )
+    })
+
     it('counts several items in Finnish, by numeral agreement (partitive singular)', () => {
       const shelf = preview(
         step({ action: 'discard' }),

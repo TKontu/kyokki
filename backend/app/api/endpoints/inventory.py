@@ -103,6 +103,7 @@ async def preview_undo(
             UndoStepResponse(
                 inventory_item_id=step.inventory_item_id,
                 product_name=step.product_name,
+                product_display_names=step.product_display_names,
                 unit=step.unit,
                 action=step.action,
                 quantity_consumed=step.quantity_consumed,

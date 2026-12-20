@@ -11,7 +11,7 @@
 import React from 'react'
 import Badge from '@/components/ui/Badge'
 import { displayName } from '@/lib/displayName'
-import { useT } from '@/lib/i18n'
+import { unitLabel, useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import type { ShoppingListItem } from '@/types/shopping'
 
@@ -58,7 +58,7 @@ export function ShoppingItemRow({ item, onToggle, onRemove }: ShoppingItemRowPro
           {name}
         </p>
         <p className="text-sm text-ui-text-secondary dark:text-ui-dark-text-secondary">
-          {item.quantity} {item.unit}
+          {item.quantity} {unitLabel(item.unit, t)}
         </p>
       </div>
       {item.source === 'auto_restock' && (

@@ -74,6 +74,10 @@ export const fi: Messages = {
     expiry: 'Viimeinen käyttöpäivä',
     category: 'Kategoria',
   },
+  notFound: {
+    title: 'Tätä sivua ei löytynyt.',
+    back: 'Takaisin jääkaapille',
+  },
   errorScreen: {
     title: 'Jokin meni pieleen',
     body:
@@ -114,6 +118,7 @@ export const fi: Messages = {
     add: '+ Lisää',
   },
   inventory: {
+    tile: { more: 'Toiminnot: {name}' },
     fridgeView: {
       loading: 'Ladataan varastoa',
       loadError: 'Varaston lataus epäonnistui.',
@@ -289,6 +294,7 @@ export const fi: Messages = {
       trendTitleEmpty: '{week}: ei mitään',
       trendTitleCounted: '{week}: {discarded}/{total} ({percent} %)',
     },
+    loadError: 'Historian lataus epäonnistui.',
     empty: 'Mitään ei ole heitetty pois tai käytetty loppuun tällä aikavälillä.',
     showMore: 'Näytä lisää',
   },

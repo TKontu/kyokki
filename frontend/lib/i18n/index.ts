@@ -91,6 +91,14 @@ export function useT(): { t: (key: string, params?: TranslateParams) => string; 
   return { t, language }
 }
 
+/** A unit as the cook reads it ("kpl" for `pcs`); one the catalogue does not know shows as
+ * served, not as its key. */
+export function unitLabel(unit: string, t: (key: string) => string): string {
+  const key = `productSheet.units.${unit}`
+  const label = t(key)
+  return label === key ? unit : label
+}
+
 export type { Messages } from './en'
 
 /** The `Intl` locale for a language choice: British English stands in for "English" the same

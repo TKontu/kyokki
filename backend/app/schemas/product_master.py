@@ -267,6 +267,13 @@ class CatalogEstimateChange(BaseModel):
 
     id: UUID
     canonical_name: str
+    product_display_names: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "The product's name by language code, e.g. {'fi': 'Maito'}; a language with "
+            "no entry falls back to `canonical_name` (FI3)."
+        ),
+    )
     category: str
     current_days: int = Field(..., description="The shelf life stored today")
     proposed_days: int = Field(..., description="What the model says it should be")

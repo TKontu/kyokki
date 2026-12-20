@@ -6,16 +6,12 @@
 import type { ShoppingListItem, ShoppingPriority } from '@/types/shopping'
 
 export interface ShoppingGroup {
+  /** Also names the heading: `shopping.groups.<key>` in lib/i18n. */
   key: string
-  label: string
   items: ShoppingListItem[]
 }
 
-const PRIORITY_ORDER: Array<{ key: ShoppingPriority; label: string }> = [
-  { key: 'urgent', label: 'Urgent' },
-  { key: 'normal', label: 'Normal' },
-  { key: 'low', label: 'Low' },
-]
+const PRIORITY_ORDER: ShoppingPriority[] = ['urgent', 'normal', 'low']
 
 /**
  * Open items, grouped Urgent / Normal / Low; an empty group is left out. A priority value this
@@ -24,17 +20,16 @@ const PRIORITY_ORDER: Array<{ key: ShoppingPriority; label: string }> = [
  */
 export function groupOpenItems(items: ShoppingListItem[]): ShoppingGroup[] {
   const open = items.filter((item) => !item.is_purchased)
-  const known = new Set<string>(PRIORITY_ORDER.map((group) => group.key))
+  const known = new Set<string>(PRIORITY_ORDER)
 
-  const groups: ShoppingGroup[] = PRIORITY_ORDER.map(({ key, label }) => ({
+  const groups: ShoppingGroup[] = PRIORITY_ORDER.map((key) => ({
     key,
-    label,
     items: open.filter((item) => item.priority === key),
   })).filter((group) => group.items.length > 0)
 
   const other = open.filter((item) => !known.has(item.priority))
   if (other.length > 0) {
-    groups.push({ key: 'other', label: 'Other', items: other })
+    groups.push({ key: 'other', items: other })
   }
 
   return groups

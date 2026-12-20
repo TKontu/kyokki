@@ -131,5 +131,18 @@ describe('UndoButton', () => {
       ).toBeEnabled()
       expect(screen.getByText('Kumoa', { exact: false })).toBeInTheDocument()
     })
+
+    it('names the food in Finnish (FI3)', async () => {
+      const named = {
+        ...MILK,
+        steps: [{ ...MILK.steps[0], product_display_names: { fi: 'Maito' } }],
+      }
+      server.use(http.get(`${API_URL}/inventory/undo`, () => HttpResponse.json(named)))
+
+      renderButton()
+
+      const button = await screen.findByRole('button', { name: 'Kumoa Heitetty pois · Maito' })
+      expect(button).toHaveTextContent('Heitetty pois · Maito')
+    })
   })
 })

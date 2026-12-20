@@ -47,7 +47,7 @@ describe('groupOpenItems', () => {
     const groups = groupOpenItems([item({ priority: 'asap' })])
 
     expect(groups).toHaveLength(1)
-    expect(groups[0]).toMatchObject({ key: 'other', label: 'Other' })
+    expect(groups[0]).toMatchObject({ key: 'other' })
     expect(groups[0].items[0].priority).toBe('asap')
   })
 })

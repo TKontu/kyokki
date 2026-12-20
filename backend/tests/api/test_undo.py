@@ -136,6 +136,7 @@ class TestThePreview:
             {
                 "inventory_item_id": item["id"],
                 "product_name": "Cream",
+                "product_display_names": {},
                 "unit": "dl",
                 "action": "use_partial",
                 "quantity_consumed": 2.5,

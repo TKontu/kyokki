@@ -358,5 +358,44 @@ describe('GenerateSheet', () => {
       expect(screen.getByText('Uudet')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Lisää listalle' })).toBeInTheDocument()
     })
+
+    it.each([
+      ['fi', ['Kananmunat · 6 kpl', 'Maito · 2,5 dl', 'Jauho · yksikköä ei voi muuntaa']],
+      ['en', ['Eggs · 6 pcs', 'Milk · 2.5 dl', 'Flour · no such unit']],
+    ])('names every product in the chosen language: %s (FI3)', async (language, expected) => {
+      window.localStorage.setItem(LANGUAGE_KEY, language)
+      const line = { need: 2.5, unit: 'dl', on_hand: 1, min_stock: 5, item_id: null, reason: null }
+      api({
+        added: [
+          {
+            ...line,
+            product_id: 'p1',
+            name: 'Eggs',
+            product_display_names: { fi: 'Kananmunat' },
+            need: 6,
+            unit: 'pcs',
+          },
+        ],
+        updated: [
+          { ...line, product_id: 'p2', name: 'Milk', product_display_names: { fi: 'Maito' } },
+        ],
+        unchanged: [],
+        skipped: [
+          {
+            ...line,
+            product_id: 'p3',
+            name: 'Flour',
+            product_display_names: { fi: 'Jauho' },
+            reason: 'no such unit',
+          },
+        ],
+        dry_run: true,
+      })
+
+      renderSheet()
+
+      await screen.findByText(expected[0])
+      expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(expected)
+    })
   })
 })

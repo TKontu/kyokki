@@ -6,10 +6,19 @@ inventory items (`product_display_names`); this is the same carry onto the two o
 product's name shows up read-only - the consumption log (Gone) and the shopping list.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, timedelta
+from decimal import Decimal
+from unittest.mock import AsyncMock, patch
 
 from httpx import AsyncClient
+from sqlalchemy import event, update
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.product_master import ProductMaster
+from app.schemas.runout import RunoutProduct
+from app.services.catalog_estimates import Estimate
 
 
 async def _product(
@@ -339,3 +348,196 @@ class TestReceiptDisplayNames:
         assert audit.json()["lines"][0]["items"][0]["product_display_names"] == {
             "fi": "Täysmaito"
         }
+
+
+@contextmanager
+def _statements(db: AsyncSession) -> Iterator[list[str]]:
+    """Every SQL statement sent while the block runs."""
+    sent: list[str] = []
+    engine = db.bind.sync_engine
+
+    def record(conn, cursor, statement, *args) -> None:
+        sent.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield sent
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+class TestUndoDisplayNames:
+    """FI3: the header's Undo names the food in the cook's language."""
+
+    async def _item(self, client: AsyncClient, product: dict) -> str:
+        response = await client.post(
+            "/api/inventory",
+            json={
+                "product_master_id": product["id"],
+                "initial_quantity": 10,
+                "current_quantity": 10,
+                "unit": "dl",
+                "expiry_date": str(date.today() + timedelta(days=7)),
+            },
+        )
+        assert response.status_code == 201, response.text
+        return str(response.json()["id"])
+
+    async def _discard(self, client: AsyncClient, ids: list[str]) -> None:
+        response = await client.post("/api/inventory/discard", json={"ids": ids})
+        assert response.status_code == 200, response.text
+
+    async def test_a_step_carries_the_products_names_beside_its_own(
+        self, client: AsyncClient, seeded_db: AsyncSession
+    ) -> None:
+        product = await _product(client)
+        await _set_finnish_name(client, product["id"], "Maito")
+        await self._discard(client, [await self._item(client, product)])
+
+        step = (await client.get("/api/inventory/undo")).json()["steps"][0]
+
+        assert step["product_name"] == "Milk"
+        assert step["product_display_names"] == {"fi": "Maito"}
+
+    async def test_a_product_without_a_name_sends_an_empty_map(
+        self, client: AsyncClient, seeded_db: AsyncSession
+    ) -> None:
+        await self._discard(
+            client, [await self._item(client, await _product(client, "Cream"))]
+        )
+
+        step = (await client.get("/api/inventory/undo")).json()["steps"][0]
+
+        assert step["product_display_names"] == {}
+
+    async def test_a_cleared_shelf_asks_no_more_than_one_item_does(
+        self, client: AsyncClient, seeded_db: AsyncSession
+    ) -> None:
+        async def preview_after_discarding(count: int) -> tuple[int, int]:
+            ids = []
+            for index in range(count):
+                product = await _product(client, f"Shelf {count} {index}")
+                await _set_finnish_name(client, product["id"], f"Hylly {count} {index}")
+                ids.append(await self._item(client, product))
+            await self._discard(client, ids)
+            seeded_db.expunge_all()
+            with _statements(seeded_db) as sent:
+                steps = (await client.get("/api/inventory/undo")).json()["steps"]
+            assert all(step["product_display_names"] for step in steps)
+            return len(steps), len(sent)
+
+        one, asked_for_one = await preview_after_discarding(1)
+        six, asked_for_six = await preview_after_discarding(6)
+
+        assert (one, six) == (1, 6)
+        assert asked_for_six == asked_for_one
+
+
+class TestGenerateDisplayNames:
+    """FI3: the list generator's lines, as the sheet shows them before anything is added."""
+
+    async def _short(self, client: AsyncClient, name: str, finnish: str | None) -> dict:
+        product = await _product(client, name)
+        if finnish:
+            await _set_finnish_name(client, product["id"], finnish)
+        response = await client.patch(
+            f"/api/products/{product['id']}", json={"min_stock_quantity": 5}
+        )
+        assert response.status_code == 200, response.text
+        return product
+
+    async def _generate(
+        self, client: AsyncClient, sources: list[str], *, dry_run: bool = True
+    ) -> dict:
+        response = await client.post(
+            "/api/shopping/generate", json={"sources": sources, "dry_run": dry_run}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def test_a_low_stock_line_carries_the_products_names(
+        self, client: AsyncClient, seeded_db: AsyncSession
+    ) -> None:
+        await self._short(client, "Milk", "Maito")
+        await self._short(client, "Cream", None)
+
+        for dry_run in (True, False):
+            body = await self._generate(client, ["low_stock"], dry_run=dry_run)
+            lines = {line["name"]: line for line in body["added"]}
+
+            assert lines["Milk"]["product_display_names"] == {"fi": "Maito"}
+            assert lines["Cream"]["product_display_names"] == {}
+
+    async def test_a_run_out_line_carries_them_too(
+        self, client: AsyncClient, seeded_db: AsyncSession
+    ) -> None:
+        product = await _product(client)
+        await _set_finnish_name(client, product["id"], "Maito")
+        forecast = RunoutProduct(
+            product_id=product["id"],
+            name="Milk",
+            unit="dl",
+            active_stock=Decimal(2),
+            daily_rate=Decimal(1),
+            days_left=2,
+            expires_first=False,
+            runs_out_on=date.today() + timedelta(days=2),
+            status="forecast",
+        )
+
+        with patch(
+            "app.services.runout.forecast",
+            new_callable=AsyncMock,
+            return_value=[forecast],
+        ):
+            body = await self._generate(client, ["runout"])
+
+        assert body["added"][0]["product_display_names"] == {"fi": "Maito"}
+
+    async def test_the_names_add_no_query_per_line(
+        self, client: AsyncClient, seeded_db: AsyncSession
+    ) -> None:
+        async def names_asked_for(expected: int) -> int:
+            seeded_db.expunge_all()
+            with _statements(seeded_db) as sent:
+                body = await self._generate(client, ["low_stock"])
+            assert len(body["added"]) == expected
+            return sum("FROM product_display_name" in statement for statement in sent)
+
+        await self._short(client, "Short 0", "Lyhyt 0")
+        one = await names_asked_for(1)
+        for index in range(1, 6):
+            await self._short(client, f"Short {index}", f"Lyhyt {index}")
+
+        assert await names_asked_for(6) == one
+
+
+class TestEstimateDisplayNames:
+    """FI3: the products page's proposal, which names products the search may have hidden."""
+
+    async def test_a_proposed_change_carries_the_products_names(
+        self, client: AsyncClient, seeded_db: AsyncSession
+    ) -> None:
+        # A product whose shelf life is a category placeholder, as a receipt creates it
+        product = await _product(client)
+        await _set_finnish_name(client, product["id"], "Maito")
+        await seeded_db.execute(
+            update(ProductMaster).values(shelf_life_source="category")
+        )
+        await seeded_db.commit()
+
+        with patch(
+            "app.services.catalog_estimates.estimate_shelf_lives",
+            new_callable=AsyncMock,
+            return_value=[
+                Estimate(
+                    id=product["id"], shelf_life_days=3, opened_shelf_life_days=None
+                )
+            ],
+        ):
+            response = await client.post("/api/products/estimate")
+
+        assert response.status_code == 200, response.text
+        change = response.json()["changes"][0]
+        assert change["canonical_name"] == "Milk"
+        assert change["product_display_names"] == {"fi": "Maito"}

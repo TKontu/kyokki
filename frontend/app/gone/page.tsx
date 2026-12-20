@@ -44,10 +44,12 @@ import type { ConsumptionLogEntry, WasteStats, WasteTrend } from '@/types/consum
 const PAGE_SIZE = 50
 
 /** The headline rate, and the categories that waste the most (planner ruling, 2026-10-02). */
-function WasteRateCard({ stats }: { stats: WasteStats | undefined }) {
+function WasteRateCard({ stats, failed }: { stats: WasteStats | undefined; failed: boolean }) {
   const { t, language } = useT()
   const headline = wasteRateLine(stats, language)
   const categories = stats ? topWastingCategories(stats.categories) : []
+  // Nothing known yet is not the same as nothing gone
+  if (!stats && !failed) return null
 
   return (
     <section
@@ -58,7 +60,7 @@ function WasteRateCard({ stats }: { stats: WasteStats | undefined }) {
         <p className="text-lg font-semibold text-ui-text dark:text-ui-dark-text">{headline}</p>
       ) : (
         <p className="text-ui-text-secondary dark:text-ui-dark-text-secondary">
-          {t('gone.waste.notEnough')}
+          {t(stats ? 'gone.waste.notEnough' : 'gone.loadError')}
         </p>
       )}
 
@@ -181,13 +183,13 @@ export default function Gone() {
   const { t } = useT()
   const errorText = useErrorText()
 
-  const { data: rows, isLoading } = useConsumptionLog({
+  const { data: rows, isError } = useConsumptionLog({
     action: GONE_ACTIONS,
     since,
     limit,
   })
   const { data: summary } = useConsumptionSummary({ since })
-  const { data: wasteStats } = useWasteStats({ since })
+  const { data: wasteStats, isError: wasteFailed } = useWasteStats({ since })
   const { data: wasteTrend } = useWasteTrend()
 
   const putBack = (row: ConsumptionLogEntry) => {
@@ -237,7 +239,7 @@ export default function Gone() {
               {t('gone.thrownAway')}
             </dt>
             <dd className="text-lg font-semibold text-ui-text dark:text-ui-dark-text">
-              {summaryLine(summary?.discard, language)}
+              {summary ? summaryLine(summary.discard, language) : '–'}
             </dd>
           </div>
           <div>
@@ -245,17 +247,24 @@ export default function Gone() {
               {t('gone.finished')}
             </dt>
             <dd className="text-lg font-semibold text-ui-text dark:text-ui-dark-text">
-              {summaryLine(summary?.use_full, language)}
+              {summary ? summaryLine(summary.use_full, language) : '–'}
             </dd>
           </div>
         </dl>
 
-        <WasteRateCard stats={wasteStats} />
+        <WasteRateCard stats={wasteStats} failed={wasteFailed} />
         <WasteTrendChart trend={wasteTrend} />
 
-        {isLoading && <SkeletonCard />}
+        {!rows && !isError && <SkeletonCard />}
 
-        {!isLoading && groups.length === 0 && (
+        {/* Only when there is nothing to show: a failed poll keeps the list it had (LU2) */}
+        {!rows && isError && (
+          <p role="alert" className="py-8 text-center text-ui-text dark:text-ui-dark-text">
+            {t('gone.loadError')}
+          </p>
+        )}
+
+        {rows?.length === 0 && (
           <p className="py-8 text-center text-ui-text-secondary dark:text-ui-dark-text-secondary">
             {t('gone.empty')}
           </p>

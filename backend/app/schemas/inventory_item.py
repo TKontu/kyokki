@@ -50,6 +50,13 @@ class UndoStepResponse(BaseModel):
 
     inventory_item_id: UUID
     product_name: str
+    product_display_names: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "The product's name by language code, e.g. {'fi': 'Maito'}; a language with "
+            "no entry falls back to `product_name` (FI3)."
+        ),
+    )
     unit: str
     action: str = Field(..., description="A ConsumptionAction")
     quantity_consumed: JsonDecimal = Field(..., description="How much the change moved")

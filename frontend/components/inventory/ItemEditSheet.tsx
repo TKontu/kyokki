@@ -26,7 +26,7 @@ import { useProductSources } from '@/hooks/useProductSplit'
 import { useProduct } from '@/hooks/useProducts'
 import { useToast } from '@/hooks/useToast'
 import { useErrorText } from '@/lib/errorText'
-import { displayName } from '@/lib/displayName'
+import { categoryName, displayName } from '@/lib/displayName'
 import { formatDate, useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import { receiptDate, storeName } from '@/lib/receipts'
@@ -313,7 +313,9 @@ function ItemEditForm({
         <div className="flex items-center justify-between gap-3">
           <p className="text-base text-ui-text dark:text-ui-dark-text">
             {t('inventory.itemEdit.categoryLine', {
-              category: item.category_name || t('inventory.itemEdit.noCategory'),
+              category: item.category_name
+                ? categoryName({ id: item.category, display_name: item.category_name }, language)
+                : t('inventory.itemEdit.noCategory'),
             })}
           </p>
           {/* Held while a save is in flight: its success closes this sheet, and would take the
