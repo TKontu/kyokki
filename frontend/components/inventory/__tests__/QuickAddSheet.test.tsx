@@ -177,6 +177,19 @@ function search(term: string) {
   jest.useRealTimers()
 }
 
+/** Every word a screen shows or speaks, in order and once each: text, labels, placeholders. */
+function wording(root: HTMLElement): string[] {
+  const found: string[] = []
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) found.push(node.textContent?.trim() ?? '')
+    if (!(node instanceof HTMLElement) || node.getAttribute('aria-hidden') === 'true') return
+    found.push(node.getAttribute('aria-label') ?? '', node.getAttribute('placeholder') ?? '')
+    node.childNodes.forEach(visit)
+  }
+  visit(root)
+  return Array.from(new Set(found.filter(Boolean)))
+}
+
 function addButton() {
   return screen.getByRole('button', { name: /^add$/i })
 }
@@ -248,6 +261,41 @@ describe('QuickAddSheet', () => {
       expect(within(locations).getByRole('radio', { name: 'Jääkaappi' })).toBeInTheDocument()
       expect(within(locations).getByRole('radio', { name: 'Pakastin' })).toBeInTheDocument()
       expect(within(locations).getByRole('radio', { name: 'Komero' })).toBeInTheDocument()
+    })
+    it('has no English left in either step (RV3)', async () => {
+      window.localStorage.setItem('kyokki.language', 'fi')
+      mockApi({ products: [{ ...MILK, display_names: { fi: 'Maito' } }] })
+      renderSheet()
+
+      const sheet = screen.getByRole('dialog')
+      await within(sheet).findByRole('button', { name: 'Maito' })
+      expect(wording(sheet)).toEqual([
+        'Lisää varastoon',
+        'Sulje',
+        'Tuote',
+        'Maito, jauheliha, omenat…',
+        '🥛 Maitotuotteet ja munat',
+        'Maito',
+      ])
+
+      search('Herne')
+      fireEvent.click(await screen.findByRole('button', { name: 'Luo uusi: Herne' }))
+      expect(wording(sheet)).toEqual([
+        'Herne',
+        'Sulje',
+        'Uusi tuote',
+        'Kategoria',
+        '🥩 Liha ja siipikarja',
+        '🥛 Maitotuotteet ja munat',
+        '🧊 Pakasteet',
+        'Sijainti',
+        'Jääkaappi',
+        'Pakastin',
+        'Komero',
+        'Viimeinen käyttöpäivä',
+        'Takaisin',
+        'Lisää',
+      ])
     })
   })
 

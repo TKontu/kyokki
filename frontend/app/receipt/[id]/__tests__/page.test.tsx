@@ -176,6 +176,19 @@ function renderPage() {
   )
 }
 
+/** Every word a screen shows or speaks, in order and once each: text, labels, placeholders. */
+function wording(root: HTMLElement): string[] {
+  const found: string[] = []
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) found.push(node.textContent?.trim() ?? '')
+    if (!(node instanceof HTMLElement) || node.getAttribute('aria-hidden') === 'true') return
+    found.push(node.getAttribute('aria-label') ?? '', node.getAttribute('placeholder') ?? '')
+    node.childNodes.forEach(visit)
+  }
+  visit(root)
+  return Array.from(new Set(found.filter(Boolean)))
+}
+
 const addButton = () => screen.getByRole('button', { name: /^add \d+ items?$/i })
 const dismissButton = () => screen.getByRole('button', { name: /^dismiss receipt$/i })
 const showHousehold = () => fireEvent.click(screen.getByRole('button', { name: 'Show' }))
@@ -1047,124 +1060,95 @@ describe('ReceiptReviewPage completeness (Q27)', () => {
   })
 })
 
-describe('ReceiptReviewPage missed items (Q27)', () => {
-  const addToList = () => screen.getByRole('button', { name: 'Add to list' })
+describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
+  const openSheet = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a missed item' }))
+    return screen.getByRole('dialog')
+  }
+  const addInSheet = () =>
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add' }))
+  const handAdded = () => screen.getByRole('list', { name: 'Added by hand' })
 
-  function fillMissed(name: string, category = 'dairy', quantity = '2', unit = 'dl') {
-    fireEvent.change(screen.getByLabelText('Missed item name'), { target: { value: name } })
-    fireEvent.change(screen.getByLabelText('Missed item category'), {
-      target: { value: category },
-    })
-    fireEvent.change(screen.getByLabelText('Missed item amount'), {
-      target: { value: quantity },
-    })
-    const unitGroup = screen.getByRole('radiogroup', { name: 'Missed item unit' })
-    fireEvent.click(within(unitGroup).getByLabelText(unit))
+  async function pickMilk() {
+    const sheet = await openSheet()
+    fireEvent.click(await within(sheet).findByRole('button', { name: 'Milk' }))
   }
 
-  it('labels its fields with real labels', async () => {
+  async function addNew(name: string, category: RegExp) {
+    const sheet = await openSheet()
+    search(name, 'quick-add-search')
+    fireEvent.click(await within(sheet).findByRole('button', { name: `Create new: ${name}` }))
+    fireEvent.click(await within(sheet).findByRole('radio', { name: category }))
+    addInSheet()
+  }
+
+  const sentItems = (confirms: Record<string, unknown>[]) =>
+    (confirms[0] as { items: Record<string, unknown>[] }).items
+
+  /** Every POST the page makes, so "nothing is stocked before Confirm" is seen, not assumed. */
+  function recordPosts() {
+    const posts: string[] = []
+    const onRequest = ({ request }: { request: Request }) => {
+      if (request.method !== 'GET') posts.push(new URL(request.url).pathname)
+    }
+    server.events.on('request:start', onRequest)
+    return posts
+  }
+  afterEach(() => server.events.removeAllListeners())
+
+  it('opens the add sheet from one button instead of an inline form', async () => {
     mockApi(receipt())
     renderPage()
 
-    await screen.findByText('PRINTED 0')
-    const name = screen.getByLabelText('Missed item name')
-    expect(document.querySelector(`label[for="${name.id}"]`)).toHaveTextContent('Missed item name')
-    // Once expanded, the read row's own fields still resolve to exactly one element each
-    openRow(rows()[0])
-    expect(screen.getByLabelText('Category')).toHaveValue('dairy')
-    expect(screen.getByLabelText('Product name')).toHaveValue('Generic 0')
+    const button = await screen.findByRole('button', { name: 'Add a missed item' })
+    expect(screen.queryByLabelText('Missed item name')).not.toBeInTheDocument()
+    fireEvent.click(button)
+
+    const sheet = screen.getByRole('dialog')
+    expect(within(sheet).getByLabelText('Product')).toHaveValue('')
   })
 
-  it('sends a hand-added item as a free line', async () => {
+  it('sends an existing product by its id, in two taps', async () => {
+    const posts = recordPosts()
     const confirms = mockApi(receipt())
     renderPage()
 
-    await screen.findByText('PRINTED 0')
-    fillMissed('Cream')
-    fireEvent.click(addToList())
+    await pickMilk()
+    addInSheet()
 
-    expect(screen.getByText('Cream')).toBeInTheDocument()
-    // The form is ready for the next one
-    expect(screen.getByLabelText('Missed item name')).toHaveValue('')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(within(handAdded()).getByText('Milk')).toBeInTheDocument()
+    expect(within(handAdded()).getByText('Dairy & Eggs · added by hand')).toBeInTheDocument()
     expect(addButton()).toHaveAccessibleName(/add 2 items$/i)
-    fireEvent.click(addButton())
+    // Only on the list: nothing has gone to the server yet
+    expect(posts).toEqual([])
 
+    fireEvent.click(addButton())
     await waitFor(() => expect(confirms).toHaveLength(1))
     expect(confirms[0]).toEqual({
       non_food_indexes: [],
       items: [
         { index: 0, line_id: 'line-0', name: 'Generic 0', category: 'dairy', quantity: 1, unit: 'pcs', purchase_date: isoDaysAgo(3) },
-        { name: 'Cream', category: 'dairy', quantity: 2, unit: 'dl', purchase_date: isoDaysAgo(3) },
+        { product_id: 'p-milk', quantity: 10, unit: 'dl', purchase_date: isoDaysAgo(3) },
       ],
     })
+    expect(posts).toHaveLength(1)
   })
 
-  it('takes a decimal comma in the amount', async () => {
+  it('sends a new product by name and category, as one piece', async () => {
+    const posts = recordPosts()
     const confirms = mockApi(receipt())
     renderPage()
 
-    await screen.findByText('PRINTED 0')
-    fillMissed('Cream', 'dairy', '1,5')
-    expect(addToList()).toBeEnabled()
-    fireEvent.click(addToList())
+    await addNew('Cream', /dairy/i)
+
+    expect(within(handAdded()).getByText('Cream')).toBeInTheDocument()
+    expect(posts).toEqual([])
     fireEvent.click(addButton())
 
     await waitFor(() => expect(confirms).toHaveLength(1))
-    expect((confirms[0] as { items: unknown[] }).items[1]).toMatchObject({
+    expect(sentItems(confirms)[1]).toEqual({
       name: 'Cream',
-      quantity: 1.5,
-      unit: 'dl',
-    })
-  })
-
-  it('cannot add an item without a name', async () => {
-    mockApi(receipt())
-    renderPage()
-
-    await screen.findByText('PRINTED 0')
-    fillMissed('   ')
-    expect(addToList()).toBeDisabled()
-    fireEvent.click(addToList())
-    expect(addButton()).toHaveAccessibleName(/add 1 item$/i)
-  })
-
-  it('cannot add an item without a category', async () => {
-    mockApi(receipt())
-    renderPage()
-
-    await screen.findByText('PRINTED 0')
-    fillMissed('Cream', '')
-    expect(addToList()).toBeDisabled()
-  })
-
-  it.each(['0', '-1', 'abc'])('cannot add an item with an amount of %s', async (amount) => {
-    mockApi(receipt())
-    renderPage()
-
-    await screen.findByText('PRINTED 0')
-    fillMissed('Cream', 'dairy', amount)
-    expect(addToList()).toBeDisabled()
-  })
-
-  it('drops a hand-added item that is removed before confirming', async () => {
-    const confirms = mockApi(receipt())
-    renderPage()
-
-    await screen.findByText('PRINTED 0')
-    fillMissed('Cream')
-    fireEvent.click(addToList())
-    fillMissed('Butter', 'dairy', '1', 'pcs')
-    fireEvent.click(addToList())
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Cream' }))
-
-    expect(screen.queryByText('Cream')).not.toBeInTheDocument()
-    fireEvent.click(addButton())
-
-    await waitFor(() => expect(confirms).toHaveLength(1))
-    const sent = (confirms[0] as { items: Record<string, unknown>[] }).items
-    expect(sent).toHaveLength(2)
-    expect(sent[1]).toEqual({
-      name: 'Butter',
       category: 'dairy',
       quantity: 1,
       unit: 'pcs',
@@ -1172,64 +1156,162 @@ describe('ReceiptReviewPage missed items (Q27)', () => {
     })
   })
 
+  it('needs a category for a new product', async () => {
+    mockApi(receipt())
+    renderPage()
+
+    const sheet = await openSheet()
+    search('Cream', 'quick-add-search')
+    fireEvent.click(await within(sheet).findByRole('button', { name: 'Create new: Cream' }))
+
+    expect(within(sheet).getByRole('button', { name: 'Add' })).toBeDisabled()
+  })
+
+  it('counts the expiry from the purchase date, for a product and for a category', async () => {
+    mockApi(receipt({ purchase_date: '2026-03-30' }))
+    renderPage()
+
+    await pickMilk() // 7 days
+    expect(screen.getByLabelText('Expiry')).toHaveValue('2026-04-06')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    search('Mince', 'quick-add-search')
+    fireEvent.click(await screen.findByRole('button', { name: 'Create new: Mince' }))
+    fireEvent.click(await screen.findByRole('radio', { name: /meat/i })) // 5 days
+    expect(screen.getByLabelText('Expiry')).toHaveValue('2026-04-04')
+  })
+
+  it('sends the location and expiry the cook chose', async () => {
+    const confirms = mockApi(receipt({ purchase_date: '2026-03-30' }, []))
+    renderPage()
+
+    await pickMilk()
+    fireEvent.click(screen.getByRole('radio', { name: 'Freezer' }))
+    fireEvent.change(screen.getByLabelText('Expiry'), { target: { value: '2026-05-01' } })
+    addInSheet()
+    fireEvent.click(addButton())
+
+    await waitFor(() => expect(confirms).toHaveLength(1))
+    expect(sentItems(confirms)).toEqual([
+      {
+        product_id: 'p-milk',
+        quantity: 10,
+        unit: 'dl',
+        purchase_date: '2026-03-30',
+        location: 'freezer',
+        expiry_date: '2026-05-01',
+      },
+    ])
+  })
+
+  it('leaves out a shelf this build does not know, which confirm would refuse', async () => {
+    const confirms = mockApi(receipt({}, []))
+    server.use(
+      http.get(`${API_URL}/products`, () =>
+        HttpResponse.json([{ ...PRODUCTS[0], storage_type: 'cellar' }])
+      )
+    )
+    renderPage()
+
+    await pickMilk()
+    expect(screen.getByRole('radio', { name: 'cellar' })).toBeChecked()
+    addInSheet()
+    fireEvent.click(addButton())
+
+    await waitFor(() => expect(confirms).toHaveLength(1))
+    expect(sentItems(confirms)[0]).not.toHaveProperty('location')
+  })
+
+  it('changes nothing when the sheet is closed without Add', async () => {
+    const confirms = mockApi(receipt())
+    renderPage()
+
+    await pickMilk()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Added by hand' })).not.toBeInTheDocument()
+    expect(addButton()).toHaveAccessibleName(/add 1 item$/i)
+    fireEvent.click(addButton())
+    await waitFor(() => expect(confirms).toHaveLength(1))
+    expect(sentItems(confirms)).toHaveLength(1)
+  })
+
+  it('drops a hand-added item that is removed before confirming', async () => {
+    const confirms = mockApi(receipt())
+    renderPage()
+
+    await addNew('Cream', /dairy/i)
+    await pickMilk()
+    addInSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Cream' }))
+
+    expect(screen.queryByText('Cream')).not.toBeInTheDocument()
+    fireEvent.click(addButton())
+
+    await waitFor(() => expect(confirms).toHaveLength(1))
+    expect(sentItems(confirms)).toHaveLength(2)
+    expect(sentItems(confirms)[1]).toMatchObject({ product_id: 'p-milk' })
+  })
+
   it('a receipt with only a hand-added item confirms it rather than dismissing', async () => {
     const confirms = mockApi(receipt({}, []))
     renderPage()
 
     await screen.findByRole('button', { name: /^dismiss receipt$/i })
-    fillMissed('Cream')
-    fireEvent.click(addToList())
+    await pickMilk()
+    addInSheet()
     fireEvent.click(addButton())
 
     await waitFor(() => expect(confirms).toHaveLength(1))
-    expect((confirms[0] as { items: unknown[] }).items).toHaveLength(1)
+    expect(sentItems(confirms)).toHaveLength(1)
   })
 
-  it('includes a filled-in item the cook did not add to the list', async () => {
-    // Tapping the footer instead of "Add to list" must not lose what was typed
-    const confirms = mockApi(receipt())
-    renderPage()
+  it('reads the same sheet and the added row in Finnish', async () => {
+    window.localStorage.setItem('kyokki.language', 'fi')
+    try {
+      mockApi(receipt())
+      server.use(
+        http.get(`${API_URL}/products`, () =>
+          HttpResponse.json([{ ...PRODUCTS[0], display_names: { fi: 'Maito' } }])
+        )
+      )
+      renderPage()
 
-    await screen.findByText('PRINTED 0')
-    fillMissed('Cream')
-    expect(addButton()).toHaveAccessibleName(/add 2 items$/i)
-    fireEvent.click(addButton())
+      fireEvent.click(await screen.findByRole('button', { name: 'Lisää puuttuva tuote' }))
+      const sheet = screen.getByRole('dialog')
+      const milk = await within(sheet).findByRole('button', { name: 'Maito' })
+      expect(wording(sheet)).toEqual([
+        'Lisää puuttuva tuote',
+        'Sulje',
+        'Tuote',
+        'Maito, jauheliha, omenat…',
+        '🥛 Maitotuotteet ja munat',
+        'Maito',
+      ])
 
-    await waitFor(() => expect(confirms).toHaveLength(1))
-    expect((confirms[0] as { items: unknown[] }).items[1]).toEqual({
-      name: 'Cream',
-      category: 'dairy',
-      quantity: 2,
-      unit: 'dl',
-      purchase_date: isoDaysAgo(3),
-    })
-  })
+      fireEvent.click(milk)
+      expect(wording(sheet)).toEqual([
+        'Maito',
+        'Sulje',
+        'Sijainti',
+        'Jääkaappi',
+        'Pakastin',
+        'Komero',
+        'Viimeinen käyttöpäivä',
+        'Takaisin',
+        'Lisää',
+      ])
 
-  it('a filled-in item turns "Dismiss receipt" into adding it', async () => {
-    const confirms = mockApi(receipt({}, []))
-    renderPage()
-
-    await screen.findByRole('button', { name: /^dismiss receipt$/i })
-    fillMissed('Cream')
-    fireEvent.click(addButton())
-
-    await waitFor(() => expect(confirms).toHaveLength(1))
-    expect((confirms[0] as { items: unknown[] }).items).toHaveLength(1)
-  })
-
-  it('will not confirm while a started item is incomplete', async () => {
-    const confirms = mockApi(receipt({}, []))
-    renderPage()
-
-    await screen.findByRole('button', { name: /^dismiss receipt$/i })
-    fillMissed('Cream', '')
-    fireEvent.click(dismissButton())
-
-    expect(
-      await screen.findByText('Finish the missed item or clear its name before confirming')
-    ).toBeInTheDocument()
-    expect(confirms).toHaveLength(0)
-    expect(push).not.toHaveBeenCalled()
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Lisää' }))
+      const added = screen.getByRole('list', { name: 'Lisätty käsin' })
+      expect(within(added).getByText('Maito')).toBeInTheDocument()
+      expect(
+        within(added).getByText('Maitotuotteet ja munat · lisätty käsin')
+      ).toBeInTheDocument()
+    } finally {
+      window.localStorage.clear()
+    }
   })
 })
 

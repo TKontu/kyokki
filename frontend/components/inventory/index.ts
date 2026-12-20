@@ -18,6 +18,9 @@ export type { ClearExpiredSheetProps } from './ClearExpiredSheet'
 export { ConsumptionSheet } from './ConsumptionSheet'
 export type { ConsumptionSheetProps } from './ConsumptionSheet'
 
+export { AddItemSheet } from './AddItemSheet'
+export type { AddItemChoice, AddItemSheetProps } from './AddItemSheet'
+
 export { QuickAddSheet } from './QuickAddSheet'
 export type { QuickAddSheetProps } from './QuickAddSheet'
 

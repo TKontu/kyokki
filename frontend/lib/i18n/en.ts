@@ -342,22 +342,13 @@ export const en = {
         other: "The model's answer had {count} unusable entries.",
       },
     },
-    missed: {
-      heading: 'Add a missed item',
-      nameLabel: 'Missed item name',
-      categoryLabel: 'Missed item category',
-      amountLabel: 'Missed item amount',
-      unitLabel: 'Missed item unit',
-      addToList: 'Add to list',
-      incomplete: 'Finish the missed item or clear its name before confirming',
-    },
+    addMissed: 'Add a missed item',
     handAdded: {
       listLabel: 'Added by hand',
       suffix: 'added by hand',
       remove: 'Remove',
       removeAriaLabel: 'Remove {name}',
     },
-    units: { pcs: 'pcs', g: 'g', dl: 'dl' },
     text: {
       show: 'Show receipt text',
       hide: 'Hide receipt text',

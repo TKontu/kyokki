@@ -340,22 +340,13 @@ export const fi: Messages = {
         other: 'Mallin vastauksessa oli {count} käyttökelvotonta riviä.',
       },
     },
-    missed: {
-      heading: 'Lisää puuttuva tuote',
-      nameLabel: 'Puuttuvan tuotteen nimi',
-      categoryLabel: 'Puuttuvan tuotteen kategoria',
-      amountLabel: 'Puuttuvan tuotteen määrä',
-      unitLabel: 'Puuttuvan tuotteen yksikkö',
-      addToList: 'Lisää listalle',
-      incomplete: 'Täydennä puuttuva tuote tai tyhjennä sen nimi ennen vahvistusta',
-    },
+    addMissed: 'Lisää puuttuva tuote',
     handAdded: {
       listLabel: 'Lisätty käsin',
       suffix: 'lisätty käsin',
       remove: 'Poista',
       removeAriaLabel: 'Poista {name}',
     },
-    units: { pcs: 'kpl', g: 'g', dl: 'dl' },
     text: {
       show: 'Näytä kuitin teksti',
       hide: 'Piilota kuitin teksti',
