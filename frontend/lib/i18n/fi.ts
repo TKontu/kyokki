@@ -264,6 +264,7 @@ export const fi: Messages = {
       runout: 'Loppumassa pian',
       noSource: 'Valitse vähintään yksi lähde.',
       runsOut: 'loppuu ~{date}',
+      skippedReason: 'yksikköä ei voi muuntaa',
     },
   },
   gone: {
@@ -320,7 +321,7 @@ export const fi: Messages = {
     stillReading: 'Luetaan kuittia vielä… kestää yleensä noin minuutin.',
     notFound: 'Kuittia ei löytynyt.',
     notRead: 'Tätä kuittia ei voitu lukea.',
-    failedHint: 'Yritä lukea se uudelleen. Jos se ei auta, skannaa kuitti uudelleen.',
+    failedHint: 'Yritä lukea se uudelleen. Jos se ei auta, ota kuitista uusi kuva.',
     readAgain: 'Yritä uudelleen',
     reprocessError: 'Kuitin jonotus epäonnistui',
     confirmedSummary: '{store}, {date}: lisätty jo varastoon.',
@@ -740,9 +741,7 @@ export const fi: Messages = {
     receipt_being_read: 'Kuitti odottaa jo lukemista tai sitä luetaan. Odota hetki.',
     receipt_already_read: 'Kuitti on jo luettu. Avaa se uudelleen ja tarkista se.',
     receipt_already_confirmed: 'Tämä kuitti on jo lisätty varastoon.',
-    receipt_not_reviewable:
-      'Kuittia ei voi muuttaa nyt: sitä luetaan uudelleen tai se on jo lisätty varastoon. ' +
-      'Avaa se uudelleen.',
+    receipt_not_reviewable: 'Kuittia ei voi nyt tarkistaa. Avaa se uudelleen, niin näet syyn.',
     receipt_changed: 'Kuitti on muuttunut sen jälkeen, kun avasit sen. Avaa se uudelleen.',
     hint_too_long: 'Vihje on liian pitkä. Lyhennä vihjettä.',
     model_unavailable: 'Tekoälymalliin ei saada nyt yhteyttä. Yritä hetken päästä uudelleen.',

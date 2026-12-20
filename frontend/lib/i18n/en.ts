@@ -258,6 +258,8 @@ export const en = {
       runout: 'Running out soon',
       noSource: 'Choose at least one source.',
       runsOut: 'runs out ~{date}',
+      // Finnish only: English shows the server's own reason here
+      skippedReason: 'the unit cannot be converted',
     },
   },
   gone: {
@@ -322,7 +324,7 @@ export const en = {
     notFound: 'Receipt not found.',
     notRead: 'This receipt could not be read.',
     // Finnish only: English shows the server's own reason here
-    failedHint: 'Try reading it again. If that does not help, scan the receipt again.',
+    failedHint: 'Try reading it again. If that does not help, take a new photo of the receipt.',
     readAgain: 'Read again',
     reprocessError: 'Could not queue this receipt',
     confirmedSummary: '{store}, {date}: already added to your stock.',
@@ -749,9 +751,7 @@ export const en = {
     receipt_being_read: 'This receipt is already waiting or being read. Give it a moment.',
     receipt_already_read: 'This receipt has already been read. Open it again to review it.',
     receipt_already_confirmed: 'This receipt has already been added to your stock.',
-    receipt_not_reviewable:
-      'This receipt cannot be changed now: it is being read again or is already in your stock. ' +
-      'Open it again.',
+    receipt_not_reviewable: 'This receipt cannot be reviewed now. Open it again to see why.',
     receipt_changed: 'The receipt has changed since you opened it. Open it again.',
     hint_too_long: 'The hint is too long. Make it shorter.',
     model_unavailable: 'The AI model cannot be reached right now. Try again in a moment.',

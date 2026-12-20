@@ -245,7 +245,9 @@ function GenerateForm({ onClose }: { onClose: () => void }) {
                     key={line.product_id}
                     className="text-ui-text-secondary dark:text-ui-dark-text-secondary"
                   >
-                    {line.name} · {line.reason}
+                    {/* The server's reason is English; each one is a unit it cannot convert */}
+                    {line.name} ·{' '}
+                    {language === 'en' ? line.reason : t('shopping.generate.skippedReason')}
                   </li>
                 ))}
               </ul>
