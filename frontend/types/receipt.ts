@@ -110,6 +110,17 @@ export interface ExtractedItem {
   suggestion: ReceiptSuggestion | null
 }
 
+/**
+ * Why the queued receipts are not being read: the reader waits for a GPU (GQ2).
+ * waiting: in the GPU queue. refused: the queue turned the request down, so reading has stopped
+ * until the server's settings are put right.
+ */
+export interface GpuWait {
+  state: Vocabulary<'waiting' | 'refused'>
+  since: string // ISO datetime this state began
+  predicted_start: string | null // ISO datetime reading should start; null when unknown
+}
+
 export interface Receipt {
   id: string // UUID
   store_chain: string | null // Chain key (e.g. s-group) or manual value
@@ -131,6 +142,7 @@ export interface Receipt {
   items: ExtractedItem[]
   // Null or absent for older receipts; a photo receipt has one with text_lines null (Q27)
   completeness?: ReceiptCompleteness | null
+  gpu_wait?: GpuWait | null // Only on a queued receipt that waits for a GPU (GQ2)
   created_at: string // ISO datetime
 }
 

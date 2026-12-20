@@ -463,6 +463,14 @@ export const fi: Messages = {
       completed: 'Odottaa tarkistusta',
       failed: 'Ei voitu lukea',
       confirmed: 'Lisätty varastoon',
+      waitingForGpu: 'Odottaa näytönohjainta',
+    },
+    gpuWait: {
+      start: 'Lukeminen alkaa arviolta klo {time}.',
+      startOnDay: 'Lukeminen alkaa arviolta {day} klo {time}.',
+      refused:
+        'Lukeminen on pysähtynyt: näytönohjaimen jono hylkäsi pyynnön. Tarkista palvelimen ' +
+        'asetukset.',
     },
     audit: {
       title: 'Kuitin tarkastus',

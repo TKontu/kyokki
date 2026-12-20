@@ -8,7 +8,7 @@
 
 import React from 'react'
 import Link from 'next/link'
-import { ReceiptStatusChip } from '@/components/receipts'
+import { GpuWaitLine, ReceiptStatusChip } from '@/components/receipts'
 import { SkeletonCard } from '@/components/ui/Skeleton'
 import { useReceiptList } from '@/hooks/useReceipts'
 import { useT } from '@/lib/i18n'
@@ -94,8 +94,9 @@ function ReceiptRow({
             {itemSummary(receipt, t, language)}
           </span>
           <ReadMethodNote receipt={receipt} language={language} />
+          <GpuWaitLine wait={receipt.gpu_wait} />
         </span>
-        <ReceiptStatusChip status={receipt.processing_status} />
+        <ReceiptStatusChip status={receipt.processing_status} gpuWait={receipt.gpu_wait} />
       </Link>
     </li>
   )

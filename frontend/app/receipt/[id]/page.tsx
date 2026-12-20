@@ -22,6 +22,8 @@ import {
   lineSuggestion,
   type ReviewRow,
 } from '@/components/receipts/ReceiptItemRow'
+import { GpuWaitLine } from '@/components/receipts/GpuWaitLine'
+import { ReceiptStatusChip } from '@/components/receipts/ReceiptStatusChip'
 import { useCategories } from '@/hooks/useCategories'
 import {
   receiptKeys,
@@ -340,6 +342,18 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
   }
 
   const status = receipt.processing_status
+
+  // "It usually takes about a minute" does not hold while the reader waits for a GPU (GQ2)
+  if (status === 'queued' && receipt.gpu_wait) {
+    return (
+      <Frame receiptId={params.id}>
+        <div className="flex flex-col items-start gap-2">
+          <ReceiptStatusChip status={status} gpuWait={receipt.gpu_wait} />
+          <GpuWaitLine wait={receipt.gpu_wait} />
+        </div>
+      </Frame>
+    )
+  }
 
   if (status === 'queued' || status === 'processing') {
     return (

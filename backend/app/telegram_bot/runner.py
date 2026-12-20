@@ -9,6 +9,7 @@ from typing import Any, Protocol
 from app.core.config import Settings
 from app.core.logging import get_logger, setup_logging
 from app.core.service_runner import run_service
+from app.services.broadcast_helpers import close_redis_client
 from app.telegram_bot.client import TelegramClient, TelegramConflict
 from app.telegram_bot.handlers import BotHandler
 from app.telegram_bot.notifier import ResultNotifier
@@ -148,6 +149,7 @@ async def run(settings: Settings) -> None:
             tasks.create_task(notifier.run())
     finally:
         await client.aclose()
+        await close_redis_client()
 
 
 def main() -> None:

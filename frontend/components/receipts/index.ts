@@ -4,6 +4,7 @@
  */
 
 export { ReceiptsBanner } from './ReceiptsBanner'
+export { GpuWaitLine } from './GpuWaitLine'
 export { ReceiptStatusChip } from './ReceiptStatusChip'
 
 export { ReceiptItemRow, canInclude } from './ReceiptItemRow'

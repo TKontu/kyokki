@@ -10,9 +10,9 @@
 import React, { useState } from 'react'
 import Link from 'next/link'
 import Badge from '@/components/ui/Badge'
-import { ReceiptStatusChip } from '@/components/receipts'
+import { GpuWaitLine, ReceiptStatusChip } from '@/components/receipts'
 import { SkeletonCard } from '@/components/ui/Skeleton'
-import { useReceiptAudit } from '@/hooks/useReceipts'
+import { useReceipt, useReceiptAudit } from '@/hooks/useReceipts'
 import receiptsAPI from '@/lib/api/receipts'
 import { displayName } from '@/lib/displayName'
 import { useT } from '@/lib/i18n'
@@ -201,6 +201,9 @@ function Frame({ children }: { children: React.ReactNode }) {
 export default function ReceiptAuditPage({ params }: { params: { id: string } }) {
   const { t, language } = useT()
   const { data: audit, isLoading, isError } = useReceiptAudit(params.id)
+  // The audit does not say what a queued receipt waits for, and is not polled; the receipt is
+  // and does (GQ2). Any other status asks for nothing.
+  const { data: receipt } = useReceipt(audit?.processing_status === 'queued' ? params.id : '')
 
   if (isLoading) {
     return (
@@ -228,8 +231,9 @@ export default function ReceiptAuditPage({ params }: { params: { id: string } })
             <span className="block truncate text-lg text-ui-text dark:text-ui-dark-text">
               {`${storeName(audit, language)}, ${receiptDate(audit, language)}`}
             </span>
+            <GpuWaitLine wait={receipt?.gpu_wait} />
           </span>
-          <ReceiptStatusChip status={audit.processing_status} />
+          <ReceiptStatusChip status={audit.processing_status} gpuWait={receipt?.gpu_wait} />
         </div>
 
         <OriginalFile receiptId={audit.id} contentType={audit.file_content_type} />

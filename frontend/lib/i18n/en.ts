@@ -466,6 +466,14 @@ export const en = {
       completed: 'Waiting for review',
       failed: 'Could not read',
       confirmed: 'Added to stock',
+      waitingForGpu: 'Waiting for the GPU',
+    },
+    // `{day}` is "Monday" or "3 January", `{time}` a clock time (`lib/dates.ts`)
+    gpuWait: {
+      start: 'Reading should start at about {time}.',
+      startOnDay: 'Reading should start on {day} at about {time}.',
+      refused:
+        'Reading has stopped: the GPU queue refused the request. Check the server settings.',
     },
     audit: {
       title: 'Receipt audit',

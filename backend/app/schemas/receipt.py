@@ -5,7 +5,7 @@ from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from app.domain.storage import location_for_storage, storage_type_for_category
 from app.domain.units import (
@@ -448,6 +448,26 @@ def method_from_structured(
     )
 
 
+class GpuWait(BaseModel):
+    """Why the queued receipts are not being read: the worker waits for a GPU (GQ2).
+
+    The worker writes it to Redis as JSON and ``services.gpu_wait`` reads it. A time
+    without an offset is refused, as it would be shown hours off.
+    """
+
+    state: Literal["waiting", "refused"] = Field(
+        ...,
+        description=(
+            "`waiting`: in the GPU queue. `refused`: the queue turned the request down, "
+            "so reading has stopped until the settings are put right"
+        ),
+    )
+    since: AwareDatetime = Field(..., description="When this state began")
+    predicted_start: AwareDatetime | None = Field(
+        None, description="When reading should start; null when the queue cannot say"
+    )
+
+
 class ReceiptBase(BaseModel):
     """Base receipt schema with common fields."""
 
@@ -508,6 +528,13 @@ class ReceiptResponse(ReceiptBase):
         description="How completely the model read the receipt; null before Q27",
     )
     items: list[ExtractedItem] = Field(default_factory=list)
+    gpu_wait: GpuWait | None = Field(
+        None,
+        description=(
+            "Set on a `queued` receipt while the reader waits for a GPU (GQ2); filled by "
+            "the GET endpoints"
+        ),
+    )
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -544,6 +571,9 @@ class ReceiptSummary(BaseModel):
     items_matched: int = 0
     extraction_method: Literal["text", "vision", "heuristic"] | None = None
     fallback_reason: str | None = None
+    gpu_wait: GpuWait | None = Field(
+        None, description="As on the receipt itself; `queued` receipts only (GQ2)"
+    )
     created_at: datetime
 
     # Read to derive the two fields above; never serialised
