@@ -8,13 +8,12 @@
  * everything in as shown.
  */
 
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
-import { ChoiceGroup } from '@/components/ui/ChoiceGroup'
-import { fieldInputClass, fieldLabelClass } from '@/components/ui/formStyles'
+import { AddItemSheet, type AddItemChoice } from '@/components/inventory/AddItemSheet'
 import {
   ReceiptItemRow,
   canInclude,
@@ -34,24 +33,51 @@ import {
 import { useToast } from '@/hooks/useToast'
 import { isAPIError } from '@/lib/api/errors'
 import { toISODate } from '@/lib/dates'
-import { categoryName } from '@/lib/displayName'
-import { useT, type TranslateParams } from '@/lib/i18n'
+import { categoryName, displayName } from '@/lib/displayName'
+import { useT } from '@/lib/i18n'
 import { isStale, readMethod, receiptDate, storeName } from '@/lib/receipts'
-import type { Category } from '@/types/category'
+import { LOCATION_OPTIONS } from '@/lib/stock'
 import type {
   ConfirmedItemCreate,
   ExtractedItem,
   Receipt,
-  ReceiptUnit,
 } from '@/types/receipt'
 
-/** An item the read missed altogether, added by hand; confirmed as a free line (Q27). */
+/**
+ * How long Confirm ignores taps after the missed-item sheet closes. The sheet goes at the first
+ * tap and Confirm lies right under its Add button, so the second half of a double tap used to
+ * stock the whole receipt.
+ */
+const TAP_THROUGH_MS = 500
+
+/** An item the read missed altogether, added by hand; confirmed as a free line (Q27, RV3). */
 interface MissedItem {
   key: number
-  name: string
-  category: string
-  quantity: string
-  unit: ReceiptUnit
+  choice: AddItemChoice
+}
+
+/**
+ * A hand-added item as confirm takes it. It is on no receipt line, so it names no line and
+ * teaches no alias. The amount is never asked for (V2): the product's usual one, or one piece.
+ */
+function confirmMissed(choice: AddItemChoice, purchaseDate: string): ConfirmedItemCreate {
+  // Only the cook's own answer, and only a shelf confirm knows: one it does not would have the
+  // whole receipt refused
+  const location = choice.locationChosen
+    ? LOCATION_OPTIONS.find((option) => option.value === choice.location)?.value
+    : undefined
+  return {
+    ...(choice.kind === 'existing'
+      ? {
+          product_id: choice.product.id,
+          quantity: choice.product.default_quantity ?? 1,
+          unit: choice.product.default_unit,
+        }
+      : { name: choice.name, category: choice.category, quantity: 1, unit: 'pcs' }),
+    purchase_date: purchaseDate,
+    ...(location ? { location } : {}),
+    ...(choice.expiryDate ? { expiry_date: choice.expiryDate } : {}),
+  }
 }
 
 /**
@@ -65,18 +91,6 @@ function displayTier(item: ExtractedItem): number {
   return 1
 }
 
-/** `pcs`/`g`/`dl` in the chosen language; the metric ones read the same in both. */
-function unitsFor(t: (key: string, params?: TranslateParams) => string): {
-  value: ReceiptUnit
-  label: string
-}[] {
-  return [
-    { value: 'pcs', label: t('receipt.units.pcs') },
-    { value: 'g', label: t('receipt.units.g') },
-    { value: 'dl', label: t('receipt.units.dl') },
-  ]
-}
-
 /**
  * Whether the read lines differ from the printed total by more than rounding: 1% of the total,
  * and never less than 5 cents in whatever currency the receipt is in. Compared in integer cents,
@@ -87,12 +101,6 @@ function totalMismatch(itemsSum: number | null, receiptTotal: number | null): bo
   const sumCents = Math.round(itemsSum * 100)
   const totalCents = Math.round(receiptTotal * 100)
   return Math.abs(totalCents - sumCents) > Math.max(5, Math.abs(totalCents) * 0.01)
-}
-
-/** "1,5" or "1.5" as a number; NaN when it is not one. The iPad's keypad may offer a comma. */
-function parseAmount(text: string): number {
-  const normalised = text.trim().replace(',', '.')
-  return normalised === '' ? NaN : Number(normalised)
 }
 
 /**
@@ -166,110 +174,6 @@ function RecoveredMarker({ item, row }: { item: ExtractedItem; row: ReviewRow })
         </span>
       )}
     </p>
-  )
-}
-
-type MissedDraft = Omit<MissedItem, 'key'>
-
-const EMPTY_MISSED: MissedDraft = { name: '', category: '', quantity: '1', unit: 'pcs' }
-
-/** Confirm needs a name and a category to create a product from a line on no receipt row. */
-function draftReady(draft: MissedDraft): boolean {
-  return draft.name.trim() !== '' && draft.category !== '' && parseAmount(draft.quantity) > 0
-}
-
-/** The last row of the list: name, category and amount for something the read missed. */
-function AddMissedItem({
-  categories,
-  draft,
-  onDraftChange,
-  onAdd,
-}: {
-  categories: Category[]
-  draft: MissedDraft
-  onDraftChange: (draft: MissedDraft) => void
-  onAdd: () => void
-}) {
-  const { t, language } = useT()
-  const ready = draftReady(draft)
-  const update = (changes: Partial<MissedDraft>) => onDraftChange({ ...draft, ...changes })
-  const heading = t('receipt.missed.heading')
-
-  return (
-    <section
-      aria-label={heading}
-      className="mt-3 rounded-ui border border-dashed border-ui-border p-3 dark:border-ui-dark-border"
-    >
-      <h2 className="text-base font-medium text-ui-text dark:text-ui-dark-text">{heading}</h2>
-      <div className="mt-2 flex flex-wrap items-end gap-3">
-        <div className="min-w-48 flex-1">
-          {/* Labelled "Missed item …" rather than "Name"/"Category": the read rows above
-              already have fields called that, and each must stay the only one. */}
-          <label htmlFor="missed-name" className={fieldLabelClass}>
-            {t('receipt.missed.nameLabel')}
-          </label>
-          <input
-            id="missed-name"
-            type="text"
-            value={draft.name}
-            onChange={(event) => update({ name: event.target.value })}
-            className={`${fieldInputClass} mt-1`}
-          />
-        </div>
-        <div className="min-w-48 flex-1">
-          <label htmlFor="missed-category" className={fieldLabelClass}>
-            {t('receipt.missed.categoryLabel')}
-          </label>
-          <select
-            id="missed-category"
-            value={draft.category}
-            onChange={(event) => update({ category: event.target.value })}
-            className={`${fieldInputClass} mt-1`}
-          >
-            <option value="">{t('receipt.pickCategory')}</option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {`${category.icon ?? ''} ${categoryName(category, language)}`.trim()}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-      <div className="mt-3 flex flex-wrap items-end gap-3">
-        <div className="w-28">
-          <label htmlFor="missed-quantity" className={fieldLabelClass}>
-            {t('receipt.missed.amountLabel')}
-          </label>
-          {/* Text, not number: a number field turns "1,5" into nothing (Q27). */}
-          <input
-            id="missed-quantity"
-            type="text"
-            inputMode="decimal"
-            value={draft.quantity}
-            onChange={(event) => update({ quantity: event.target.value })}
-            className={`${fieldInputClass} mt-1`}
-          />
-        </div>
-        <ChoiceGroup
-          label={t('receipt.missed.unitLabel')}
-          name="missed-unit"
-          options={unitsFor(t)}
-          value={draft.unit}
-          onChange={(unit) => update({ unit })}
-          className="w-48 grid-cols-3"
-        />
-        <Button
-          size="lg"
-          variant="secondary"
-          disabled={!ready}
-          onClick={() => {
-            if (ready) onAdd()
-          }}
-        >
-          {t('receipt.missed.addToList')}
-        </Button>
-      </div>
-    </section>
   )
 }
 
@@ -399,8 +303,12 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
   // Items the read missed altogether, added by hand (Q27); keyed so one can be removed.
   const [missed, setMissed] = useState<MissedItem[]>([])
   const [nextMissedKey, setNextMissedKey] = useState(1)
-  // The one being typed; lives here so confirming cannot silently drop it.
-  const [missedDraft, setMissedDraft] = useState<MissedDraft>(EMPTY_MISSED)
+  const [addingMissed, setAddingMissed] = useState(false)
+  const sheetClosedAt = useRef(-Infinity)
+  const closeMissedSheet = () => {
+    sheetClosedAt.current = performance.now()
+    setAddingMissed(false)
+  }
 
   const sortedCategories = useMemo(
     () => [...(categories ?? [])].sort((a, b) => a.sort_order - b.sort_order),
@@ -544,14 +452,7 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
   // household would break that, so the fold starts open until the cook says otherwise.
   const foldOpen = showHousehold ?? household.some(({ item }) => Boolean(item.recovered))
   const skipped = visible.length - included.length
-  // A missed item filled in but not yet put on the list goes along with the rest, rather
-  // than vanishing when the cook taps the footer instead of "Add to list".
-  const draftComplete = draftReady(missedDraft)
-  const draftStarted = missedDraft.name.trim() !== ''
-  const extras: MissedDraft[] = draftComplete
-    ? [...missed, { ...missedDraft, name: missedDraft.name.trim() }]
-    : missed
-  const toAdd = included.length + extras.length
+  const toAdd = included.length + missed.length
   const purchaseDate = receipt.purchase_date ?? toISODate(new Date())
 
   const editRow = (index: number, changes: Partial<ReviewRow>) =>
@@ -563,10 +464,6 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
   )
 
   const submit = () => {
-    if (draftStarted && !draftComplete) {
-      toast.error(t('receipt.missed.incomplete'))
-      return
-    }
     const items: ConfirmedItemCreate[] = included.map(({ item, row }) => {
       // The cook's choice on the row wins over whatever the read proposed; detaching
       // (productId: null) sends a name and category instead, and confirm learns the
@@ -585,16 +482,7 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
         ? { ...base, product_id: productId, untouched_suggestion: true }
         : { ...base, product_id: productId }
     })
-    // A hand-added item is on no receipt line, so it names no line and teaches no alias.
-    for (const extra of extras) {
-      items.push({
-        name: extra.name,
-        category: extra.category,
-        quantity: parseAmount(extra.quantity),
-        unit: extra.unit,
-        purchase_date: purchaseDate,
-      })
-    }
+    for (const { choice } of missed) items.push(confirmMissed(choice, purchaseDate))
 
     // Only teach from lines the cook has actually looked at. A misjudgement inside
     // a fold that was never opened would otherwise be remembered forever, hiding a
@@ -691,47 +579,62 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
         </ul>
         {missed.length > 0 && (
           <ul aria-label={t('receipt.handAdded.listLabel')} className="mt-3 flex flex-col gap-3">
-            {missed.map((extra) => (
-              <li
-                key={extra.key}
-                className="flex items-center justify-between gap-3 rounded-ui border border-ui-border p-3 dark:border-ui-dark-border"
-              >
-                <div className="min-w-0">
-                  <p className="text-base font-medium text-ui-text dark:text-ui-dark-text">
-                    {extra.name}
-                  </p>
-                  <p className="text-sm text-ui-text-tertiary dark:text-ui-dark-text-tertiary">
-                    {`${(() => {
-                      const cat = sortedCategories.find((c) => c.id === extra.category)
-                      return cat ? categoryName(cat, language) : extra.category
-                    })()} · ${extra.quantity} ${extra.unit} · ${t('receipt.handAdded.suffix')}`}
-                  </p>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="lg"
-                  aria-label={t('receipt.handAdded.removeAriaLabel', { name: extra.name })}
-                  onClick={() =>
-                    setMissed((current) => current.filter((other) => other.key !== extra.key))
-                  }
+            {missed.map(({ key, choice }) => {
+              const name =
+                choice.kind === 'existing'
+                  ? displayName(choice.product.display_names, choice.product.canonical_name, language)
+                  : choice.name
+              const categoryId =
+                choice.kind === 'existing' ? choice.product.category : choice.category
+              const category = sortedCategories.find((c) => c.id === categoryId)
+              return (
+                <li
+                  key={key}
+                  className="flex items-center justify-between gap-3 rounded-ui border border-ui-border p-3 dark:border-ui-dark-border"
                 >
-                  {t('receipt.handAdded.remove')}
-                </Button>
-              </li>
-            ))}
+                  <div className="min-w-0">
+                    <p className="text-base font-medium text-ui-text dark:text-ui-dark-text">
+                      {name}
+                    </p>
+                    <p className="text-sm text-ui-text-tertiary dark:text-ui-dark-text-tertiary">
+                      {`${category ? categoryName(category, language) : categoryId} · ${t('receipt.handAdded.suffix')}`}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="lg"
+                    aria-label={t('receipt.handAdded.removeAriaLabel', { name })}
+                    onClick={() =>
+                      setMissed((current) => current.filter((other) => other.key !== key))
+                    }
+                  >
+                    {t('receipt.handAdded.remove')}
+                  </Button>
+                </li>
+              )
+            })}
           </ul>
         )}
-        <AddMissedItem
-          categories={sortedCategories}
-          draft={missedDraft}
-          onDraftChange={setMissedDraft}
-          onAdd={() => {
-            const extra = { ...missedDraft, name: missedDraft.name.trim() }
-            setMissed((current) => [...current, { ...extra, key: nextMissedKey }])
-            setNextMissedKey((key) => key + 1)
-            setMissedDraft(EMPTY_MISSED)
-          }}
-        />
+        <Button
+          className="mt-3"
+          variant="secondary"
+          size="lg"
+          onClick={() => setAddingMissed(true)}
+        >
+          {t('receipt.addMissed')}
+        </Button>
+        {addingMissed && (
+          <AddItemSheet
+            title={t('receipt.addMissed')}
+            expiryFrom={purchaseDate}
+            onAdd={(choice) => {
+              setMissed((current) => [...current, { key: nextMissedKey, choice }])
+              setNextMissedKey((key) => key + 1)
+              closeMissedSheet()
+            }}
+            onClose={closeMissedSheet}
+          />
+        )}
         {receipt.ocr_raw_text && <ReceiptText text={receipt.ocr_raw_text} />}
       </main>
 
@@ -776,7 +679,9 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
           size="lg"
           disabled={confirm.isPending}
           loading={confirm.isPending}
-          onClick={submit}
+          onClick={() => {
+            if (performance.now() - sheetClosedAt.current >= TAP_THROUGH_MS) submit()
+          }}
         >
           {/* Confirming nothing is how an all-household receipt, a duplicate, or a
               read that found no lines gets finished. Without it the receipt stays
