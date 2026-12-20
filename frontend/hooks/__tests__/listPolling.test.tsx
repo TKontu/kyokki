@@ -16,6 +16,7 @@ import {
 import { useInventoryList } from '../useInventory'
 import { useProductList, useProductSearch } from '../useProducts'
 import { useShoppingList } from '../useShopping'
+import { useUndoPreview } from '../useUndo'
 import { resetLiveStatusForTests, setLiveStatus } from '@/lib/live'
 
 /** The limits LU1 promises: a minute without a healthy stream, a slow backstop with one. */
@@ -54,6 +55,7 @@ const LISTS: [string, () => { isSuccess: boolean }][] = [
   ['waste rate', () => useWasteStats()],
   ['waste trend', () => useWasteTrend()],
   ['products', () => useProductList()],
+  ['undo preview', () => useUndoPreview()],
 ]
 
 describe.each(LISTS)('%s', (_name, useList) => {

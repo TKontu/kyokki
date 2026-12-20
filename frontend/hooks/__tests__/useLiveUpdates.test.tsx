@@ -12,6 +12,8 @@ import { receiptKeys } from '../useReceipts'
 import { productKeys } from '../useProducts'
 import { consumptionLogKeys } from '../useConsumptionLog'
 import { shoppingKeys } from '../useShopping'
+import { categoryKeys } from '../useCategories'
+import { iconLibraryKeys } from '../useIconLibrary'
 import { getLiveStatus, resetLiveStatusForTests, EVENTS_PATH } from '@/lib/live'
 
 /** F5: models everything the hook relies on, including "open, then silent" - which
@@ -202,6 +204,56 @@ describe('useLiveUpdates', () => {
     expect(shoppingCalls).toHaveLength(1)
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: inventoryKeys.lists() })
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: consumptionLogKeys.all })
+  })
+
+  describe('what a category or product change refreshes (LU2)', () => {
+    const stock = inventoryKeys.lists()
+    const products = productKeys.all
+    const marks = iconLibraryKeys.all
+
+    it.each([
+      // Stock rows and the waste list carry the category's name and icon
+      ['category_update', 'updated', [categoryKeys.all, stock, consumptionLogKeys.wastes()]],
+      ['category_update', 'created', [categoryKeys.all]],
+      // Refused while a product uses it, so no row can show a deleted one
+      ['category_update', 'deleted', [categoryKeys.all]],
+      ['product_update', 'updated', [products, marks, stock]],
+      ['product_update', 'icon_updated', [products, marks, stock]],
+      // Nothing is in stock yet, or any more: deleting is refused while it is
+      ['product_update', 'created', [products]],
+      ['product_update', 'deleted', [products, marks]],
+      ['product_update', 'icon_marked', [products, marks]],
+      ['product_update', 'icon_unmarked', [products, marks]],
+      // A newer server's message, on a page that does not know it yet
+      ['something_new', 'updated', []],
+    ])('%s %s', (type, action, expected) => {
+      const queryClient = newClient()
+      const invalidate = jest.spyOn(queryClient, 'invalidateQueries')
+      renderHook(() => useLiveUpdates(queryClient))
+
+      act(() => {
+        latestSource().emitMessage(message(type, { action }))
+        jest.advanceTimersByTime(300)
+      })
+
+      const refreshed = invalidate.mock.calls.map(([filters]) => filters?.queryKey)
+      expect(refreshed).toHaveLength(expected.length)
+      expect(refreshed).toEqual(expect.arrayContaining(expected as unknown[]))
+    })
+
+    it('reaches the waste list on screen, whatever its window', async () => {
+      const queryClient = newClient()
+      const key = consumptionLogKeys.waste({ since: '2026-10-01' })
+      queryClient.setQueryData(key, {})
+      renderHook(() => useLiveUpdates(queryClient))
+
+      act(() => {
+        latestSource().emitMessage(message('category_update', { action: 'updated' }))
+        jest.advanceTimersByTime(300)
+      })
+
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true)
+    })
   })
 
   it('invalidates everything once on a resync event', () => {

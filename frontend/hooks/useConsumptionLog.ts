@@ -21,7 +21,9 @@ export const consumptionLogKeys = {
   list: (params?: ConsumptionLogParams) => [...consumptionLogKeys.lists(), params] as const,
   summaries: () => [...consumptionLogKeys.all, 'summary'] as const,
   summary: (params?: SummaryParams) => [...consumptionLogKeys.summaries(), params] as const,
-  waste: (params?: WasteParams) => [...consumptionLogKeys.all, 'waste', params] as const,
+  /** Every window of the waste rate: the only part of the history that names categories. */
+  wastes: () => [...consumptionLogKeys.all, 'waste'] as const,
+  waste: (params?: WasteParams) => [...consumptionLogKeys.wastes(), params] as const,
   wasteTrend: (weeks?: number) => [...consumptionLogKeys.all, 'waste-trend', weeks] as const,
 }
 

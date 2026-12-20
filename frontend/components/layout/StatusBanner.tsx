@@ -13,7 +13,7 @@
 
 import React from 'react'
 import Button from '@/components/ui/Button'
-import { useBackendStatus, STALE_AFTER_MS } from '@/hooks/useBackendStatus'
+import { useBackendStatus } from '@/hooks/useBackendStatus'
 import { useFailedActions } from '@/hooks/useFailedActions'
 import { useT } from '@/lib/i18n'
 import { formatAgo } from '@/lib/dates'
@@ -35,7 +35,7 @@ const toneClass = {
 
 export function StatusBanner() {
   const client = useQueryClient()
-  const { unreachable, lastSync } = useBackendStatus()
+  const { unreachable, lastSync, staleSince } = useBackendStatus()
   const failures = useFailedActions()
   const { t, language } = useT()
 
@@ -97,12 +97,12 @@ export function StatusBanner() {
     )
   }
 
-  // Nothing is failing, but nothing has landed for a while either: say so quietly rather than
-  // let month-old stock read as this morning's.
-  if (lastSync !== null && Date.now() - lastSync > STALE_AFTER_MS) {
+  // Nothing is failing, but the lists on screen have not landed for longer than their poll
+  // explains: say so quietly rather than let month-old stock read as this morning's.
+  if (staleSince !== null) {
     return (
       <div role="status" className={boxClass + toneClass.quiet}>
-        <span>{t('status.lastUpdated', { when: formatAgo(lastSync, language) })}</span>
+        <span>{t('status.lastUpdated', { when: formatAgo(staleSince, language) })}</span>
       </div>
     )
   }

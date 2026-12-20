@@ -6,11 +6,12 @@
 
 import React from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { StatusBanner } from '../StatusBanner'
-import { NetworkError } from '@/lib/api/errors'
-import { STALE_AFTER_MS } from '@/hooks/useBackendStatus'
+import { APIError, NetworkError } from '@/lib/api/errors'
+import { useListPollInterval } from '@/hooks/useListPollInterval'
 import { LANGUAGE_KEY } from '@/lib/language'
+import { resetLiveStatusForTests, setLiveStatus } from '@/lib/live'
 
 const newClient = () =>
   new QueryClient({
@@ -69,24 +70,172 @@ describe('StatusBanner', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('says how old the screen is once it has gone quiet, not before', async () => {
-    jest.useFakeTimers()
-    try {
-      const client = newClient()
-      const now = Date.now()
-      await landed(client, 'inventory', now - STALE_AFTER_MS + 30_000)
-      renderBanner(client)
-      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  describe('how old is too old (LU2)', () => {
+    const SECOND = 1000
+    const MINUTE = 60 * SECOND
 
-      const query = client.getQueryCache().find({ queryKey: ['inventory'] })!
-      act(() => {
-        query.setState({ ...query.state, dataUpdatedAt: now - STALE_AFTER_MS - 1000 })
-      })
-
-      expect(await screen.findByRole('status')).toHaveTextContent(/Last updated .* ago/)
-    } finally {
+    beforeEach(() => jest.useFakeTimers())
+    afterEach(() => {
       jest.useRealTimers()
+      resetLiveStatusForTests()
+    })
+
+    const advance = (ms: number) =>
+      act(async () => void (await jest.advanceTimersByTimeAsync(ms)))
+    const line = () => screen.queryByRole('status')
+
+    /** A page with one list, as every stock screen has; `answering = false` hangs its polls. */
+    async function openList() {
+      const poll = { answering: true, refusing: false }
+      function List() {
+        useQuery({
+          queryKey: ['inventory'],
+          queryFn: () => {
+            if (poll.refusing) throw new APIError(404, 'NOT_FOUND', 'No such list')
+            return poll.answering ? Promise.resolve('ok') : new Promise<string>(() => {})
+          },
+          refetchInterval: useListPollInterval(),
+        })
+        return null
+      }
+      render(
+        <QueryClientProvider client={newClient()}>
+          <StatusBanner />
+          <List />
+        </QueryClientProvider>
+      )
+      await advance(0)
+      return poll
     }
+
+    it('says nothing on an idle page for an hour while the stream is healthy', async () => {
+      setLiveStatus('connected')
+      await openList()
+
+      for (let elapsed = 0; elapsed < 60 * MINUTE; elapsed += 15 * SECOND) {
+        await advance(15 * SECOND)
+        expect(line()).not.toBeInTheDocument()
+      }
+    })
+
+    it('says so when the polls stop, however healthy the stream looks', async () => {
+      setLiveStatus('connected')
+      const poll = await openList()
+      poll.answering = false
+
+      await advance(5 * MINUTE + 30 * SECOND)
+      expect(line()).not.toBeInTheDocument()
+
+      await advance(MINUTE)
+      expect(line()).toHaveTextContent('Last updated 6 minutes ago')
+    })
+
+    it('says so within about 90 s without a stream', async () => {
+      const poll = await openList()
+      poll.answering = false
+
+      await advance(75 * SECOND)
+      expect(line()).not.toBeInTheDocument()
+
+      await advance(30 * SECOND)
+      expect(line()).toHaveTextContent('Last updated 1 minute ago')
+    })
+
+    it('gives the faster poll its 90 s when the stream drops, not a warning at once', async () => {
+      setLiveStatus('connected')
+      const poll = await openList()
+      poll.answering = false
+      await advance(4 * MINUTE)
+
+      act(() => setLiveStatus('disconnected'))
+      expect(line()).not.toBeInTheDocument()
+      await advance(45 * SECOND)
+      // Still the same loss: giving up on connecting does not start the wait again
+      act(() => setLiveStatus('failing'))
+      await advance(30 * SECOND)
+      expect(line()).not.toBeInTheDocument()
+
+      await advance(30 * SECOND)
+      expect(line()).toHaveTextContent('Last updated 5 minutes ago')
+    })
+
+    it('says nothing after a drop when the faster poll lands', async () => {
+      setLiveStatus('connected')
+      await openList()
+      await advance(4 * MINUTE)
+
+      act(() => setLiveStatus('disconnected'))
+
+      for (let elapsed = 0; elapsed < 5 * MINUTE; elapsed += 15 * SECOND) {
+        await advance(15 * SECOND)
+        expect(line()).not.toBeInTheDocument()
+      }
+    })
+
+    it('does not take the warning back because the stream drops too', async () => {
+      setLiveStatus('connected')
+      const poll = await openList()
+      poll.answering = false
+      await advance(7 * MINUTE)
+      expect(line()).toBeInTheDocument()
+
+      act(() => setLiveStatus('disconnected'))
+
+      expect(line()).toBeInTheDocument()
+    })
+
+    it('says so when the server keeps refusing the poll, with the old list still up', async () => {
+      const poll = await openList()
+      poll.refusing = true
+
+      await advance(105 * SECOND)
+
+      expect(line()).toHaveTextContent('Last updated 1 minute ago')
+    })
+
+    it('says nothing on an idle page that never polls, like Settings', async () => {
+      function Settings() {
+        useQuery({ queryKey: ['icon-library', 'status'], queryFn: async () => 'ok' })
+        return null
+      }
+      const client = newClient()
+      // Left behind by the stock screen the cook came from
+      await landed(client, 'inventory')
+      render(
+        <QueryClientProvider client={client}>
+          <StatusBanner />
+          <Settings />
+        </QueryClientProvider>
+      )
+
+      for (let elapsed = 0; elapsed < 10 * MINUTE; elapsed += 15 * SECOND) {
+        await advance(15 * SECOND)
+        expect(line()).not.toBeInTheDocument()
+      }
+    })
+
+    it('goes by the list on screen, not by something else that was just read', async () => {
+      const client = newClient()
+      function List() {
+        useQuery({
+          queryKey: ['inventory'],
+          queryFn: () => new Promise<string>(() => {}),
+          initialData: 'ok',
+          refetchInterval: useListPollInterval(),
+        })
+        return null
+      }
+      render(
+        <QueryClientProvider client={client}>
+          <StatusBanner />
+          <List />
+        </QueryClientProvider>
+      )
+      await advance(2 * MINUTE)
+      await act(() => landed(client, 'one-product'))
+
+      expect(line()).toHaveTextContent('Last updated 2 minutes ago')
+    })
   })
 
   it('says the server is not answering, and still leaves the stock on screen', async () => {

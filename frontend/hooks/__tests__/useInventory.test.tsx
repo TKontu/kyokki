@@ -530,12 +530,12 @@ describe('useUnconsumeInventoryItem (V4: a grey tile tapped back)', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     })
-    queryClient.setQueryData(inventoryKeys.list({ consumed_since: 'x' }), [USED_UP])
+    queryClient.setQueryData(inventoryKeys.list({ consumedWithinMs: 1 }), [USED_UP])
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     )
     const cached = () =>
-      queryClient.getQueryData<InventoryItem[]>(inventoryKeys.list({ consumed_since: 'x' }))?.[0]
+      queryClient.getQueryData<InventoryItem[]>(inventoryKeys.list({ consumedWithinMs: 1 }))?.[0]
     return { wrapper, cached }
   }
 
