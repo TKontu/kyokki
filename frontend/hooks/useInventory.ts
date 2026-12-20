@@ -21,23 +21,39 @@ import type {
 /** Short enough that a mount or a regained focus shows fresh stock rather than the cache. */
 const INVENTORY_STALE_MS = 10_000
 
+function toListParams(query?: InventoryListQuery): InventoryListParams | undefined {
+  if (query?.consumedWithinMs === undefined) return query
+  const { consumedWithinMs, ...params } = query
+  return { ...params, consumed_since: new Date(Date.now() - consumedWithinMs).toISOString() }
+}
+
 // Query keys factory
 export const inventoryKeys = {
   all: ['inventory'] as const,
   lists: () => [...inventoryKeys.all, 'list'] as const,
-  list: (params?: InventoryListParams) => [...inventoryKeys.lists(), params] as const,
+  list: (query?: InventoryListQuery) => [...inventoryKeys.lists(), query] as const,
   details: () => [...inventoryKeys.all, 'detail'] as const,
   detail: (id: string) => [...inventoryKeys.details(), id] as const,
 }
 
+/** The list's filters, with "used up lately" as a length of time rather than a moment. */
+export interface InventoryListQuery extends Omit<InventoryListParams, 'consumed_since'> {
+  /** Also what was used up this long ago or less (an area's grey tiles, V4). */
+  consumedWithinMs?: number
+}
+
 /**
  * Query: List inventory items
+ *
+ * `consumedWithinMs` becomes the API's `consumed_since` each time the list is read (LU2), so the
+ * window moves on with every poll under one query key: the items on screen stay put meanwhile,
+ * and an optimistic tap always writes to the list being shown.
  */
-export function useInventoryList(params?: InventoryListParams) {
+export function useInventoryList(query?: InventoryListQuery) {
   const refetchInterval = useListPollInterval()
   return useQuery({
-    queryKey: inventoryKeys.list(params),
-    queryFn: () => inventoryAPI.list(params),
+    queryKey: inventoryKeys.list(query),
+    queryFn: () => inventoryAPI.list(toListParams(query)),
     refetchInterval,
     staleTime: INVENTORY_STALE_MS,
   })

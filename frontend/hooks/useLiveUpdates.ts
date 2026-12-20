@@ -39,6 +39,8 @@ import { receiptKeys } from '@/hooks/useReceipts'
 import { productKeys } from '@/hooks/useProducts'
 import { consumptionLogKeys } from '@/hooks/useConsumptionLog'
 import { shoppingKeys } from '@/hooks/useShopping'
+import { categoryKeys } from '@/hooks/useCategories'
+import { iconLibraryKeys } from '@/hooks/useIconLibrary'
 import {
   EVENTS_PATH,
   heartbeatIsLive,
@@ -60,7 +62,12 @@ const STALE_CHECK_INTERVAL_MS = 5_000
 /** Connection attempts in a row with no successful open before `'failing'` (F8). */
 const FAILURE_THRESHOLD = 5
 
-/** The smallest set of query keys a message type implies. */
+/** Product changes that leave every stock row as it was: a new product has no stock yet, a
+ *  product in stock cannot be deleted, and an icon mark only says which icons are good (LU2). */
+const NO_STOCK_CHANGE: readonly unknown[] = ['created', 'deleted', 'icon_marked', 'icon_unmarked']
+
+/** The smallest set of query keys a message type implies; none for a type this build does not
+ *  know, as a newer server may send. */
 function keysForMessage(message: LiveMessage): QueryKey[] {
   switch (message.type) {
     case 'inventory_update':
@@ -76,8 +83,20 @@ function keysForMessage(message: LiveMessage): QueryKey[] {
       }
       return keys
     }
-    case 'product_update':
-      return [productKeys.all, inventoryKeys.lists()]
+    case 'product_update': {
+      const keys: QueryKey[] = [productKeys.all]
+      const { action } = message.data
+      // A rename, a redrawn icon or a delete changes the list of marked icons as well
+      if (action !== 'created') keys.push(iconLibraryKeys.all)
+      if (!NO_STOCK_CHANGE.includes(action)) keys.push(inventoryKeys.lists())
+      return keys
+    }
+    case 'category_update':
+      // Only an existing category is on any stock row or in the waste list, and one that a
+      // product uses cannot be deleted
+      return message.data.action === 'updated'
+        ? [categoryKeys.all, inventoryKeys.lists(), consumptionLogKeys.wastes()]
+        : [categoryKeys.all]
     case 'scanner_action': {
       const keys: QueryKey[] = []
       if (message.data.mode === 'add' || message.data.mode === 'consume') {

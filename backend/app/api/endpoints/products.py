@@ -236,6 +236,9 @@ async def create_product(
         created = await crud_product.create_product(db, product)
     product_icons.schedule_icons(background_tasks, [UUID(str(created.id))])
     display_names.schedule_display_names(background_tasks, [UUID(str(created.id))])
+    await broadcast_product_update(
+        UUID(str(created.id)), action="created", product_name=product.canonical_name
+    )
     return created
 
 
@@ -610,6 +613,7 @@ async def delete_product(product_id: UUID, db: AsyncSession = Depends(get_db)) -
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Product with ID '{product_id}' not found",
         )
+    await broadcast_product_update(product_id, action="deleted")
 
 
 def _name_entry(row: Any) -> ProductNameEntry:
@@ -883,6 +887,9 @@ async def enrich_product(
     try:
         enriched_data = await enrich_product_from_off(barcode)
 
+        existing = await crud_product.get_product_by_barcode(db, barcode)
+        # Read now: the update below changes this same row object
+        updated_at = existing.updated_at if existing else None
         async with handle_integrity_errors():
             product, created = await crud_product.enrich_product_from_off_data(
                 db, enriched_data
@@ -891,6 +898,15 @@ async def enrich_product(
         response_data = ProductMasterResponse.model_validate(
             product, from_attributes=True
         ).model_dump(mode="json")
+
+        # `updated_at` moves only when the row was written: the same answer from Open Food
+        # Facts again changes nothing
+        if created or (existing and product.updated_at != updated_at):
+            await broadcast_product_update(
+                UUID(str(product.id)),
+                action="created" if created else "updated",
+                product_name=str(product.canonical_name),
+            )
 
         if created:
             # A new product gets its icon drawn (Q18), after the response has gone.

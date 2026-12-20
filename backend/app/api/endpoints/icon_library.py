@@ -30,6 +30,7 @@ from app.crud import product_master as crud_product
 from app.db.session import get_db
 from app.models.product_master import ProductMaster
 from app.services import icon_library
+from app.services.broadcast_helpers import broadcast_product_update
 
 router = APIRouter()
 
@@ -105,6 +106,9 @@ async def mark_icon(
         raise AgentError("conflict", str(exc)) from exc
     if product is None:
         raise AgentError("not_found", f"Product with ID '{product_id}' not found")
+    await broadcast_product_update(
+        product_id, action="icon_marked", product_name=str(product.canonical_name)
+    )
     return _entry(product)
 
 
@@ -118,9 +122,15 @@ async def unmark_icon(
         - 404: curation is disabled on this server, or no such product.
     """
     _require_curation_enabled()
+    existing = await crud_product.get_product(db, product_id)
+    was_marked = existing is not None and existing.icon_canonical_at is not None
     product = await icon_library.unmark_canonical(db, product_id)
     if product is None:
         raise AgentError("not_found", f"Product with ID '{product_id}' not found")
+    if was_marked:
+        await broadcast_product_update(
+            product_id, action="icon_unmarked", product_name=str(product.canonical_name)
+        )
     return _entry(product)
 
 

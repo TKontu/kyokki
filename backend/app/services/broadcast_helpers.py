@@ -53,16 +53,20 @@ def _serialize_value(value: Any) -> Any:
 
 def _build_message(
     message_type: Literal[
-        "receipt_status", "inventory_update", "shopping_list_update", "product_update"
+        "receipt_status",
+        "inventory_update",
+        "shopping_list_update",
+        "product_update",
+        "category_update",
     ],
-    entity_id: UUID,
+    entity_id: UUID | str,
     data: dict[str, Any],
 ) -> dict[str, Any]:
     """Build standardized message structure.
 
     Args:
-        message_type: Type of message (receipt_status, inventory_update, shopping_list_update).
-        entity_id: UUID of the entity (receipt, inventory item, or shopping list item).
+        message_type: Type of message. A page that does not know a type ignores it.
+        entity_id: Id of the entity: a UUID, or a category's own text id.
         data: Type-specific payload data.
 
     Returns:
@@ -246,13 +250,22 @@ async def broadcast_shopping_list_update(
 
 async def broadcast_product_update(
     product_id: UUID,
-    action: Literal["updated", "name_forgotten", "alias_forgotten", "icon_updated"],
+    action: Literal[
+        "created",
+        "updated",
+        "deleted",
+        "name_forgotten",
+        "alias_forgotten",
+        "icon_updated",
+        "icon_marked",
+        "icon_unmarked",
+    ],
     product_name: str | None = None,
 ) -> None:
     """Broadcast a change to a product or the names that resolve to it (H52).
 
-    Nothing on the iPad listens for it yet; it keeps the rule that every mutating
-    endpoint broadcasts, so a second screen can refresh when one lands.
+    The iPad picks what to refresh from ``action`` (``frontend/hooks/useLiveUpdates.ts``):
+    products always, stock and icon marks only where the action can change them (LU2).
     """
     message = _build_message(
         message_type="product_update",
@@ -262,5 +275,23 @@ async def broadcast_product_update(
             "action": action,
             "product_name": product_name,
         },
+    )
+    await publish_message(message)
+
+
+async def broadcast_category_update(
+    category_id: str,
+    action: Literal["created", "updated", "deleted"],
+) -> None:
+    """Broadcast a change to a category (LU2): its name and icon are on every stock row.
+
+    Args:
+        category_id: The category's id, e.g. "dairy".
+        action: Type of action performed.
+    """
+    message = _build_message(
+        message_type="category_update",
+        entity_id=category_id,
+        data={"category_id": category_id, "action": action},
     )
     await publish_message(message)

@@ -16,12 +16,14 @@ async def websocket_endpoint(websocket: WebSocket):
     Clients connect to this endpoint to receive:
     - Receipt processing status updates
     - Inventory item changes (create, update, consume, delete)
+    - Shopping list, product, category and scanner changes
 
     Message format:
     {
-        "type": "receipt_status" | "inventory_update",
+        "type": "receipt_status" | "inventory_update" | "shopping_list_update"
+            | "product_update" | "category_update" | "scanner_action",
         "timestamp": "ISO-8601 timestamp",
-        "entity_id": "UUID of entity",
+        "entity_id": "UUID of entity, or a category's id",
         "data": { ... type-specific payload ... }
     }
     """

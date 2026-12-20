@@ -574,9 +574,9 @@ All messages follow a standardized JSON structure:
 
 ```json
 {
-  "type": "receipt_status" | "inventory_update",
+  "type": "receipt_status" | "inventory_update" | "shopping_list_update" | "product_update" | "category_update" | "scanner_action",
   "timestamp": "2026-01-06T12:34:56.789Z",
-  "entity_id": "uuid-of-entity",
+  "entity_id": "uuid-of-entity, or a category's id",
   "data": {
     // Type-specific payload
   }

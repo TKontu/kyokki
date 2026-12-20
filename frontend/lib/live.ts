@@ -81,6 +81,7 @@ export function heartbeatIsLive(raw: string): boolean {
 export type LiveStatus = 'connected' | 'disconnected' | 'failing'
 
 let liveStatus: LiveStatus = 'disconnected'
+let liveLostAt: number | null = null
 const listeners = new Set<() => void>()
 
 /** The stream's current status. Starts (and falls back to) `'disconnected'`, which is what
@@ -89,9 +90,16 @@ export function getLiveStatus(): LiveStatus {
   return liveStatus
 }
 
+/** When the stream last stopped carrying updates, or null if it never has. The lists go back to
+ *  the faster poll at that moment, so `useBackendStatus.ts` counts its patience from here. */
+export function getLiveLostAt(): number | null {
+  return liveLostAt
+}
+
 /** Only `useLiveUpdates.ts` calls this. */
 export function setLiveStatus(status: LiveStatus): void {
   if (status === liveStatus) return
+  if (liveStatus === 'connected') liveLostAt = Date.now()
   liveStatus = status
   listeners.forEach((listener) => listener())
 }
@@ -104,4 +112,5 @@ export function subscribeLiveStatus(listener: () => void): () => void {
 /** Test-only: put the module-level status back to its starting point between tests. */
 export function resetLiveStatusForTests(): void {
   liveStatus = 'disconnected'
+  liveLostAt = null
 }

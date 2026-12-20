@@ -10,7 +10,6 @@
  */
 
 import Link from 'next/link'
-import { useState } from 'react'
 import { IngredientTile, UndoButton } from '@/components/inventory'
 import { useStockActions } from '@/hooks/useStockActions'
 import { useErrorText } from '@/lib/errorText'
@@ -24,18 +23,13 @@ const BACK =
 /** How long a used-up item stays on offer as a grey tile. */
 const RECENT_MS = 24 * 60 * 60 * 1000
 
-/** A day back from now, to the hour, so the list's query key holds still between renders. */
-function aDayAgo(): string {
-  const hour = 60 * 60 * 1000
-  return new Date(Math.floor((Date.now() - RECENT_MS) / hour) * hour).toISOString()
-}
-
 export default function AreaPage({ params }: { params: { id: string } }) {
   const { t, language } = useT()
   const errorText = useErrorText()
   const area = AREAS.find((candidate) => candidate.id === params.id)
-  const [since] = useState(aDayAgo)
-  const { list, items, toggleItem, openMore, sheets } = useStockActions({ consumed_since: since })
+  const { list, items, toggleItem, openMore, sheets } = useStockActions({
+    consumedWithinMs: RECENT_MS,
+  })
   const { isLoading, isError, error } = list
 
   if (!area) {
