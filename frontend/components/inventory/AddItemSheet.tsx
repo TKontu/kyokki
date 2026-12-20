@@ -126,7 +126,8 @@ export function AddItemSheet({
     setCategoryId(category.id)
     // The category's shelf is a default to show, not an answer to send: the server derives the
     // same one, and would derive a better one if the name resolves to an existing product.
-    setLocation(locationFor(category.default_storage))
+    // It never replaces a location the cook already chose.
+    if (!locationChosen) setLocation(locationFor(category.default_storage))
     if (!expiryTouched) {
       setExpiry(defaultExpiry(category.default_shelf_life_days))
     }

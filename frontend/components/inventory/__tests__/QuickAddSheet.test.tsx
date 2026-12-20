@@ -354,6 +354,23 @@ describe('QuickAddSheet', () => {
     expect(await screen.findByText('Added · Peas')).toBeInTheDocument()
   })
 
+  it('keeps a location the cook chose before the category', async () => {
+    const bodies = mockApi({ products: [] })
+    renderSheet()
+
+    search('Soup')
+    fireEvent.click(await screen.findByRole('button', { name: 'Create new: Soup' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Freezer' }))
+    fireEvent.click(await screen.findByRole('radio', { name: /dairy/i }))
+
+    // The category's shelf is only a default: it does not replace an answer already given
+    expect(screen.getByRole('radio', { name: 'Freezer' })).toBeChecked()
+    fireEvent.click(addButton())
+
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toEqual({ name: 'Soup', category: 'dairy', quantity: 1, location: 'freezer' })
+  })
+
   it('lists categories in their sort order', async () => {
     mockApi({ products: [] })
     renderSheet()

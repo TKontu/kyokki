@@ -8,7 +8,7 @@
  * everything in as shown.
  */
 
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
@@ -42,6 +42,13 @@ import type {
   ExtractedItem,
   Receipt,
 } from '@/types/receipt'
+
+/**
+ * How long Confirm ignores taps after the missed-item sheet closes. The sheet goes at the first
+ * tap and Confirm lies right under its Add button, so the second half of a double tap used to
+ * stock the whole receipt.
+ */
+const TAP_THROUGH_MS = 500
 
 /** An item the read missed altogether, added by hand; confirmed as a free line (Q27, RV3). */
 interface MissedItem {
@@ -297,6 +304,11 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
   const [missed, setMissed] = useState<MissedItem[]>([])
   const [nextMissedKey, setNextMissedKey] = useState(1)
   const [addingMissed, setAddingMissed] = useState(false)
+  const sheetClosedAt = useRef(-Infinity)
+  const closeMissedSheet = () => {
+    sheetClosedAt.current = performance.now()
+    setAddingMissed(false)
+  }
 
   const sortedCategories = useMemo(
     () => [...(categories ?? [])].sort((a, b) => a.sort_order - b.sort_order),
@@ -618,9 +630,9 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
             onAdd={(choice) => {
               setMissed((current) => [...current, { key: nextMissedKey, choice }])
               setNextMissedKey((key) => key + 1)
-              setAddingMissed(false)
+              closeMissedSheet()
             }}
-            onClose={() => setAddingMissed(false)}
+            onClose={closeMissedSheet}
           />
         )}
         {receipt.ocr_raw_text && <ReceiptText text={receipt.ocr_raw_text} />}
@@ -667,7 +679,9 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
           size="lg"
           disabled={confirm.isPending}
           loading={confirm.isPending}
-          onClick={submit}
+          onClick={() => {
+            if (performance.now() - sheetClosedAt.current >= TAP_THROUGH_MS) submit()
+          }}
         >
           {/* Confirming nothing is how an all-household receipt, a duplicate, or a
               read that found no lines gets finished. Without it the receipt stays

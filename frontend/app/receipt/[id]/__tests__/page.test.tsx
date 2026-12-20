@@ -1060,6 +1060,9 @@ describe('ReceiptReviewPage completeness (Q27)', () => {
   })
 })
 
+/** The page ignores its own button for this long after the sheet closes. */
+const TAP_THROUGH_MS = 500
+
 describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
   const openSheet = async () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add a missed item' }))
@@ -1067,6 +1070,11 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
   }
   const addInSheet = () =>
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add' }))
+  /** Press the page's own button as a person does: not in the same instant the sheet closes. */
+  const confirmReceipt = async () => {
+    await act(() => new Promise((resolve) => setTimeout(resolve, TAP_THROUGH_MS)))
+    fireEvent.click(addButton())
+  }
   const handAdded = () => screen.getByRole('list', { name: 'Added by hand' })
 
   async function pickMilk() {
@@ -1123,7 +1131,7 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
     // Only on the list: nothing has gone to the server yet
     expect(posts).toEqual([])
 
-    fireEvent.click(addButton())
+    await confirmReceipt()
     await waitFor(() => expect(confirms).toHaveLength(1))
     expect(confirms[0]).toEqual({
       non_food_indexes: [],
@@ -1135,6 +1143,26 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
     expect(posts).toHaveLength(1)
   })
 
+  it.each([
+    ['Add', () => addInSheet()],
+    ['the backdrop', () => fireEvent.click(screen.getByTestId('bottom-sheet-backdrop'))],
+  ])('a double tap on %s does not confirm the receipt behind the sheet', async (_, tap) => {
+    const posts = recordPosts()
+    const confirms = mockApi(receipt())
+    renderPage()
+    await pickMilk()
+
+    // The sheet goes at the first tap, so the second lands on the button that was under it
+    tap()
+    fireEvent.click(addButton())
+    await act(() => new Promise((resolve) => setTimeout(resolve, TAP_THROUGH_MS / 2)))
+    expect(addButton()).toBeEnabled()
+    expect(posts).toEqual([])
+
+    await confirmReceipt()
+    await waitFor(() => expect(confirms).toHaveLength(1))
+  })
+
   it('sends a new product by name and category, as one piece', async () => {
     const posts = recordPosts()
     const confirms = mockApi(receipt())
@@ -1144,7 +1172,7 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
 
     expect(within(handAdded()).getByText('Cream')).toBeInTheDocument()
     expect(posts).toEqual([])
-    fireEvent.click(addButton())
+    await confirmReceipt()
 
     await waitFor(() => expect(confirms).toHaveLength(1))
     expect(sentItems(confirms)[1]).toEqual({
@@ -1189,7 +1217,7 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Freezer' }))
     fireEvent.change(screen.getByLabelText('Expiry'), { target: { value: '2026-05-01' } })
     addInSheet()
-    fireEvent.click(addButton())
+    await confirmReceipt()
 
     await waitFor(() => expect(confirms).toHaveLength(1))
     expect(sentItems(confirms)).toEqual([
@@ -1216,7 +1244,7 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
     await pickMilk()
     expect(screen.getByRole('radio', { name: 'cellar' })).toBeChecked()
     addInSheet()
-    fireEvent.click(addButton())
+    await confirmReceipt()
 
     await waitFor(() => expect(confirms).toHaveLength(1))
     expect(sentItems(confirms)[0]).not.toHaveProperty('location')
@@ -1232,7 +1260,7 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Added by hand' })).not.toBeInTheDocument()
     expect(addButton()).toHaveAccessibleName(/add 1 item$/i)
-    fireEvent.click(addButton())
+    await confirmReceipt()
     await waitFor(() => expect(confirms).toHaveLength(1))
     expect(sentItems(confirms)).toHaveLength(1)
   })
@@ -1247,7 +1275,7 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Cream' }))
 
     expect(screen.queryByText('Cream')).not.toBeInTheDocument()
-    fireEvent.click(addButton())
+    await confirmReceipt()
 
     await waitFor(() => expect(confirms).toHaveLength(1))
     expect(sentItems(confirms)).toHaveLength(2)
@@ -1261,7 +1289,7 @@ describe('ReceiptReviewPage missed items (Q27, RV3)', () => {
     await screen.findByRole('button', { name: /^dismiss receipt$/i })
     await pickMilk()
     addInSheet()
-    fireEvent.click(addButton())
+    await confirmReceipt()
 
     await waitFor(() => expect(confirms).toHaveLength(1))
     expect(sentItems(confirms)).toHaveLength(1)
