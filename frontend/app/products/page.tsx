@@ -230,6 +230,8 @@ function ProposedChanges({
   return (
     <section
       aria-label={t('products.proposal.label')}
+      // Nothing else holds the proposal: a reload for a new app version waits (`lib/appVersion.ts`)
+      data-unsaved
       className="mb-4 rounded-ui border border-ui-border p-4 dark:border-ui-dark-border"
     >
       <p className="text-sm text-ui-text dark:text-ui-dark-text">

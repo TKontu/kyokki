@@ -210,9 +210,10 @@ Every frontend build carries its own build ID, and `http://<host>:17301/version`
 that is running. A page left open asks every 3 minutes while it is visible, and when it becomes
 visible again. When the server runs another build, the page reloads itself once nobody has
 touched it for 2 minutes, so normally within about 5 minutes of being left alone. It waits while
-a receipt is being reviewed or uploaded (`/receipt/...`, `/scan`), a sheet is open, a text field
-is focused or still holds text (a search, for example), or something is being saved or is offered
-for retry.
+a receipt is being reviewed or uploaded (`/receipt/...`, `/scan`), a sheet is open, proposed
+shelf lives wait for Save or Discard, a text field is focused or still holds text (a search, for
+example), or something is being saved or is offered for retry. A failed action holds the update
+until its red banner is dismissed or the action is retried.
 
 It reloads once per new build. If a page is still old after that, reload it by hand.
 

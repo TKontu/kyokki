@@ -13,6 +13,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { http, HttpResponse } from 'msw'
 import { server, API_URL } from '@/test/msw/server'
 import { ToastProvider } from '@/components/ui/Toast'
+import { isBusy } from '@/lib/appVersion'
 import ProductsPage from '../page'
 import type { CatalogEstimateResponse, ProductMaster } from '@/types/product'
 
@@ -426,6 +427,22 @@ describe('re-estimating the whole catalog (Q19)', () => {
     fireEvent.click(within(proposal).getByRole('button', { name: /Save 1/ }))
 
     await waitFor(() => expect(runs).toEqual(['all:false', 'all:true']))
+  })
+
+  it('holds back a new app version while a proposal waits for an answer (LU1)', async () => {
+    renderPage([product({ shelf_life_source: 'model' })])
+    recordRuns(PROPOSAL)
+    // A client of its own: what counts here is the page, not a request still running
+    const held = () => isBusy(new QueryClient())
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Re-estimate all (keeps yours)' })
+    )
+    const proposal = await screen.findByRole('region', { name: /Proposed shelf lives/ })
+    expect(held()).toBe(true)
+
+    fireEvent.click(within(proposal).getByRole('button', { name: 'Discard' }))
+    expect(held()).toBe(false)
   })
 
   it('the guesses button still asks about guesses only', async () => {

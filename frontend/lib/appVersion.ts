@@ -66,7 +66,8 @@ function holdsText(field: Element): boolean {
 /** Whether a reload now would take something away from someone, however long they paused. */
 export function isBusy(client: QueryClient): boolean {
   if (BUSY_PATH.test(window.location.pathname)) return true
-  if (document.querySelector('[role="dialog"]')) return true
+  // `data-unsaved`: work a page holds outside any sheet or field, waiting for an answer
+  if (document.querySelector('[role="dialog"], [data-unsaved]')) return true
   if (document.activeElement?.matches(TEXT_FIELD)) return true
   if (Array.from(document.querySelectorAll(TEXT_FIELD)).some(holdsText)) return true
   // A paused mutation is 'pending' too: it is waiting for the network to come back
