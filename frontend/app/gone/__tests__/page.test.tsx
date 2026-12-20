@@ -5,7 +5,7 @@
  */
 
 import React from 'react'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { http, HttpResponse } from 'msw'
 import { server, API_URL } from '@/test/msw/server'
@@ -175,6 +175,37 @@ describe('The Gone screen', () => {
     const [params] = asked.list
     expect(params.getAll('action')).toEqual(['discard', 'use_full'])
     expect(params.get('since')).toBe('2026-08-23T12:00:00.000Z')
+  })
+
+  it('asks once, however much the clock moves between renders (LU1)', async () => {
+    // With a real clock every render used to ask from a new moment: a new query, a new render,
+    // and so on without end, and the list never left its loading state for long.
+    const asked = api([MEAT])
+    server.use(
+      http.get(`${API_URL}/consumption-log`, ({ request }) => {
+        asked.list.push(new URL(request.url).searchParams)
+        jest.setSystemTime(Date.now() + 100) // an answer takes a moment
+        return HttpResponse.json([MEAT])
+      })
+    )
+    renderGone()
+    await screen.findByText('Minced Meat')
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+
+    expect(asked.list).toHaveLength(1)
+    expect(screen.getByText('Minced Meat')).toBeInTheDocument()
+  })
+
+  it('moves on with the day while nobody touches it (LU1)', async () => {
+    api([MEAT])
+    renderGone()
+    await screen.findByRole('heading', { name: 'Today' })
+
+    act(() => {
+      jest.advanceTimersByTime(24 * 60 * 60_000)
+    })
+
+    expect(await screen.findByRole('heading', { name: 'Yesterday' })).toBeInTheDocument()
   })
 
   it('looks further back when asked, and all the way', async () => {

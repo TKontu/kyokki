@@ -19,6 +19,23 @@ from app.models.shopping_list_item import ShoppingListItem
 class TestShoppingListAPI:
     """Test shopping list CRUD operations."""
 
+    async def test_the_list_answers_without_a_trailing_slash(
+        self, client: AsyncClient, test_db: AsyncSession
+    ):
+        """The iPad's requests arrive without one: the Next.js proxy strips it (LU1).
+
+        Answering with a redirect to the slash sent the browser to the API's own
+        internal address, so the Shopping screen never loaded its list.
+        """
+        created = await client.post(
+            "/api/shopping", json={"name": "Bananas", "quantity": "6", "unit": "pcs"}
+        )
+        listed = await client.get("/api/shopping", params={"include_purchased": True})
+
+        assert created.status_code == 201
+        assert listed.status_code == 200
+        assert [item["name"] for item in listed.json()] == ["Bananas"]
+
     async def test_create_shopping_item_free_text(
         self, client: AsyncClient, test_db: AsyncSession
     ):

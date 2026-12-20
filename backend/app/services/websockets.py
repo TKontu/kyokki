@@ -18,8 +18,12 @@ logger = get_logger(__name__)
 SSE_QUEUE_MAXSIZE = 32
 
 
-def _resync_message() -> str:
-    """The event an overflowed SSE client gets instead of the message it missed."""
+def resync_message() -> str:
+    """The event a client gets in place of messages it missed: it refetches everything.
+
+    Sent to an SSE client whose queue overflowed, and by ``redis_listener`` (``app.main``)
+    to every client once its subscription is back after a loss (LU1).
+    """
     return json.dumps(
         {
             "type": "resync",
@@ -42,6 +46,10 @@ class ConnectionManager:
         # without this, a client that stays behind gets a fresh resync - and a fresh
         # WARNING log - on every single publish, rather than one per overflow episode.
         self._sse_resync_pending: dict[asyncio.Queue[str], bool] = {}
+        # Whether this worker's Redis subscription is up (LU1). While it is not, nothing
+        # published reaches these clients; ``redis_listener`` (``app.main``) is the only
+        # writer, and ``GET /api/events`` tells its clients so.
+        self.live = False
 
     def subscribe_sse(self) -> "asyncio.Queue[str]":
         """Register a new SSE client and return its message queue.
@@ -91,7 +99,7 @@ class ConnectionManager:
                 with contextlib.suppress(asyncio.QueueEmpty):
                     queue.get_nowait()
                 with contextlib.suppress(asyncio.QueueFull):
-                    queue.put_nowait(_resync_message())
+                    queue.put_nowait(resync_message())
                 self._sse_resync_pending[queue] = True
                 logger.warning(
                     "sse_client_overflow",

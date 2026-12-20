@@ -6,8 +6,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
-  INVENTORY_POLL_MS,
-  INVENTORY_LIVE_POLL_MS,
   inventoryKeys,
   useInventoryList,
   useInventoryItem,
@@ -17,7 +15,12 @@ import {
   useDeleteInventoryItem,
   useUnconsumeInventoryItem,
 } from '../useInventory'
-import { setLiveStatus, resetLiveStatusForTests } from '@/lib/live'
+import {
+  FALLBACK_POLL_MS as INVENTORY_POLL_MS,
+  LIVE_POLL_MS as INVENTORY_LIVE_POLL_MS,
+  setLiveStatus,
+  resetLiveStatusForTests,
+} from '@/lib/live'
 import type { InventoryItem, InventoryItemCreate } from '@/types/inventory'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'

@@ -19,10 +19,14 @@ import {
   useUnconsumeInventoryItem,
 } from '@/hooks/useInventory'
 import { useToast } from '@/hooks/useToast'
+import { useToday } from '@/hooks/useToday'
 import { isAPIError } from '@/lib/api/errors'
 import type { InventoryItem, InventoryListParams } from '@/types/inventory'
 
 export function useStockActions(params?: InventoryListParams) {
+  // Both stock screens, and these sheets, colour and sort by how many days are left: rendered
+  // again when the day turns, with the stock itself unchanged (LU1).
+  useToday()
   // Same query key as the screen's own list, so this shares its cache instead of refetching.
   const list = useInventoryList(params)
   const items = list.data

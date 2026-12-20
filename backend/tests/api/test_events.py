@@ -41,10 +41,16 @@ def _queue_contents(queue: "asyncio.Queue[str]") -> list[dict]:
 
 @pytest.fixture(autouse=True)
 def _clear_sse_subscribers():
-    """Isolate tests: the endpoint uses the process-wide singleton ``manager``."""
+    """Isolate tests: the endpoint uses the process-wide singleton ``manager``.
+
+    No ``redis_listener`` runs here, so the subscription it would hold is stood in for;
+    ``TestEventStreamLiveness`` takes it away again.
+    """
     manager._sse_subscribers.clear()
+    manager.live = True
     yield
     manager._sse_subscribers.clear()
+    manager.live = False
 
 
 class _FakeRequest:
@@ -162,6 +168,61 @@ class TestEventStreamDelivery:
         # `addEventListener('ping', ...)` can actually see.
         assert line == HEARTBEAT_EVENT
         assert line.startswith("event: ping\n")
+
+        request.force_disconnected = True
+        await _drain_to_stop(gen)
+
+
+class TestEventStreamLiveness:
+    """LU1: the heartbeat says whether this worker's Redis subscription is up."""
+
+    async def _next_ping(self, gen) -> dict:
+        line = await asyncio.wait_for(gen.__anext__(), timeout=2)
+        # Still the one event name a page from before LU1 listens for
+        assert line.startswith("event: ping\ndata: ")
+        return json.loads(line.split("data: ", 1)[1])
+
+    async def test_a_change_is_told_at_once_not_at_the_next_heartbeat(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(events_module, "DISCONNECT_POLL_SECONDS", 0.02)
+        request = _FakeRequest()
+        gen = _event_stream(request)
+        waiting = asyncio.create_task(self._next_ping(gen))
+        await asyncio.sleep(0.1)
+        assert not waiting.done()  # healthy and idle: nothing to say before 15 s
+
+        manager.live = False
+        assert await waiting == {"live": False}
+
+        manager.live = True
+        assert await self._next_ping(gen) == {"live": True}
+
+        request.force_disconnected = True
+        await _drain_to_stop(gen)
+
+    async def test_a_client_that_connects_while_it_is_down_is_told_first(self) -> None:
+        manager.live = False
+        request = _FakeRequest()
+        gen = _event_stream(request)
+
+        assert await self._next_ping(gen) == {"live": False}
+
+        request.force_disconnected = True
+        await _drain_to_stop(gen)
+
+    async def test_heartbeats_go_on_while_it_is_down(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """They still keep the Next.js proxy from closing the connection."""
+        monkeypatch.setattr(events_module, "DISCONNECT_POLL_SECONDS", 0.02)
+        monkeypatch.setattr(events_module, "HEARTBEAT_INTERVAL_SECONDS", 0.05)
+        manager.live = False
+        request = _FakeRequest()
+        gen = _event_stream(request)
+
+        for _ in range(3):
+            assert await self._next_ping(gen) == {"live": False}
 
         request.force_disconnected = True
         await _drain_to_stop(gen)

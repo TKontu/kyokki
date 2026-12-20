@@ -12,7 +12,7 @@
  * will be built on it.
  */
 
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import Button from '@/components/ui/Button'
 import { SkeletonCard } from '@/components/ui/Skeleton'
 import {
@@ -23,6 +23,7 @@ import {
 } from '@/hooks/useConsumptionLog'
 import { useUpdateInventoryItem } from '@/hooks/useInventory'
 import { useToast } from '@/hooks/useToast'
+import { useToday } from '@/hooks/useToday'
 import { isAPIError } from '@/lib/api/errors'
 import { categoryName, displayName } from '@/lib/displayName'
 import {
@@ -169,7 +170,11 @@ export default function Gone() {
     WINDOWS.find((each) => each.default)?.days ?? 30
   )
   const [limit, setLimit] = useState(PAGE_SIZE)
-  const since = sinceFor(windowDays)
+  // Held for the day: it is part of every query's key here, so a value that moved with the clock
+  // asked again on every render, without end (LU1). The day turning also renames the groups.
+  const today = useToday()
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `today` is what makes it move on
+  const since = useMemo(() => sinceFor(windowDays), [windowDays, today])
   const toast = useToast()
   const restore = useUpdateInventoryItem()
   const [language] = useLanguage()

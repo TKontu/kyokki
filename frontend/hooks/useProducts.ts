@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { useListPollInterval } from '@/hooks/useListPollInterval'
 import productsAPI, { type EstimateScope } from '@/lib/api/products'
 import type { ProductListParams, ProductMaster, ProductMasterUpdate } from '@/types/product'
 
@@ -42,10 +43,12 @@ export function useProduct(id: string | null) {
 }
 
 export function useProductList(params?: ProductListParams) {
+  const refetchInterval = useListPollInterval()
   return useQuery({
     queryKey: productKeys.list(params),
     queryFn: () => productsAPI.list(params),
     staleTime: 5 * 60_000,
+    refetchInterval,
   })
 }
 
