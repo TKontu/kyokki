@@ -22,28 +22,29 @@ one tap on Confirm, with a tap on a line only to correct it, and no English text
 
 | ID | What | Size | Status |
 | --- | --- | --- | --- |
-| OP1 | Operator: deploy `main`, then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), the fridge scene (Q40-Q42, #206); and send one small receipt photo through Telegram (#208); split items off under an old product name and undo it (#212); confirm a receipt line whose name already exists, and search "maito" (#214); confirm one real receipt on the new review screen and count the taps (#217); open one receipt and Quick Add in Finnish and verify category & product names (#220); reload each device once by hand after this deploy, then leave the iPad untouched overnight and check the home screen shows the right items next morning (#227); after the next frontend deploy, check that the idle iPad loads it without a manual reload (#226); add one item with Quick Add and one missed item on a receipt (#225); run the matching report (command in `items/RV0.md`, updated in #219) and send the totals | - | operator |
+| OP1 | Operator: `main` was deployed on 2026-12-20 about 11:17 UTC, with LU1, RV3 and SL1 but without UI1 and FI2. First reload each device once by hand, if not done since that deploy. Then deploy `main` again without reloading: the idle iPad should load it by itself (#226). Then check on the iPad: sheets do not scroll the page (#200), the item sheet stays usable after a product save (#202), the fridge scene (Q40-Q42, #206); and send one small receipt photo through Telegram (#208); split items off under an old product name and undo it (#212); confirm a receipt line whose name already exists, and search "maito" (#214); confirm one real receipt on the new review screen and count the taps (#217); open one receipt and Quick Add in Finnish and verify category & product names (#220); leave the iPad untouched overnight and check the home screen shows the right items next morning (#227); add one item with Quick Add and one missed item on a receipt (#225); add one fresh food straight to the freezer and check its date is months away (#229); double tap Add for a missed receipt item and check that nothing behind the sheet reacts (#230); in Finnish, switch Wi-Fi off, try to use up an item and read the messages (#231); run the matching report (command in `items/RV0.md`, updated in #219) and send the totals | - | operator |
 | LU1 | An open page keeps itself current: the day change, changes made elsewhere, and a new app version. [`items/LU1.md`](items/LU1.md) | M | merged (#226, #227); not yet seen on the iPad |
-| LU2 | Leftovers of LU1: the Undo button has no fallback refresh; "last updated" can show on an idle area, shopping, history or products page although nothing is wrong; an area page open for days keeps grey tiles; category, icon-mark and product create/delete/enrich changes are not broadcast; with the backend down at midnight an open history page says nothing was thrown away; a failed background poll shows the load error above a product list that is still there | S | ready to detail |
+| LU2 | Leftovers of LU1: a stale Undo button, a false "last updated" line, old grey tiles, missing broadcasts, and two wrong messages when a load fails. [`items/LU2.md`](items/LU2.md) | S | ready |
 | RV1 | Every line gets its best match, a same name joins by itself, and search finds Finnish names. [`items/RV1.md`](items/RV1.md) | M | merged (#214); not yet seen on the homelab |
 | RV2 | Review screen: matches pre-selected, uncertain ones highlighted, one Confirm. [`items/RV2.md`](items/RV2.md) | M | merged (#217); not yet seen on the iPad |
 | RV0 | Measure matching on the real receipts, to tune it after RV1. [`items/RV0.md`](items/RV0.md) | S | merged (#213); not yet seen on the homelab |
 | CL8-S1 | Splitting under one of the source's old names moves that name. [`items/CL8-S1.md`](items/CL8-S1.md) | S | merged (#212); not yet seen on the homelab |
 | FI1 | Category and product names in Finnish on review, add, products and Gone. [`items/FI1.md`](items/FI1.md) | M | merged (#220); not yet seen on the iPad |
 | RV3 | One way to add an item, the same on Quick Add and for a missed receipt line. [`items/RV3.md`](items/RV3.md) | M | merged (#225); not yet seen on the iPad |
-| UI1 | A tap just after a sheet closes reaches nothing behind it: guard it once in `BottomSheet` instead of only on the receipt's Confirm. The guard must outlive the sheet, which unmounts on close. Today a double tap can still hit the household "Show" link (which lets the next Confirm teach those names as non-food) or "Read again with the model" | S | ready |
-| SL1 | Any item added straight to the freezer without a typed date gets the product's fridge shelf life; for a new product its category's (produce: 10 days, not 240) until the model's estimate re-dates it. `sealed_expiry` ignores the location; only a later move to the freezer uses the frozen figure. `AddItemSheet` shows the same fridge date, so fix both | S | ready to detail |
+| UI1 | A tap just after a sheet closes reaches nothing behind it, on every screen. [`items/UI1.md`](items/UI1.md) | S | merged (#230); not yet seen on the iPad |
+| SL1 | An item added straight to the freezer gets a freezer date, and the add sheet shows it. [`items/SL1.md`](items/SL1.md) | S | merged (#229); not yet seen on the iPad |
+| SL2 | Taking an item out of the freezer keeps its freezer date, so food thawed, or put in the freezer by mistake and corrected, can claim months in the fridge. Decide what the date becomes (a thawing clock, or the date it had before), then apply it on the move. Since SL1 a direct add can reach this too | S | ready to detail |
 | RV4 | Tune matching from RV0's numbers (shortlist, selection prompt, catalog hint) | M | after RV0 has run on the homelab |
 | RV5 | The matching report knows the new outcomes: a same-name join, a match left untouched (not a tap), and the cook's own pick | S | merged (#219); not yet seen on the homelab |
-| FI2 | Errors, toasts and status messages in Finnish | M | ready to detail |
-| FI3 | A test that fails on new untranslated text, then one operator wording pass over all open "Wording pass" lists | S | after FI2 |
+| FI2 | Errors, toasts and status messages in Finnish. [`items/FI2.md`](items/FI2.md) | M | merged (#231); not yet seen on the iPad |
+| FI3 | A test that fails on new untranslated text, the English left over from FI2 (listed in [`items/FI2.md`](items/FI2.md)), then one operator wording pass over all open "Wording pass" lists | S | ready to detail |
 
 **What is wrong today**
 - **Matching (RV4).** How often matching misses and how many proposals are wrong is not measured on
-  real receipts yet (RV0/RV5 are merged, waiting on homelab deploy).
-- **Finnish (FI2).** API error messages are shown as sent, in English, in about 20 places.
-  Failed-action labels ("Consume", "Bought"), two stock toasts ("Could not update ...") and the crash
-  screens are hardcoded English.
+  real receipts yet (RV0/RV5 were deployed on 2026-12-20; the report has not been run).
+- **Finnish (FI3).** A few names are still English: in Undo, the item sheet's category, the products page's
+  proposals and the list generator. Nothing yet stops new English text from being added.
+- **Freezer (SL2).** Food taken out of the freezer keeps its freezer date.
 
 **Ruled (operator, 2026-12-14)**, recorded in `PRODUCT_IDENTITY_SPEC.md`, "Rulings (2026-12-14)":
 - **D1:** the system pre-selects its best match for every line and highlights the uncertain ones. The
@@ -3133,6 +3134,12 @@ Scope = the MVP increment plan above, waves 1–6. Nothing from "Post-MVP fronti
 **One add sheet, without amounts (planner, 2026-12-20, RV3)** — Quick Add and a missed receipt item open the same sheet: pick a product or name a new one, then location and expiry. A hand-added receipt item takes the product's usual amount, or one piece, and is stocked only by Confirm.
 
 **An open page reloads itself for a new version, but never over unfinished work (planner, 2026-12-20, LU1)** — Only after 2 idle minutes, with no sheet, focused field, typed text, receipt review, `/scan`, running or failed action, or anything marked `data-unsaved`. A new screen that holds work outside a sheet or field must set that mark.
+
+**The development log is kept current every round (operator, 2026-12-20)** — `kyokki-log` on the review hub, TL;DR entries only. The round's entry is amended when something merges, is seen live or is ruled. Rules and source: `.agent-runs/devlog/HOWTO.md` in the loop checkout (git-ignored).
+
+**A direct add to the freezer counts from the purchase date (planner, 2026-12-20, SL1)** — That is the best known day it went in, and it is what the add sheet shows. A later move into the freezer still counts from the day of the move. A product that lives in the freezer keeps its ordinary shelf life.
+
+**Errors get a code beside the text, not instead of it (planner, 2026-12-20, FI2)** — The API's English `detail` is unchanged, because the CLI and the bot read it. A code in the `X-Kyokki-Error-Code` header selects the Finnish text in the app; without a known code the screen shows its own Finnish fallback, never the server's English.
 
 **Small images are enlarged before OCR** — an image whose shorter side is below
 `MINERU_UPSCALE_BELOW_WIDTH` (1000 px) is enlarged 1.25-3x before MinerU and before the vision
