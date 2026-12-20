@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.errors import ErrorCode, coded_error
 from app.api.exceptions import handle_integrity_errors, reference_conflict_detail
 from app.crud import category as crud_category
 from app.db.session import get_db
@@ -65,9 +66,10 @@ async def delete_category(category_id: str, db: AsyncSession = Depends(get_db)) 
     """Delete a category, unless products still use it."""
     references = await crud_category.references_to_category(db, category_id)
     if references:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=reference_conflict_detail(references),
+        raise coded_error(
+            status.HTTP_409_CONFLICT,
+            reference_conflict_detail(references),
+            ErrorCode.STILL_IN_USE,
         )
 
     async with handle_integrity_errors():

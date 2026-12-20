@@ -31,9 +31,9 @@ import {
   useReprocessReceipt,
 } from '@/hooks/useReceipts'
 import { useToast } from '@/hooks/useToast'
-import { isAPIError } from '@/lib/api/errors'
 import { toISODate } from '@/lib/dates'
 import { categoryName, displayName } from '@/lib/displayName'
+import { useErrorText } from '@/lib/errorText'
 import { useT } from '@/lib/i18n'
 import { isStale, readMethod, receiptDate, storeName } from '@/lib/receipts'
 import { LOCATION_OPTIONS } from '@/lib/stock'
@@ -268,6 +268,7 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
   const router = useRouter()
   const toast = useToast()
   const { t, language } = useT()
+  const errorText = useErrorText()
   const queryClient = useQueryClient()
   const { data: receipt, isLoading, isError } = useReceipt(params.id)
   const { data: categories } = useCategories()
@@ -368,7 +369,8 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
         </p>
         {receipt.error && (
           <p className="mb-4 text-sm text-ui-text-secondary dark:text-ui-dark-text-secondary">
-            {receipt.error}
+            {/* The reason is the server's English, and it changes nothing about what to do */}
+            {language === 'en' ? receipt.error : t('receipt.failedHint')}
           </p>
         )}
         <Button
@@ -376,7 +378,7 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
           loading={reprocess.isPending}
           onClick={() =>
             reprocess.mutate(receipt.id, {
-              onError: () => toast.error(t('receipt.reprocessError')),
+              onError: (error) => toast.error(errorText(error, t('receipt.reprocessError'))),
             })
           }
         >
@@ -433,7 +435,7 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
           loading={reprocess.isPending}
           onClick={() =>
             reprocess.mutate(receipt.id, {
-              onError: () => toast.error(t('receipt.reprocessError')),
+              onError: (error) => toast.error(errorText(error, t('receipt.reprocessError'))),
             })
           }
         >
@@ -505,11 +507,8 @@ export default function ReceiptReviewPage({ params }: { params: { id: string } }
           }
           router.push('/')
         },
-        // Keep the review open so nothing edited is lost; 4xx messages are meant for people.
-        onError: (error) => {
-          const clientError = isAPIError(error) && error.status < 500 && error.message
-          toast.error(clientError ? error.message : t('receipt.toast.addError'))
-        },
+        // Keep the review open so nothing edited is lost
+        onError: (error) => toast.error(errorText(error, t('receipt.toast.addError'))),
       }
     )
   }

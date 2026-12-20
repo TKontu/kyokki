@@ -12,8 +12,8 @@ import BottomSheet from '@/components/ui/BottomSheet'
 import Button from '@/components/ui/Button'
 import { useGenerateShoppingList } from '@/hooks/useShopping'
 import { useToast } from '@/hooks/useToast'
-import { isAPIError } from '@/lib/api/errors'
 import { newIdempotencyKey } from '@/lib/api/shopping'
+import { useErrorText } from '@/lib/errorText'
 import { formatDate, formatNumber, useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
 import type { Language } from '@/lib/language'
@@ -26,10 +26,6 @@ import type {
 export interface GenerateSheetProps {
   open: boolean
   onClose: () => void
-}
-
-function errorText(error: unknown, fallback: string): string {
-  return isAPIError(error) && error.status < 500 && error.message ? error.message : fallback
 }
 
 function changeCount(preview: ShoppingGenerateResponse): number {
@@ -89,6 +85,11 @@ function GenerateForm({ onClose }: { onClose: () => void }) {
   const toast = useToast()
   const [language] = useLanguage()
   const { t } = useT()
+  const errorText = useErrorText()
+  // The preview is asked for as the sheet mounts, a moment before the stored language is
+  // read, so its failure is worded when it arrives rather than when it was asked.
+  const checkFailed = useRef<(error: unknown) => string>(() => '')
+  checkFailed.current = (error) => errorText(error, t('shopping.generate.checkError'))
   const [preview, setPreview] = useState<ShoppingGenerateResponse | null>(null)
   const [sources, setSources] = useState<ShoppingGenerateSource[]>(SOURCES)
   // Only the newest preview counts: a slower answer for sources since changed is dropped.
@@ -112,7 +113,7 @@ function GenerateForm({ onClose }: { onClose: () => void }) {
         },
         onError: (error) => {
           if (run !== previewRun.current) return
-          toast.error(errorText(error, t('shopping.generate.checkError')))
+          toast.error(checkFailed.current(error))
           onClose()
         },
       }

@@ -15,14 +15,19 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useQueryClient, type Mutation, type QueryClient } from '@tanstack/react-query'
+import { useT } from '@/lib/i18n'
 
-/** What a mutation calls itself in the banner: `meta: { label: 'Consume' }`. */
+/**
+ * What a mutation calls itself in the banner, as a key in `lib/i18n`:
+ * `meta: { label: 'status.action.consume' }`.
+ */
 export interface ActionMeta extends Record<string, unknown> {
   label?: string
 }
 
 export interface FailedAction {
   id: number
+  /** In the language on screen now, not the one it failed in. */
   label: string
   failedAt: number
   /** Run it again, exactly as it was run the first time. */
@@ -31,7 +36,7 @@ export interface FailedAction {
   dismiss: () => void
 }
 
-const UNNAMED = 'An action'
+const UNNAMED = 'status.action.unnamed'
 
 type AnyMutation = Mutation<unknown, Error, unknown, unknown>
 
@@ -58,6 +63,7 @@ export function offeredFailures(client: QueryClient): AnyMutation[] {
 
 export function useFailedActions(): FailedAction[] {
   const client = useQueryClient()
+  const { t } = useT()
   const [failed, setFailed] = useState<AnyMutation[]>([])
 
   const refresh = useCallback(() => setFailed(offeredFailures(client)), [client])
@@ -69,7 +75,7 @@ export function useFailedActions(): FailedAction[] {
 
   return failed.map((mutation) => ({
     id: mutation.mutationId,
-    label: (mutation.options.meta as ActionMeta | undefined)?.label ?? UNNAMED,
+    label: t((mutation.options.meta as ActionMeta | undefined)?.label ?? UNNAMED),
     failedAt: mutation.state.submittedAt,
     // What `Mutation.continue()` does for a paused mutation, asked for by hand instead. The
     // row clears itself when this lands, because the cache tells us it did.

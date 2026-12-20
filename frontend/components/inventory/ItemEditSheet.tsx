@@ -25,7 +25,7 @@ import { useItemSource } from '@/hooks/useItemSource'
 import { useProductSources } from '@/hooks/useProductSplit'
 import { useProduct } from '@/hooks/useProducts'
 import { useToast } from '@/hooks/useToast'
-import { isAPIError } from '@/lib/api/errors'
+import { useErrorText } from '@/lib/errorText'
 import { displayName } from '@/lib/displayName'
 import { formatDate, useT } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
@@ -43,11 +43,6 @@ export interface ItemEditSheetProps {
   /** The item has left the list the sheet was opened from (used up or deleted elsewhere). */
   gone?: boolean
   onClose: () => void
-}
-
-function errorText(error: unknown, fallback: string): string {
-  // 4xx messages come from the API and are meant for people; server and network failures are not
-  return isAPIError(error) && error.status < 500 && error.message ? error.message : fallback
 }
 
 function ItemEditForm({
@@ -79,6 +74,7 @@ function ItemEditForm({
 
   const [language] = useLanguage()
   const { t } = useT()
+  const errorText = useErrorText()
   const name = displayName(item.product_display_names, item.product_name, language)
 
   // Only what the cook touched and actually changed: what moved underneath is not theirs

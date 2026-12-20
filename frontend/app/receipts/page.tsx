@@ -21,10 +21,12 @@ const PAGE_SIZE = 50
 
 function itemSummary(
   receipt: ReceiptSummary,
-  t: (key: string, params?: Record<string, string | number>) => string
+  t: (key: string, params?: Record<string, string | number>) => string,
+  language: Language
 ): string {
+  // The reason is the server's English; the chip beside it already says it could not be read
   if (receipt.processing_status === 'failed')
-    return receipt.error ?? t('receipts.list.noItemsRead')
+    return (language === 'en' && receipt.error) || t('receipts.list.noItemsRead')
   if (!receipt.items_extracted) return t('receipts.list.noItemsYet')
   return t('receipts.list.itemSummary', {
     count: receipt.items_extracted,
@@ -89,7 +91,7 @@ function ReceiptRow({
             {`${storeName(receipt, language)}, ${receiptDate(receipt, language)}`}
           </span>
           <span className="block truncate text-sm text-ui-text-secondary dark:text-ui-dark-text-secondary">
-            {itemSummary(receipt, t)}
+            {itemSummary(receipt, t, language)}
           </span>
           <ReadMethodNote receipt={receipt} language={language} />
         </span>

@@ -20,14 +20,11 @@ import {
   useShoppingList,
 } from '@/hooks/useShopping'
 import { useToast } from '@/hooks/useToast'
-import { isAPIError } from '@/lib/api/errors'
 import { newIdempotencyKey } from '@/lib/api/shopping'
+import { displayName } from '@/lib/displayName'
+import { useErrorText } from '@/lib/errorText'
 import { useT } from '@/lib/i18n'
 import type { ShoppingListItem } from '@/types/shopping'
-
-function errorText(error: unknown, fallback: string): string {
-  return isAPIError(error) && error.status < 500 && error.message ? error.message : fallback
-}
 
 export default function Shopping() {
   const { data: items, isLoading } = useShoppingList({ include_purchased: true })
@@ -37,12 +34,15 @@ export default function Shopping() {
   const clearBought = useClearPurchasedShoppingItems()
   const toast = useToast()
   const queryClient = useQueryClient()
-  const { t } = useT()
+  const { t, language } = useT()
+  const errorText = useErrorText()
   const [boughtOpen, setBoughtOpen] = useState(false)
   const [generateOpen, setGenerateOpen] = useState(false)
 
   const openGroups = groupOpenItems(items ?? [])
   const bought = boughtItems(items ?? [])
+  const shownName = (item: ShoppingListItem) =>
+    displayName(item.product_display_names, item.name, language)
 
   /**
    * One tick, undo or retry of either is a single user action (F1): `idempotencyKey` is minted
@@ -56,7 +56,7 @@ export default function Shopping() {
       {
         onSuccess: () => {
           if (purchased) {
-            toast.success(t('shopping.boughtToast', { name: item.name }), {
+            toast.success(t('shopping.boughtToast', { name: shownName(item) }), {
               action: {
                 label: t('shopping.undo'),
                 onClick: () => purchaseItem(item, false, newIdempotencyKey()),
@@ -74,7 +74,7 @@ export default function Shopping() {
             })
             queryClient.invalidateQueries({ queryKey: shoppingKeys.all })
           } else {
-            toast.error(errorText(error, t('shopping.updateError', { name: item.name })), {
+            toast.error(errorText(error, t('shopping.updateError', { name: shownName(item) })), {
               action: { label: t('shopping.retry'), onClick: retry },
             })
           }
@@ -94,7 +94,8 @@ export default function Shopping() {
     removeItem.mutate(
       { id: item.id, idempotencyKey },
       {
-        onError: (error) => toast.error(errorText(error, t('shopping.removeError', { name: item.name }))),
+        onError: (error) =>
+          toast.error(errorText(error, t('shopping.removeError', { name: shownName(item) }))),
       }
     )
   }

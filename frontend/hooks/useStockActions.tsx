@@ -20,7 +20,9 @@ import {
 } from '@/hooks/useInventory'
 import { useToast } from '@/hooks/useToast'
 import { useToday } from '@/hooks/useToday'
-import { isAPIError } from '@/lib/api/errors'
+import { displayName } from '@/lib/displayName'
+import { useErrorText } from '@/lib/errorText'
+import { useT } from '@/lib/i18n'
 import type { InventoryItem, InventoryListParams } from '@/types/inventory'
 
 export function useStockActions(params?: InventoryListParams) {
@@ -33,6 +35,8 @@ export function useStockActions(params?: InventoryListParams) {
   const consume = useConsumeInventoryItem()
   const unconsume = useUnconsumeInventoryItem()
   const toast = useToast()
+  const { t, language } = useT()
+  const errorText = useErrorText()
   const [moreId, setMoreId] = useState<string | null>(null)
   // Keep the item being edited even after a delete or "gone" drops it from the list, so the
   // sheet can finish (toast, close) before it unmounts.
@@ -46,16 +50,20 @@ export function useStockActions(params?: InventoryListParams) {
   // The sheet decides what that means for itself: its own delete or "gone" is already closing.
   const editingGone = editing !== null && items !== undefined && liveEditing === undefined
 
+  const shownName = (item: InventoryItem) =>
+    displayName(item.product_display_names, item.product_name, language)
+
   /** `mutateAsync` so every failed tap reports, not only the last of a quick run. */
   const finishItem = (id: string) => {
     const item = items?.find((candidate) => candidate.id === id)
     if (!item) return
     consume
       .mutateAsync({ id, data: { quantity: item.current_quantity } })
-      .catch((error) => {
-        const clientError = isAPIError(error) && error.status < 500 && error.message
-        toast.error(clientError ? error.message : `Could not update ${item.product_name}`)
-      })
+      .catch((error) =>
+        toast.error(
+          errorText(error, t('inventory.consumption.usedUpError', { name: shownName(item) }))
+        )
+      )
   }
 
   /** A used-up (grey) tile comes back; anything else is used up. */
@@ -66,10 +74,13 @@ export function useStockActions(params?: InventoryListParams) {
       finishItem(id)
       return
     }
-    unconsume.mutateAsync(item).catch((error) => {
-      const clientError = isAPIError(error) && error.status < 500 && error.message
-      toast.error(clientError ? error.message : `Could not bring back ${item.product_name}`)
-    })
+    unconsume
+      .mutateAsync(item)
+      .catch((error) =>
+        toast.error(
+          errorText(error, t('inventory.consumption.bringBackError', { name: shownName(item) }))
+        )
+      )
   }
 
   const sheets = (

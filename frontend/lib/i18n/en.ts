@@ -36,6 +36,23 @@ export const en = {
     showingFrom: ' · showing stock from {when}',
     tryAgain: 'Try again',
     lastUpdated: 'Last updated {when}',
+    // What a failed mutation calls itself (`meta.label`, `hooks/useFailedActions.ts`); reads
+    // in front of `failed`
+    action: {
+      unnamed: 'An action',
+      add: 'Add',
+      quickAdd: 'Quick add',
+      save: 'Save',
+      clear: 'Clear',
+      consume: 'Consume',
+      bringBack: 'Bring back',
+      delete: 'Delete',
+      undo: 'Undo',
+      bought: 'Bought',
+      remove: 'Remove',
+      clearBought: 'Clear bought',
+      generate: 'Generate',
+    },
   },
   common: {
     close: 'Close',
@@ -104,6 +121,7 @@ export const en = {
       editItem: 'Edit item',
       usedUpToast: 'Used up · {name}',
       usedUpError: 'Could not update {name}',
+      bringBackError: 'Could not bring back {name}',
     },
     clearExpired: {
       title: { one: 'Clear {count} expired item?', other: 'Clear {count} expired items?' },
@@ -303,6 +321,8 @@ export const en = {
     stillReading: 'Still reading this receipt… it usually takes about a minute.',
     notFound: 'Receipt not found.',
     notRead: 'This receipt could not be read.',
+    // Finnish only: English shows the server's own reason here
+    failedHint: 'Try reading it again. If that does not help, scan the receipt again.',
     readAgain: 'Read again',
     reprocessError: 'Could not queue this receipt',
     confirmedSummary: '{store}, {date}: already added to your stock.',
@@ -705,6 +725,39 @@ export const en = {
       moveThese: 'Move these…',
       moveTheseLabel: 'Move these: {label}',
     },
+  },
+  // Why the server refused something (FI2), by its `ErrorCode` (backend/app/api/errors.py) or
+  // a `detail.code` a screen can meet. Finnish shows these; English shows the server's own
+  // message, which says the same and can be more exact. A code with no text here falls back
+  // to the caller's own (`lib/errorText.ts`).
+  errors: {
+    not_found: 'This is no longer here. It may have been removed on another device.',
+    insufficient_stock: 'There is less of this left than the screen showed. Check it and try again.',
+    already_exists: 'There is already one like this. Use that one, or pick another name.',
+    still_in_use: 'This cannot be deleted while something still uses it.',
+    item_discarded: 'This was thrown away. Put it back first, on the Gone page.',
+    undo_stale: 'Something newer has happened since, so nothing was undone.',
+    product_not_found: 'The chosen product no longer exists. Pick another one.',
+    category_required: 'A new product needs a category. Pick one.',
+    name_too_long: 'The name is too long. Make it shorter.',
+    icon_generation_off: 'Icon generation is not configured on this server. Pick an emoji instead.',
+    emoji_already_shown: 'This product shows an emoji. Choose "No emoji" first.',
+    emoji_not_proposed: 'There is no emoji waiting to be confirmed any more.',
+    unsupported_file_type: 'This file type cannot be read. Use a PDF or a picture.',
+    file_too_large: 'The file is too large. Use a smaller picture or PDF.',
+    receipt_duplicate: 'This receipt is already here. Find it in the receipt list.',
+    receipt_being_read: 'This receipt is already waiting or being read. Give it a moment.',
+    receipt_already_read: 'This receipt has already been read. Open it again to review it.',
+    receipt_already_confirmed: 'This receipt has already been added to your stock.',
+    receipt_not_reviewable:
+      'This receipt cannot be changed now: it is being read again or is already in your stock. ' +
+      'Open it again.',
+    receipt_changed: 'The receipt has changed since you opened it. Open it again.',
+    hint_too_long: 'The hint is too long. Make it shorter.',
+    model_unavailable: 'The AI model cannot be reached right now. Try again in a moment.',
+    model_timeout: 'The AI model did not answer in time. Try again.',
+    model_answer_unusable: 'The AI model gave no usable answer. Try again, perhaps with a hint.',
+    auth: 'The server did not accept this device. Check the server settings.',
   },
   categories: {
     meat: 'Meat & Poultry',

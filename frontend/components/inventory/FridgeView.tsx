@@ -13,6 +13,7 @@
 import React from 'react'
 import { CieloFridge } from '@/components/fridge/CieloFridge'
 import { useInventoryList } from '@/hooks/useInventory'
+import { useErrorText } from '@/lib/errorText'
 import { buildFridgeView } from '@/lib/fridge'
 import { useT } from '@/lib/i18n'
 import type { InventoryItem } from '@/types/inventory'
@@ -28,6 +29,7 @@ export interface FridgeViewProps {
 export function FridgeView({ onConsume, onMore, onClearExpired }: FridgeViewProps) {
   const { data: items, isLoading, isError, error } = useInventoryList()
   const { t } = useT()
+  const errorText = useErrorText()
 
   if (isLoading) {
     return (
@@ -48,7 +50,7 @@ export function FridgeView({ onConsume, onMore, onClearExpired }: FridgeViewProp
   if (isError && !items) {
     return (
       <p role="alert" className="py-4 text-sm text-red-600 dark:text-red-400">
-        {error instanceof Error ? error.message : t('inventory.fridgeView.loadError')}
+        {errorText(error, t('inventory.fridgeView.loadError'), 'any')}
       </p>
     )
   }

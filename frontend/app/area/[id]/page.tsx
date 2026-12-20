@@ -13,6 +13,7 @@ import Link from 'next/link'
 import { useState } from 'react'
 import { IngredientTile, UndoButton } from '@/components/inventory'
 import { useStockActions } from '@/hooks/useStockActions'
+import { useErrorText } from '@/lib/errorText'
 import { useT } from '@/lib/i18n'
 import { AREAS, areaLabel, areaTiles } from '@/lib/fridge'
 
@@ -31,6 +32,7 @@ function aDayAgo(): string {
 
 export default function AreaPage({ params }: { params: { id: string } }) {
   const { t, language } = useT()
+  const errorText = useErrorText()
   const area = AREAS.find((candidate) => candidate.id === params.id)
   const [since] = useState(aDayAgo)
   const { list, items, toggleItem, openMore, sheets } = useStockActions({ consumed_since: since })
@@ -73,7 +75,7 @@ export default function AreaPage({ params }: { params: { id: string } }) {
         )}
         {isError && !items && (
           <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-            {error instanceof Error ? error.message : t('inventory.fridgeView.loadError')}
+            {errorText(error, t('inventory.fridgeView.loadError'), 'any')}
           </p>
         )}
         {items && tiles.length === 0 && (

@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
+from app.api.errors import ErrorCode, coded_error
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -89,9 +90,10 @@ async def handle_integrity_errors():
             # pointed at is missing; on a delete the row still has children, and
             # only then does PostgreSQL say "is still referenced".
             if db_detail and "is still referenced from table" in db_detail:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="Cannot delete: something else still refers to this.",
+                raise coded_error(
+                    status.HTTP_409_CONFLICT,
+                    "Cannot delete: something else still refers to this.",
+                    ErrorCode.STILL_IN_USE,
                 ) from e
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -99,9 +101,10 @@ async def handle_integrity_errors():
             ) from e
 
         if sqlstate == UNIQUE_VIOLATION:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Record already exists.",
+            raise coded_error(
+                status.HTTP_409_CONFLICT,
+                "Record already exists.",
+                ErrorCode.ALREADY_EXISTS,
             ) from e
 
         if sqlstate == NOT_NULL_VIOLATION:

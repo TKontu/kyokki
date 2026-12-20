@@ -41,6 +41,10 @@ class UnknownProduct(InvalidProductRequest):
     """
 
 
+class CategoryRequired(InvalidProductRequest):
+    """A new product without a category, or with one that does not exist."""
+
+
 # A sane cap for a key stored on an item; names and printed lines are far shorter.
 JOIN_KEY_MAX_LENGTH = 500
 
@@ -144,7 +148,8 @@ class ProductResolver:
 
         Raises:
             UnknownProduct: unknown ``product_id`` (an ``InvalidProductRequest``).
-            InvalidProductRequest: no name, or a new product without a valid category.
+            CategoryRequired: a new product without a valid category (likewise).
+            InvalidProductRequest: no name.
         """
         if product_id is not None:
             product = await self.db.get(ProductMaster, product_id)
@@ -195,10 +200,10 @@ class ProductResolver:
             )
 
         if not category:
-            raise InvalidProductRequest(f"Category required for new product '{tidy}'")
+            raise CategoryRequired(f"Category required for new product '{tidy}'")
         category_row = await self._category(category)
         if category_row is None:
-            raise InvalidProductRequest(
+            raise CategoryRequired(
                 f"Unknown category '{category}' for new product '{tidy}'"
             )
 

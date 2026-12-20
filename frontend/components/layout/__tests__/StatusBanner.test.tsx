@@ -208,12 +208,12 @@ describe('StatusBanner', () => {
       renderBanner(client)
 
       await act(async () => {
-        await failedAction(client, 'Consume')
+        await failedAction(client, 'status.action.consume')
       })
 
       const alert = await screen.findByRole('alert')
-      expect(alert).toHaveTextContent('Consume epäonnistui')
-      expect(screen.getByRole('button', { name: 'Yritä uudelleen: Consume' })).toBeInTheDocument()
+      expect(alert).toHaveTextContent('Käyttö epäonnistui')
+      expect(screen.getByRole('button', { name: 'Yritä uudelleen: Käyttö' })).toBeInTheDocument()
     })
   })
 })

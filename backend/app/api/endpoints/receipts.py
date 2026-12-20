@@ -18,6 +18,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.errors import ErrorCode, coded_error
 from app.api.exceptions import handle_integrity_errors
 from app.core.logging import get_logger
 from app.crud import receipt as crud_receipt
@@ -40,6 +41,7 @@ from app.services import (
     receipt_line_reanalyse,
     receipt_queue,
 )
+from app.services.generic_products import CategoryRequired, UnknownProduct
 from app.services.receipt_ingest import (
     ReceiptTooLarge,
     UnsupportedReceiptType,
@@ -94,21 +96,22 @@ async def upload_receipt(
             purchase_date=purchase_date,
         )
     except UnsupportedReceiptType as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        raise coded_error(
+            status.HTTP_400_BAD_REQUEST, str(exc), ErrorCode.UNSUPPORTED_FILE_TYPE
         ) from exc
     except ReceiptTooLarge as exc:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(exc)
+        raise coded_error(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, str(exc), ErrorCode.FILE_TOO_LARGE
         ) from exc
 
     if result.duplicate:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
+        raise coded_error(
+            status.HTTP_409_CONFLICT,
+            {
                 "message": "Receipt already uploaded",
                 "receipt_id": str(result.receipt.id),
             },
+            ErrorCode.RECEIPT_DUPLICATE,
         )
 
     return result.receipt
@@ -309,14 +312,16 @@ async def process_receipt(
     await receipt_queue.fail_stale(db)
     receipt = await crud_receipt.get_receipt(db, receipt_id)
     if not receipt:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Receipt '{receipt_id}' not found",
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND,
+            f"Receipt '{receipt_id}' not found",
+            ErrorCode.NOT_FOUND,
         )
     if receipt.processing_status in (ReceiptStatus.QUEUED, ReceiptStatus.PROCESSING):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Receipt is already queued or processing",
+        raise coded_error(
+            status.HTTP_409_CONFLICT,
+            "Receipt is already queued or processing",
+            ErrorCode.RECEIPT_BEING_READ,
         )
     structured: dict[str, Any] = (
         receipt.ocr_structured if isinstance(receipt.ocr_structured, dict) else {}
@@ -333,9 +338,10 @@ async def process_receipt(
         receipt.processing_status in (ReceiptStatus.COMPLETED, ReceiptStatus.CONFIRMED)
         and not rereadable
     ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Receipt was already read",
+        raise coded_error(
+            status.HTTP_409_CONFLICT,
+            "Receipt was already read",
+            ErrorCode.RECEIPT_ALREADY_READ,
         )
 
     try:
@@ -343,10 +349,23 @@ async def process_receipt(
     except receipt_queue.NotEnqueueable as exc:
         # Something changed the row between the read above and the queue write -
         # confirm holds a row lock while it sets `confirmed`.
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        raise coded_error(
+            status.HTTP_409_CONFLICT, str(exc), ErrorCode.RECEIPT_CHANGED
         ) from exc
     return ReceiptResponse.model_validate(receipt)
+
+
+def _invalid_confirm_item(exc: receipt_confirm.InvalidConfirmItem) -> HTTPException:
+    """The 400 for an item confirm could not use, coded by what is wrong with it."""
+    if isinstance(exc, receipt_confirm.UnknownReceiptLine):
+        code = ErrorCode.RECEIPT_CHANGED
+    elif isinstance(exc.__cause__, UnknownProduct):
+        code = ErrorCode.PRODUCT_NOT_FOUND
+    elif isinstance(exc.__cause__, CategoryRequired):
+        code = ErrorCode.CATEGORY_REQUIRED
+    else:
+        return HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return coded_error(status.HTTP_400_BAD_REQUEST, str(exc), code)
 
 
 @router.post("/{receipt_id}/confirm", response_model=ReceiptConfirmResponse)
@@ -377,11 +396,19 @@ async def confirm_receipt(
                 confirm_request.non_food_indexes,
             )
     except receipt_confirm.ReceiptNotFound as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND, str(exc), ErrorCode.NOT_FOUND
+        ) from exc
+    except receipt_confirm.ReceiptAlreadyConfirmed as exc:
+        raise coded_error(
+            status.HTTP_409_CONFLICT, str(exc), ErrorCode.RECEIPT_ALREADY_CONFIRMED
+        ) from exc
     except receipt_confirm.ReceiptNotConfirmable as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        raise coded_error(
+            status.HTTP_409_CONFLICT, str(exc), ErrorCode.RECEIPT_NOT_REVIEWABLE
+        ) from exc
     except receipt_confirm.InvalidConfirmItem as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise _invalid_confirm_item(exc) from exc
 
     # The bought things come off the shopping list (CL2) - `min_stock` decides.
     await min_stock.after_stock_increase(
@@ -425,18 +452,30 @@ async def reanalyse_receipt_line(
         await display_names.attach_receipt_display_names(db, [item])
         return item
     except receipt_line_reanalyse.ReceiptNotFound as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND, str(exc), ErrorCode.NOT_FOUND
+        ) from exc
     except receipt_line_reanalyse.LineNotFound as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise coded_error(
+            status.HTTP_404_NOT_FOUND, str(exc), ErrorCode.RECEIPT_CHANGED
+        ) from exc
     except receipt_line_reanalyse.ReceiptNotReanalysable as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        raise coded_error(
+            status.HTTP_409_CONFLICT, str(exc), ErrorCode.RECEIPT_NOT_REVIEWABLE
+        ) from exc
     except receipt_line_reanalyse.InvalidHint as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise coded_error(
+            status.HTTP_400_BAD_REQUEST, str(exc), ErrorCode.HINT_TOO_LONG
+        ) from exc
     except receipt_line_reanalyse.InvalidModelAnswer as exc:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        raise coded_error(
+            status.HTTP_502_BAD_GATEWAY, str(exc), ErrorCode.MODEL_ANSWER_UNUSABLE
+        ) from exc
     except receipt_line_reanalyse.ReanalyseUnavailable as exc:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        raise coded_error(
+            status.HTTP_503_SERVICE_UNAVAILABLE, str(exc), ErrorCode.MODEL_UNAVAILABLE
         ) from exc
     except receipt_line_reanalyse.ReanalyseTimedOut as exc:
-        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+        raise coded_error(
+            status.HTTP_504_GATEWAY_TIMEOUT, str(exc), ErrorCode.MODEL_TIMEOUT
+        ) from exc
