@@ -408,3 +408,47 @@ def test_the_stale_window_budget_still_follows_four_llm_timeouts(
     assert 4 * settings.LLM_TIMEOUT == 1680
     assert 3 * settings.LLM_TIMEOUT + settings.LLM_ESTIMATE_TIMEOUT == 1560
     assert settings.receipt_stale_minutes == 35
+
+
+def test_the_gpu_queue_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GPUQUEUE_URL", raising=False)
+    settings = _settings(monkeypatch)
+    assert settings.GPUQUEUE_URL == ""
+    assert settings.GPUQUEUE_INTERACTIVE_WAIT == 20
+
+
+def test_empty_gpu_queue_values_use_the_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(
+        monkeypatch,
+        GPUQUEUE_URL="",
+        GPUQUEUE_INTERACTIVE_WAIT="",
+        GPUQUEUE_LOAD_ALLOWANCE="",
+        GPUQUEUE_MINERU_CLAIM="",
+        GPUQUEUE_COMFYUI_CLAIM="",
+    )
+    assert settings.GPUQUEUE_INTERACTIVE_WAIT == 20
+    assert settings.GPUQUEUE_LOAD_ALLOWANCE == 600
+    assert settings.GPUQUEUE_MINERU_CLAIM == "mineru"
+    assert settings.GPUQUEUE_COMFYUI_CLAIM == "comfyui.a2000"
+
+
+@pytest.mark.parametrize(
+    ("url", "stale_minutes", "window"),
+    [
+        ("", "", 35),
+        ("http://broker.test:8800/", "", 45),
+        ("http://broker.test:8800", "60", 70),
+    ],
+)
+def test_the_stale_window_allows_for_one_model_load_under_the_gpu_queue(
+    monkeypatch: pytest.MonkeyPatch, url: str, stale_minutes: str, window: int
+) -> None:
+    for key in ("LLM_TIMEOUT", "LLM_ESTIMATE_TIMEOUT", "MINERU_TIMEOUT"):
+        monkeypatch.delenv(key, raising=False)
+    settings = _settings(
+        monkeypatch, GPUQUEUE_URL=url, RECEIPT_STALE_MINUTES=stale_minutes
+    )
+    assert url.rstrip("/") == settings.GPUQUEUE_URL
+    assert settings.receipt_stale_minutes == window

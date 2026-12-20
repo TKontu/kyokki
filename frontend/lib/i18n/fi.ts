@@ -754,6 +754,8 @@ export const fi: Messages = {
     model_timeout: 'Tekoälymalli ei vastannut ajoissa. Yritä uudelleen.',
     model_answer_unusable:
       'Tekoälymalli ei antanut käyttökelpoista vastausta. Yritä uudelleen, ehkä vihjeen kanssa.',
+    gpu_busy: 'Näytönohjain on varattu. Yritä hetken päästä uudelleen.',
+    gpu_queue_refused: 'Näytönohjaimen jono hylkäsi pyynnön. Tarkista palvelimen asetukset.',
     auth: 'Palvelin ei hyväksynyt tätä laitetta. Tarkista palvelimen asetukset.',
   },
   categories: {

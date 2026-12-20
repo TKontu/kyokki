@@ -45,7 +45,7 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 from scripts.icon_style_trial import THUMBNAIL_SIZES, slug, wait_for_a_clear_hold
 
-from app.services import comfyui
+from app.services import comfyui, gpuqueue
 from app.services.icon_workflow import NEGATIVE_PROMPT, build_icon_workflow
 from app.services.product_icons import icon_subject
 
@@ -411,11 +411,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "render":
         started = time.monotonic()
-        results, meta = asyncio.run(
-            run_renders(
-                args.full_dir, out_dir, args.poll_seconds, args.max_wait_seconds
-            )
-        )
+
+        async def run_leased() -> tuple[list[Result], dict[str, Any]]:
+            # One GPU lease for every render (GQ1), waiting for it as long as it takes
+            with gpuqueue.patient():
+                async with comfyui.gpu_lease(
+                    renders=len(plan()), note="icon style spike"
+                ):
+                    return await run_renders(
+                        args.full_dir, out_dir, args.poll_seconds, args.max_wait_seconds
+                    )
+
+        results, meta = asyncio.run(run_leased())
         meta["total_seconds"] = round(time.monotonic() - started, 1)
         meta["seeds"] = list(SEEDS)
         meta["results"] = [asdict(r) for r in results]

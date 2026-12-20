@@ -29,6 +29,7 @@ from app.core.logging import get_logger
 from app.crud.category import get_categories
 from app.models.receipt import Receipt
 from app.schemas.receipt import ExtractedItem, ReceiptStatus, items_from_structured
+from app.services import gpuqueue
 from app.services.broadcast_helpers import broadcast_receipt_status
 from app.services.llm_extractor import CategoryOption, extract_json_object
 from app.services.llm_http import LLMAuthError, post_chat
@@ -42,6 +43,10 @@ logger = get_logger(__name__)
 # A longer hint is more likely pasted junk than a real answer (also enforced by the
 # schema's own constant; kept here too so this module has no silent dependency on it).
 HINT_MAX_LENGTH = 200
+
+# Booked for both of its model calls: the question itself is shorter than a selection, which
+# took 18-23 s (docs/vLLM_MANUAL_TEST.md)
+REANALYSE_SECONDS = 45
 
 # What the model answers for `c` when a line is not food at all. A copy of
 # `llm_extractor.NON_FOOD`'s value, not an import of it: `llm_extractor.py` is owned by a
@@ -256,6 +261,7 @@ async def reanalyse_line(
         ReanalyseUnavailable: the model gateway could not be reached or answered (503).
         ReanalyseTimedOut: the model did not answer in time (504).
         InvalidModelAnswer: the model's answer was unusable (502); the line is unchanged.
+        gpuqueue.GpuQueueError: no GPU in time, or the claim was refused (503, GQ1).
     """
     if hint is not None and len(hint) > HINT_MAX_LENGTH:
         raise InvalidHint(f"The hint is longer than {HINT_MAX_LENGTH} characters")
@@ -289,8 +295,6 @@ async def reanalyse_line(
     prompt = build_prompt(request, categories)
 
     started = time.monotonic()
-    content = await _ask_model(prompt)
-    generic, category, non_food = parse_answer(content, category_ids)
 
     # Resolution reads alias/name keys and, only for a line none of those settle, asks
     # the model to pick from a shortlist (`ProductResolution._select`) - another call
@@ -300,15 +304,21 @@ async def reanalyse_line(
         or UNKNOWN_CHAIN
     )
     remembered = await known_non_food(db, None)
-    resolvable = ResolvableLine(
-        line_id=str(line_id),
-        printed=request.printed,
-        generic=generic,
-        category=category,
-    )
-    resolutions = await ProductResolution(db).resolve(
-        [resolvable], chain=chain, non_food=remembered
-    )
+    # One GPU lease for both calls (GQ1): the model is unloaded between leases
+    async with gpuqueue.lease(
+        [gpuqueue.model_claim()], est=REANALYSE_SECONDS, note="one receipt line"
+    ):
+        content = await _ask_model(prompt)
+        generic, category, non_food = parse_answer(content, category_ids)
+        resolvable = ResolvableLine(
+            line_id=str(line_id),
+            printed=request.printed,
+            generic=generic,
+            category=category,
+        )
+        resolutions = await ProductResolution(db).resolve(
+            [resolvable], chain=chain, non_food=remembered
+        )
     resolution = resolutions[str(line_id)]
     non_food = non_food or resolution.non_food
 

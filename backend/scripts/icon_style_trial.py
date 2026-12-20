@@ -30,7 +30,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from app.services import comfyui
+from app.services import comfyui, gpuqueue
 from app.services.icon_workflow import (
     DEFAULT_LORA_STRENGTH,
     NEGATIVE_PROMPT,
@@ -454,7 +454,13 @@ def main(argv: list[str] | None = None) -> int:
             results.append(result)
         return results, cold_start
 
-    results, cold_start = asyncio.run(run())
+    async def run_leased() -> tuple[list[RenderResult], float | None]:
+        # One GPU lease for every render (GQ1), waiting for it as long as it takes
+        with gpuqueue.patient():
+            async with comfyui.gpu_lease(renders=len(plan()), note="icon style trial"):
+                return await run()
+
+    results, cold_start = asyncio.run(run_leased())
     markdown = render_markdown(results, args.image_dir.name, cold_start)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(markdown, encoding="utf-8")

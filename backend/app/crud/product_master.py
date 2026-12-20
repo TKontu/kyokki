@@ -823,6 +823,20 @@ async def mark_icon_pending(
     await db.commit()
 
 
+async def touch_pending_icon(db: AsyncSession, product_id: UUID) -> None:
+    """Say that a pending icon's job is alive, so it does not count as stale. Commits."""
+    await db.execute(
+        update(ProductMaster)
+        .where(
+            ProductMaster.id == product_id,
+            ProductMaster.icon_status == IconStatus.PENDING,
+        )
+        .values(updated_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+
+
 async def store_icon(
     db: AsyncSession, product: ProductMaster, image: bytes, seed: int
 ) -> None:

@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.db.session as app_session
 from app.crud import product_master as crud_product
 from app.models.product_master import EmojiMatch, ProductMaster
-from app.services import product_emoji
+from app.services import gpuqueue, product_emoji
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
@@ -116,18 +116,28 @@ async def propose_in_batches(
     than losing the whole `--propose` pass to one failure near the end.
     """
     changes: list[Change] = []
-    for start in range(0, len(misses), batch_size):
-        batch = misses[start : start + batch_size]
-        answers = await product_emoji.propose([str(p.canonical_name) for p in batch])
-        if answers is None:
-            continue
-        batch_changes = [
-            Change(p.id, str(p.canonical_name), p.emoji_match, a.emoji, a.match)
-            for p, a in zip(batch, answers, strict=True)
-        ]
-        changes.extend(batch_changes)
-        if on_batch:
-            await on_batch(batch_changes)
+    starts = range(0, len(misses), batch_size)
+    # One GPU lease for all of them (GQ1): the model is unloaded between leases
+    with gpuqueue.patient():
+        async with gpuqueue.lease(
+            [gpuqueue.model_claim()],
+            est=len(starts) * product_emoji.PROPOSAL_SECONDS,
+            note="emoji backfill",
+        ):
+            for start in starts:
+                batch = misses[start : start + batch_size]
+                answers = await product_emoji.propose(
+                    [str(p.canonical_name) for p in batch]
+                )
+                if answers is None:
+                    continue
+                batch_changes = [
+                    Change(p.id, str(p.canonical_name), p.emoji_match, a.emoji, a.match)
+                    for p, a in zip(batch, answers, strict=True)
+                ]
+                changes.extend(batch_changes)
+                if on_batch:
+                    await on_batch(batch_changes)
     return changes
 
 

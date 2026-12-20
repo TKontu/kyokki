@@ -19,6 +19,7 @@ re-running the 49-line fixture unchanged.
 """
 
 import json
+import math
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.crud.product_master import MovedInventoryItem, get_products
 from app.models.product_master import ProductMaster
+from app.services import gpuqueue
 from app.services.display_names import display_names_by_product
 from app.services.expiry_recompute import recompute_expiry_for_product
 from app.services.llm_extractor import LLMExtractionError, extract_json_object
@@ -50,6 +52,8 @@ logger = get_logger(__name__)
 # How many products go in one request. Names are short, so this is nothing like a
 # receipt read; the cap exists so one large catalog cannot build an unbounded prompt.
 BATCH_SIZE = 25
+# Booked per batch: 31 products took 62-73 s (docs/vLLM_MANUAL_TEST.md)
+BATCH_SECONDS = 75
 
 
 INSTRUCTIONS = """For each product, say how long it keeps unopened, and how long once opened.
@@ -197,21 +201,32 @@ async def _complete(batch: list[EstimateRequest]) -> str:
     return str(content)
 
 
+def estimate_seconds(products: int) -> int:
+    """How long asking about this many products takes, for the GPU booking (GQ1)."""
+    return math.ceil(products / BATCH_SIZE) * BATCH_SECONDS
+
+
 async def estimate_shelf_lives(products: list[EstimateRequest]) -> list[Estimate]:
     """Ask about every product, in batches. Returns only the answers worth keeping.
 
     Raises:
         LLMExtractionError: the gateway could not be reached, or a batch came back
             unusable. Nothing is written by this function either way; the caller decides.
+        gpuqueue.GpuQueueError: no GPU in time, or the claim was refused (GQ1).
     """
     if not products:
         return []
 
     started = time.monotonic()
     estimates: list[Estimate] = []
-    for index in range(0, len(products), BATCH_SIZE):
-        batch = products[index : index + BATCH_SIZE]
-        estimates.extend(parse_estimates(await _complete(batch), batch))
+    async with gpuqueue.lease(
+        [gpuqueue.model_claim()],
+        est=estimate_seconds(len(products)),
+        note="shelf-life estimates",
+    ):
+        for index in range(0, len(products), BATCH_SIZE):
+            batch = products[index : index + BATCH_SIZE]
+            estimates.extend(parse_estimates(await _complete(batch), batch))
 
     logger.info(
         "Catalog shelf lives estimated",

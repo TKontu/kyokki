@@ -10,6 +10,9 @@ and it follows the operator's mandatory protocol:
 5. Sleep at least a second before the next job to the same base URL.
 6. Never more than one job in flight per base URL.
 
+With the GPU queue on (GQ1), every call is made under a lease on ``GPUQUEUE_COMFYUI_CLAIM``: the
+one in force, or one taken here. The hold protocol above stays as it is.
+
 Nothing here talks to ComfyUI while ``COMFYUI_BASE_URL`` is empty (:class:`ComfyUIDisabled`).
 A hard allow-list keeps this client from ever reaching an endpoint the operator did not name.
 Configuration (base URL, the overall budget, the poll interval, the gateway key) always comes
@@ -22,12 +25,14 @@ import asyncio
 import math
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from typing import Any
 
 import httpx
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.services import gpuqueue
 
 logger = get_logger(__name__)
 
@@ -54,6 +59,9 @@ MIN_RETRY_WAIT = 1.0
 # A hard ceiling on consecutive drain retries to /prompt, independent of the job budget: a
 # hold stuck draining for the whole budget must still give up, not retry forever at ~1s apart.
 MAX_DRAIN_RETRIES = 30
+
+# Booked for one render: 22-25 s measured, loading not included (docs/spikes/Q18_icon_styles.md)
+RENDER_SECONDS = 30
 
 Sleep = Callable[[float], Awaitable[None]]
 Clock = Callable[[], float]
@@ -148,6 +156,15 @@ def _job_error_reason(status: dict[str, Any]) -> str | None:
     return None
 
 
+def gpu_lease(
+    *, renders: int = 1, note: str = "product icon"
+) -> AbstractAsyncContextManager[gpuqueue.Lease]:
+    """The lease ComfyUI work runs under; the one in force when there is one."""
+    return gpuqueue.lease(
+        [settings.GPUQUEUE_COMFYUI_CLAIM], est=renders * RENDER_SECONDS, note=note
+    )
+
+
 def _base_url() -> str:
     base_url = settings.COMFYUI_BASE_URL
     if not base_url:
@@ -177,25 +194,27 @@ async def render(
     first). A job ComfyUI itself reports as failed, or one that completes with no images,
     raises :class:`ComfyUIError`. One job at a time runs against any given base URL,
     process-wide, with at least :data:`MIN_JOB_SPACING` seconds after the previous job's
-    ack.
+    ack. With the GPU queue on, the budget starts once the lease is granted;
+    :class:`gpuqueue.GpuQueueError` says that it was not.
     """
     sleep = asyncio.sleep if sleep is None else sleep
     clock = time.monotonic if clock is None else clock
 
     base_url = _base_url()
-    budget = settings.COMFYUI_TIMEOUT
     poll_interval = settings.COMFYUI_POLL_INTERVAL
 
-    owns_client = http_client is None
-    client = http_client or httpx.AsyncClient(base_url=base_url, timeout=budget)
-
-    async with _lock_for(base_url):
-        last_ack = _last_ack.get(base_url)
-        if last_ack is not None:
-            wait = MIN_JOB_SPACING - (clock() - last_ack)
-            if wait > 0:
-                await sleep(wait)
+    async with gpu_lease() as lease, _lock_for(base_url):
+        budget = settings.COMFYUI_TIMEOUT + lease.take_load_seconds(
+            settings.GPUQUEUE_COMFYUI_CLAIM
+        )
+        owns_client = http_client is None
+        client = http_client or httpx.AsyncClient(base_url=base_url, timeout=budget)
         try:
+            last_ack = _last_ack.get(base_url)
+            if last_ack is not None:
+                wait = MIN_JOB_SPACING - (clock() - last_ack)
+                if wait > 0:
+                    await sleep(wait)
             return await _render_locked(
                 client, workflow, budget, poll_interval, sleep, clock, base_url
             )
@@ -402,13 +421,14 @@ async def upload_image(
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(base_url=base_url)
     try:
-        response = await _guarded_request(
-            client,
-            "POST",
-            "/upload/image",
-            files={"image": (name, data)},
-            headers={"Authorization": f"Bearer {settings.LLM_API_KEY}"},
-        )
+        async with gpu_lease():
+            response = await _guarded_request(
+                client,
+                "POST",
+                "/upload/image",
+                files={"image": (name, data)},
+                headers={"Authorization": f"Bearer {settings.LLM_API_KEY}"},
+            )
         _check_auth(response)
         response.raise_for_status()
         result: dict[str, Any] = response.json()
@@ -426,12 +446,13 @@ async def hold_status(
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(base_url=base_url)
     try:
-        response = await _guarded_request(
-            client,
-            "GET",
-            "/comfyui-hold/status",
-            headers={"Authorization": f"Bearer {settings.LLM_API_KEY}"},
-        )
+        async with gpu_lease():
+            response = await _guarded_request(
+                client,
+                "GET",
+                "/comfyui-hold/status",
+                headers={"Authorization": f"Bearer {settings.LLM_API_KEY}"},
+            )
         _check_auth(response)
         response.raise_for_status()
         result: dict[str, Any] = response.json()

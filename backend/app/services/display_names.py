@@ -58,6 +58,7 @@ from app.crud import product_master as crud_product
 from app.crud import store_product_alias as crud_alias
 from app.models.product_display_name import ProductDisplayName
 from app.models.product_master import ProductMaster
+from app.services import gpuqueue
 from app.services.broadcast_helpers import broadcast_product_update
 
 if TYPE_CHECKING:
@@ -348,7 +349,15 @@ async def propose_display_names_for_new_products(product_ids: Sequence[UUID]) ->
     # grows (SUPPORTED_LANGUAGES itself still gates who counts as "pending" above).
     names = [name for _, name, _ in pending]
     aliases = [product_aliases for _, _, product_aliases in pending]
-    proposed = await propose_finnish_names(names, aliases=aliases)
+    try:
+        with gpuqueue.patient():
+            proposed = await propose_finnish_names(names, aliases=aliases)
+    except gpuqueue.GpuQueueError as exc:
+        logger.warning(
+            "No GPU for a display-name proposal",
+            extra={"count": len(names), "error": str(exc)},
+        )
+        return
     if not proposed:
         return
 

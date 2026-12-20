@@ -12,6 +12,7 @@ from .api.errors import ERROR_CODE_HEADER
 from .api.router import api_router
 from .core.config import settings
 from .core.logging import get_logger, setup_logging
+from .services import gpuqueue
 from .services.broadcast_helpers import close_redis_client
 from .services.websockets import manager, resync_message
 
@@ -111,6 +112,8 @@ async def lifespan(app: FastAPI):
     yield
     # Shutdown
     logger.info("Application shutting down...")
+    # Background jobs may hold or wait for a GPU (GQ1); other projects want it back now
+    await gpuqueue.close()
     listener_task.cancel()
     await listener_task
     await close_redis_client()

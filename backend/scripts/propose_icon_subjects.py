@@ -43,9 +43,10 @@ import httpx
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.domain.product_names import normalize_product_name
+from app.services import gpuqueue
 from app.services.icon_briefs import brief_for
 from app.services.llm_extractor import LLMExtractionError, extract_json_object
-from app.services.llm_http import LLMAuthError, post_chat
+from app.services.llm_http import MODEL_CALL_SECONDS, LLMAuthError, post_chat
 
 logger = get_logger(__name__)
 
@@ -186,9 +187,17 @@ async def propose_subjects(names: list[str]) -> dict[str, str]:
     started = time.monotonic()
     requests = [SubjectRequest(id=str(i), name=name) for i, name in enumerate(names, 1)]
     subjects: dict[str, str] = {}
-    for index in range(0, len(requests), BATCH_SIZE):
-        batch = requests[index : index + BATCH_SIZE]
-        subjects.update(parse_subjects(await _complete(batch), batch))
+    starts = range(0, len(requests), BATCH_SIZE)
+    # One GPU lease for all of them (GQ1): the model is unloaded between leases
+    with gpuqueue.patient():
+        async with gpuqueue.lease(
+            [gpuqueue.model_claim()],
+            est=len(starts) * MODEL_CALL_SECONDS,
+            note="icon subjects",
+        ):
+            for index in starts:
+                batch = requests[index : index + BATCH_SIZE]
+                subjects.update(parse_subjects(await _complete(batch), batch))
 
     logger.info(
         "Icon subjects proposed",
@@ -300,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         proposed = asyncio.run(propose_subjects(names))
-    except LLMExtractionError as exc:
+    except (LLMExtractionError, gpuqueue.GpuQueueError) as exc:
         print(f"could not propose subjects: {exc}")
         return 1
 

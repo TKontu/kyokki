@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
+from app.services import gpuqueue
 from app.services.catalog_estimates import (
     EstimateRequest,
     band_for,
@@ -80,12 +81,13 @@ async def measure(products: list[dict[str, Any]]) -> dict[str, Any]:
     logger.addHandler(counter)
     started = time.monotonic()
     try:
-        estimates = await estimate_shelf_lives(
-            [
-                EstimateRequest(id=p["id"], name=p["name"], category=p["category"])
-                for p in products
-            ]
-        )
+        with gpuqueue.patient():  # waits for a GPU as long as it takes (GQ1)
+            estimates = await estimate_shelf_lives(
+                [
+                    EstimateRequest(id=p["id"], name=p["name"], category=p["category"])
+                    for p in products
+                ]
+            )
     finally:
         logger.removeHandler(counter)
     seconds = round(time.monotonic() - started, 1)

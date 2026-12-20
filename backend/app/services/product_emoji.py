@@ -47,6 +47,7 @@ from app.core.logging import get_logger
 from app.crud import product_master as crud_product
 from app.domain.product_names import normalize_product_name
 from app.models.product_master import EmojiMatch, ProductMaster
+from app.services import gpuqueue
 from app.services.broadcast_helpers import broadcast_product_update
 from app.services.llm_http import LLMAuthError
 from app.services.llm_http import post_chat as llm_post_chat
@@ -54,6 +55,9 @@ from app.services.matching_service import normalize_receipt_name
 from app.services.non_food import known_non_food
 
 logger = get_logger(__name__)
+
+# Booked per request: a batch of 20 took 11-23 s (docs/spikes/Q18_exact_emoji.md)
+PROPOSAL_SECONDS = 20
 
 RESOURCES_DIR = Path(__file__).resolve().parent.parent / "resources"
 REFERENCE_FILE = RESOURCES_DIR / "emoji_reference.json"
@@ -465,24 +469,65 @@ async def apply_emoji_for_new_products(product_ids: Sequence[UUID]) -> None:
         try:
             await _apply_one_on_create(product_id)
         except Exception as exc:  # noqa: BLE001 - see above
-            logger.warning(
-                "Applying a new product's emoji failed",
-                extra={"product_id": str(product_id), "error": repr(exc)},
-            )
+            _warn_failed(product_id, exc)
 
 
 async def _apply_one_on_create(product_id: UUID) -> None:
+    missed = await _apply_known(product_id)
+    if missed is not None:
+        await _propose_one(product_id, missed)
+
+
+async def apply_known_emoji(product_ids: Sequence[UUID]) -> list[tuple[UUID, str]]:
+    """Give these products the emoji the tables know. No model call, so no GPU (GQ1).
+
+    Returns the misses, for `propose_missing_emoji`. Never raises.
+    """
+    missed: list[tuple[UUID, str]] = []
+    for product_id in product_ids:
+        try:
+            name = await _apply_known(product_id)
+        except Exception as exc:  # noqa: BLE001 - a background job, see above
+            _warn_failed(product_id, exc)
+            continue
+        if name is not None:
+            missed.append((product_id, name))
+    return missed
+
+
+async def propose_missing_emoji(missed: Sequence[tuple[UUID, str]]) -> None:
+    """Ask the model about each product the tables missed. Never raises."""
+    for product_id, name in missed:
+        try:
+            await _propose_one(product_id, name)
+        except Exception as exc:  # noqa: BLE001 - a background job, see above
+            _warn_failed(product_id, exc)
+
+
+def _warn_failed(product_id: UUID, exc: Exception) -> None:
+    logger.warning(
+        "Applying a new product's emoji failed",
+        extra={"product_id": str(product_id), "error": repr(exc)},
+    )
+
+
+async def _apply_known(product_id: UUID) -> str | None:
+    """Apply a table hit. Returns the product's name when the model must be asked."""
     async with open_session() as db:
         product = await crud_product.get_emoji_subject(db, product_id)
         if product is None:
-            return
+            return None
         name = str(product.canonical_name)
         hit = await apply_on_create(db, product)
-    if hit:
-        await _announce(product_id, name)
-        return
+    if not hit:
+        return name
+    await _announce(product_id, name)
+    return None
 
-    proposed = await propose([name])
+
+async def _propose_one(product_id: UUID, name: str) -> None:
+    with gpuqueue.patient():
+        proposed = await propose([name])
     if not proposed:
         return
     (answer,) = proposed

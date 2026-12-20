@@ -763,6 +763,8 @@ export const en = {
     model_unavailable: 'The AI model cannot be reached right now. Try again in a moment.',
     model_timeout: 'The AI model did not answer in time. Try again.',
     model_answer_unusable: 'The AI model gave no usable answer. Try again, perhaps with a hint.',
+    gpu_busy: 'The GPU is busy. Try again in a while.',
+    gpu_queue_refused: 'The GPU queue refused the request. Check the server settings.',
     auth: 'The server did not accept this device. Check the server settings.',
   },
   categories: {

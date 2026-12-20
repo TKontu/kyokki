@@ -41,7 +41,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.db.session as app_session
 from app.crud import product_master as crud_product
 from app.models.product_master import ProductMaster
+from app.services import gpuqueue
 from app.services.display_names import printed_aliases, propose_finnish_names
+from app.services.product_emoji import PROPOSAL_SECONDS
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
@@ -124,23 +126,32 @@ async def propose_in_batches(
     soon as it answers, so a caller can apply or print them right away.
     """
     changes: list[Change] = []
-    for start in range(0, len(products), batch_size):
-        batch = products[start : start + batch_size]
-        async with sessions() as db:
-            aliases = [await printed_aliases(db, p.id) for p in batch]
-        answers = await propose_finnish_names(
-            [str(p.canonical_name) for p in batch], aliases=aliases
-        )
-        if answers is None:
-            continue
-        batch_changes = [
-            Change(p.id, str(p.canonical_name), name)
-            for p, name in zip(batch, answers, strict=True)
-            if name
-        ]
-        changes.extend(batch_changes)
-        if on_batch:
-            await on_batch(batch_changes)
+    starts = range(0, len(products), batch_size)
+    # One GPU lease for all of them (GQ1): the model is unloaded between leases. A batch is
+    # the same size and shape as an emoji batch, and takes as long.
+    with gpuqueue.patient():
+        async with gpuqueue.lease(
+            [gpuqueue.model_claim()],
+            est=len(starts) * PROPOSAL_SECONDS,
+            note="display-name backfill",
+        ):
+            for start in starts:
+                batch = products[start : start + batch_size]
+                async with sessions() as db:
+                    aliases = [await printed_aliases(db, p.id) for p in batch]
+                answers = await propose_finnish_names(
+                    [str(p.canonical_name) for p in batch], aliases=aliases
+                )
+                if answers is None:
+                    continue
+                batch_changes = [
+                    Change(p.id, str(p.canonical_name), name)
+                    for p, name in zip(batch, answers, strict=True)
+                    if name
+                ]
+                changes.extend(batch_changes)
+                if on_batch:
+                    await on_batch(batch_changes)
     return changes
 
 
