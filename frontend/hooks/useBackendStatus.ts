@@ -31,8 +31,8 @@ export interface BackendStatus {
   unreachable: boolean
   /** When anything last landed, or null if nothing has yet. */
   lastSync: number | null
-  /** When the lists on screen last landed, once that is longer ago than their poll explains;
-   *  null while they are fresh enough, or when nothing on screen polls. */
+  /** When the oldest list on screen last landed, once that is longer ago than its poll explains;
+   *  null while they are all fresh enough, or when nothing on screen polls. */
   staleSince: number | null
 }
 
@@ -58,18 +58,43 @@ function isPolled(query: Query): boolean {
   })
 }
 
-function isTooOld(landedAt: number): boolean {
+/** When a polled query came on screen, and whether its cached copy was old enough to be read
+ *  again at once. */
+interface Opening {
+  at: number
+  asked: boolean
+}
+const openings = new WeakMap<Query, Opening>()
+
+function openingOf(query: Query): Opening {
+  let opening = openings.get(query)
+  if (!opening) {
+    opening = { at: Date.now(), asked: query.isStale() }
+    openings.set(query, opening)
+  }
+  return opening
+}
+
+/**
+ * Opening a page can put an old cached copy on screen, and that alone is no fault. If the page
+ * asked for a new one, that request has the usual 90 s to land before the copy's age counts. If
+ * the copy was fresh enough not to ask, the first poll is a whole interval away, so the wait
+ * counts from the opening. Neither starts again while the query stays on screen.
+ */
+function isTooOld(landedAt: number, opening: Opening): boolean {
   const now = Date.now()
-  if (now - landedAt > STALE_AFTER_LIVE_MS) return true
+  if (opening.asked && now - opening.at <= STALE_AFTER_MS) return false
+  const from = opening.asked ? landedAt : Math.max(landedAt, opening.at)
+  if (now - from > STALE_AFTER_LIVE_MS) return true
   if (getLiveStatus() === 'connected') return false
   // What was fresh enough for the slow poll stays so until the fast one has had its time
-  return now - Math.max(landedAt, getLiveLostAt() ?? 0) > STALE_AFTER_MS
+  return now - Math.max(from, getLiveLostAt() ?? 0) > STALE_AFTER_MS
 }
 
 function read(client: QueryClient): BackendStatus {
   const queries = client.getQueryCache().getAll()
   let lastSync: number | null = null
-  let lastPolled: number | null = null
+  let staleSince: number | null = null
   let unreachable = !onlineManager.isOnline()
 
   for (const query of queries) {
@@ -77,16 +102,18 @@ function read(client: QueryClient): BackendStatus {
     if (status === 'success' && dataUpdatedAt > 0) {
       lastSync = Math.max(lastSync ?? 0, dataUpdatedAt)
     }
-    // Whatever its last poll came to: a list keeps showing what it had when a poll fails
-    if (dataUpdatedAt > 0 && isPolled(query)) {
-      lastPolled = Math.max(lastPolled ?? 0, dataUpdatedAt)
+    if (!isPolled(query)) {
+      openings.delete(query)
+    } else if (dataUpdatedAt > 0 && isTooOld(dataUpdatedAt, openingOf(query))) {
+      // Whatever its last poll came to: a list keeps showing what it had when a poll fails.
+      // The oldest one decides, as another that still lands says nothing about this one.
+      staleSince = Math.min(staleSince ?? dataUpdatedAt, dataUpdatedAt)
     }
     if (status === 'error' && meansOutOfTouch(error)) {
       unreachable = true
     }
   }
 
-  const staleSince = lastPolled !== null && isTooOld(lastPolled) ? lastPolled : null
   return { unreachable, lastSync, staleSince }
 }
 

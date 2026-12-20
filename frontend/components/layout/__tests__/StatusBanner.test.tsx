@@ -236,6 +236,153 @@ describe('StatusBanner', () => {
 
       expect(line()).toHaveTextContent('Last updated 2 minutes ago')
     })
+
+    describe.each([
+      ['up', 6 * MINUTE],
+      ['down', 90 * SECOND],
+    ] as const)('several lists, with the stream %s', (stream, limit) => {
+      beforeEach(() => setLiveStatus(stream === 'up' ? 'connected' : 'disconnected'))
+
+      type Answer = 'lands' | 'hangs' | 'is refused'
+
+      /** A list that polls; `answers` says what becomes of its requests from now on. */
+      function List({ name, answers, staleTime = 0 }: ListProps) {
+        useQuery({
+          queryKey: [name],
+          queryFn: () => {
+            const answer = answers[name]
+            if (answer === 'is refused') throw new APIError(404, 'NOT_FOUND', 'No such list')
+            return answer === 'lands' ? Promise.resolve('ok') : new Promise<string>(() => {})
+          },
+          refetchInterval: useListPollInterval(),
+          staleTime,
+        })
+        return null
+      }
+      interface ListProps {
+        name: string
+        answers: Record<string, Answer>
+        staleTime?: number
+      }
+
+      const page = (client: QueryClient, lists: ListProps[]) => (
+        <QueryClientProvider client={client}>
+          <StatusBanner />
+          {lists.map((list) => (
+            <List key={list.name} {...list} />
+          ))}
+        </QueryClientProvider>
+      )
+
+      it.each(['hangs', 'is refused'] as const)(
+        'goes by the list that %s, not by the one that keeps landing',
+        async (fate) => {
+          const answers: Record<string, Answer> = { stock: 'lands', undo: 'lands' }
+          render(
+            page(newClient(), [
+              { name: 'stock', answers },
+              { name: 'undo', answers },
+            ])
+          )
+          await advance(0)
+          answers.stock = fate
+
+          await advance(limit - 15 * SECOND)
+          expect(line()).not.toBeInTheDocument()
+
+          await advance(30 * SECOND)
+          const minutes = stream === 'up' ? '6 minutes' : '1 minute'
+          expect(line()).toHaveTextContent(`Last updated ${minutes} ago`)
+        }
+      )
+
+      it('shows the age of the oldest when one hangs and another is refused', async () => {
+        const answers: Record<string, Answer> = { stock: 'lands', undo: 'lands' }
+        const client = newClient()
+        render(
+          page(client, [
+            { name: 'stock', answers },
+            { name: 'undo', answers },
+          ])
+        )
+        await advance(0)
+        answers.stock = 'hangs'
+        await advance(MINUTE)
+        // Read once more while the other is already stuck, so it is a minute newer
+        await act(() => client.refetchQueries({ queryKey: ['undo'] }))
+        answers.undo = 'is refused'
+
+        await advance(limit + MINUTE + 15 * SECOND)
+
+        const minutes = stream === 'up' ? '8 minutes' : '3 minutes'
+        expect(line()).toHaveTextContent(`Last updated ${minutes} ago`)
+      })
+
+      /** The cook comes back to a page whose list was last read ten minutes ago. */
+      async function reopen(answer: Answer) {
+        const client = newClient()
+        await landed(client, 'stock', Date.now() - 10 * MINUTE)
+        const answers: Record<string, Answer> = { stock: answer, undo: 'lands' }
+        const { rerender } = render(page(client, []))
+        await advance(5 * SECOND)
+        rerender(
+          page(client, [
+            { name: 'stock', answers },
+            { name: 'undo', answers },
+          ])
+        )
+      }
+
+      it('says nothing about an old cached list while its first request is on the way', async () => {
+        await reopen('hangs')
+        expect(line()).not.toBeInTheDocument()
+
+        await advance(60 * SECOND)
+        expect(line()).not.toBeInTheDocument()
+      })
+
+      it.each(['hangs', 'is refused'] as const)(
+        'says so within about 90 s of opening when the first request %s',
+        async (fate) => {
+          await reopen(fate)
+
+          await advance(75 * SECOND)
+          expect(line()).not.toBeInTheDocument()
+
+          await advance(30 * SECOND)
+          expect(line()).toHaveTextContent('Last updated 11 minutes ago')
+        }
+      )
+
+      it('waits for the first poll when the cached list was fresh enough not to ask', async () => {
+        // The product list: good for five minutes, so a page opened on a copy four minutes old
+        // sends nothing until its first poll
+        const client = newClient()
+        await landed(client, 'products', Date.now() - 4 * MINUTE)
+        const answers: Record<string, Answer> = { products: 'lands' }
+        render(page(client, [{ name: 'products', answers, staleTime: 5 * MINUTE }]))
+
+        for (let elapsed = 0; elapsed < 60 * MINUTE; elapsed += 15 * SECOND) {
+          await advance(15 * SECOND)
+          expect(line()).not.toBeInTheDocument()
+        }
+      })
+    })
+
+    it('is not put off by a stream that keeps dropping', async () => {
+      setLiveStatus('connected')
+      const poll = await openList()
+      poll.answering = false
+
+      for (let elapsed = 0; elapsed < 7 * MINUTE; elapsed += 40 * SECOND) {
+        act(() => setLiveStatus('disconnected'))
+        await advance(20 * SECOND)
+        act(() => setLiveStatus('connected'))
+        await advance(20 * SECOND)
+      }
+
+      expect(line()).toHaveTextContent('Last updated 7 minutes ago')
+    })
   })
 
   it('says the server is not answering, and still leaves the stock on screen', async () => {
