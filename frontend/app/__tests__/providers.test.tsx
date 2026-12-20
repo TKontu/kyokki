@@ -1,9 +1,10 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { Providers } from '../providers';
 import { useToast } from '@/hooks/useToast';
 import { THEME_COLOR_DARK, THEME_COLOR_LIGHT } from '@/lib/brand';
 import { THEME_KEY } from '@/lib/theme';
+import { CHECK_INTERVAL_MS, VERSION_PATH } from '@/lib/appVersion';
 
 function ToastButton() {
   const toast = useToast();
@@ -21,6 +22,23 @@ describe('Providers', () => {
     fireEvent.click(screen.getByRole('button', { name: 'notify' }));
 
     expect(screen.getByRole('status')).toHaveTextContent('Hello from providers');
+  });
+
+  it('checks the app version on every page (LU1)', async () => {
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn().mockRejectedValue(new Error('offline'));
+    global.fetch = fetchMock;
+    process.env.KYOKKI_BUILD_ID = 'build-1';
+    jest.useFakeTimers();
+    try {
+      render(<Providers>{null}</Providers>);
+      await act(async () => void (await jest.advanceTimersByTimeAsync(CHECK_INTERVAL_MS)));
+      expect(fetchMock).toHaveBeenCalledWith(VERSION_PATH, expect.anything());
+    } finally {
+      jest.useRealTimers();
+      delete process.env.KYOKKI_BUILD_ID;
+      global.fetch = originalFetch;
+    }
   });
 
   describe('the theme mount effect (round 2026-09-30-1)', () => {
