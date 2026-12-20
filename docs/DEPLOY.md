@@ -385,6 +385,58 @@ docker compose --env-file stack.env -f docker-compose.prod.yml run --rm kyokki-a
   python -m scripts.backfill_icons
 ```
 
+## GPU queue
+
+**Off until `GPUQUEUE_URL` is set.** MinerU, the language model and ComfyUI run on GPUs that
+other projects use too. With the queue on, Kyokki takes a lease from the gpuqueue broker before
+it calls any of them and gives it back afterwards (`backend/app/services/gpuqueue.py`).
+
+**Turn it on**
+
+1. Check that the containers reach the broker. It prints `200`:
+
+   ```bash
+   docker compose --env-file stack.env -f docker-compose.prod.yml exec kyokki-worker \
+     python -c "import urllib.request; print(urllib.request.urlopen('http://192.168.0.94:8800/healthz', timeout=5).status)"
+   ```
+
+2. In the stack environment (Portainer, or `stack.env`), set:
+
+   ```bash
+   GPUQUEUE_URL=http://192.168.0.94:8800
+   # Any card that has room, or the one where the model is already loaded.
+   # c2.muse-glimmer still works, but then every job waits for that one card.
+   LLM_MODEL=muse-glimmer
+   ```
+
+3. Redeploy (Portainer: *Update the stack*; or `up -d`), upload a receipt, and look for project
+   `kyokki` on the broker's dashboard while the receipt is read.
+
+The other settings can stay empty: `GPUQUEUE_INTERACTIVE_WAIT` (20 s),
+`GPUQUEUE_LOAD_ALLOWANCE` (600 s), `GPUQUEUE_MINERU_CLAIM` (`mineru`) and
+`GPUQUEUE_COMFYUI_CLAIM` (`comfyui.a2000`).
+
+**What the cook sees**
+
+- A receipt stays *queued* until a GPU is free, for hours if need be, and is then read as usual.
+  The time it waited never makes it fail. Up to five receipts are read under one lease.
+- *Read again* and *Re-estimate all* wait 20 s at most and then say that the GPU is busy.
+- The estimate, emoji, names and icon of a new product arrive later when the GPUs are busy.
+
+**When something is wrong**
+
+- The broker cannot be reached: Kyokki logs a warning and works without a lease, so receipts are
+  still read. A broker that goes away while a receipt waits is given two minutes first.
+- The broker refuses a claim (an unknown model, every card paused): the receipt stays queued, the
+  reason is in the `kyokki-worker` log, and the worker asks again every minute.
+
+**Turn it off:** empty `GPUQUEUE_URL`, put `LLM_MODEL` back to the name it had before
+(`c2.muse-glimmer` unless you chose another), and redeploy. The plain name `muse-glimmer` is for
+the queue, which turns it into the copy on the card it grants; without the queue the gateway gets
+`LLM_MODEL` exactly as written, so it must be a name the gateway lists. Kyokki then calls the
+services straight away, as before. The GPU work a container was doing is released when it stops;
+a lease whose container was killed ends by itself after five minutes.
+
 ## Agent access tokens
 
 Port 17300 answers anyone on the LAN until `KYOKKI_API_TOKENS` is set. Once it holds at least

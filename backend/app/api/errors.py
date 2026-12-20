@@ -16,6 +16,8 @@ from typing import Any, Literal
 
 from fastapi import HTTPException, status
 
+from app.services.gpuqueue import GpuQueueError, GpuQueueRefused
+
 AgentErrorCode = Literal[
     "not_found", "ambiguous", "insufficient_stock", "invalid", "conflict"
 ]
@@ -93,10 +95,25 @@ class ErrorCode(StrEnum):
     MODEL_UNAVAILABLE = "model_unavailable"
     MODEL_TIMEOUT = "model_timeout"
     MODEL_ANSWER_UNUSABLE = "model_answer_unusable"
+    GPU_BUSY = "gpu_busy"
+    GPU_QUEUE_REFUSED = "gpu_queue_refused"
 
 
 def coded_error(status_code: int, detail: Any, code: ErrorCode) -> HTTPException:
     """The error as it always was, with its code in the header."""
     return HTTPException(
         status_code=status_code, detail=detail, headers={ERROR_CODE_HEADER: code.value}
+    )
+
+
+def gpu_queue_error(exc: GpuQueueError) -> HTTPException:
+    """The 503 for a model call the GPU queue did not let through (GQ1). Nothing was run."""
+    if isinstance(exc, GpuQueueRefused):
+        return coded_error(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            f"The GPU queue refused the request: {exc}",
+            ErrorCode.GPU_QUEUE_REFUSED,
+        )
+    return coded_error(
+        status.HTTP_503_SERVICE_UNAVAILABLE, str(exc), ErrorCode.GPU_BUSY
     )

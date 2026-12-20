@@ -489,10 +489,21 @@ def main(argv: list[str] | None = None) -> int:
         }
         RESULTS.parent.mkdir(parents=True, exist_ok=True)
         save_results(results, [])
-        if args.route == "pick":
-            run_pick(client, url, model, products)
-        else:
-            run_draw(client, url, model, products, args.attempts)
+
+        from scripts._gpu import run_under_lease
+
+        from app.services import gpuqueue
+
+        def ask(lease: gpuqueue.Lease) -> None:
+            served = lease.model_for(model)
+            if gpuqueue.enabled():
+                client.headers["Authorization"] = f"Bearer {lease.api_key}"
+            if args.route == "pick":
+                run_pick(client, url, served, products)
+            else:
+                run_draw(client, url, served, products, args.attempts)
+
+        run_under_lease(ask, model=model, est=gpuqueue.MAX_BOOKING, note="icon spike")
     return 0
 
 

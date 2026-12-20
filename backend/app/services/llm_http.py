@@ -18,7 +18,11 @@ sent the request inline. This module is the one place that:
   ``MIN_REQUEST_TIMEOUT``), so a drain-then-slow-request cannot run to roughly twice the
   caller's nominal timeout. The first attempt keeps the full budget;
 - never retries a timeout - that is an ``httpx.TimeoutException`` the caller already
-  catches, and it propagates from here unchanged.
+  catches, and it propagates from here unchanged;
+- with the GPU queue on (GQ1, ``services/gpuqueue.py``), sends the request only under a
+  granted lease: the one in force, or one it takes itself. The request then goes to the model
+  id the lease names, with the lease's pass instead of ``LLM_API_KEY``; ``budget`` starts
+  after the grant and grows by the load time when the model is not loaded yet.
 
 The sleep and the clock are injectable so tests never wait for real.
 """
@@ -37,6 +41,7 @@ import httpx
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.services import gpuqueue
 
 logger = get_logger(__name__)
 
@@ -52,6 +57,14 @@ MAX_DRAIN_RETRIES = 30
 # A retried request's own timeout is the remaining budget, but never less than this - a
 # retry sent with an near-zero timeout would fail before the gateway could ever answer.
 MIN_REQUEST_TIMEOUT = 1.0
+
+# Booked for a call nobody took a lease for; a 49-line read takes 40-240 s, the short
+# questions 11-73 s (docs/vLLM_MANUAL_TEST.md).
+MODEL_CALL_SECONDS = 120
+# The gateway learns of a new lease a moment after its holder does, so a pass it refuses is
+# tried again this often, this far apart, while the broker says the lease stands.
+MAX_PASS_RETRIES = 5
+PASS_RETRY_WAIT = 2.0
 
 
 class LLMAuthError(httpx.HTTPStatusError):
@@ -103,25 +116,84 @@ async def post_chat(
     (floored at ``MIN_REQUEST_TIMEOUT``), so one call cannot run to roughly twice the
     caller's nominal timeout.
 
+    With the GPU queue on, waiting for the lease comes before all of this and is not part
+    of ``budget``. A pass the gateway refuses is not a wrong key: when the lease is gone the
+    work in hand is finished with ``LLM_API_KEY``.
+
     Raises:
-        LLMAuthError: the gateway answered 401 or 403.
+        LLMAuthError: the gateway answered 401 or 403 to ``LLM_API_KEY``.
+        gpuqueue.GpuQueueError: no GPU in the time this caller may wait, the claim was
+            refused, or (queue on) the gateway was still busy when the budget ran out.
+            Not an ``httpx`` error on purpose: no caller may mistake it for a model that
+            cannot answer and fall back to a simpler reader.
         httpx.HTTPError: any other transport or timeout failure, exactly as httpx raises
             it. The caller keeps its own ``response.raise_for_status()`` for status
             errors, including a 503 this function gave up retrying.
     """
+    model = payload.get("model")
+    claim = gpuqueue.model_claim(model)
+    async with gpuqueue.lease(
+        [claim], est=MODEL_CALL_SECONDS, note="one model call"
+    ) as lease:
+        if model:
+            payload = {**payload, "model": lease.model_for(model)}
+        return await _post_under(
+            lease,
+            client,
+            payload,
+            budget=budget + lease.take_load_seconds(claim),
+            sleep=sleep,
+            clock=clock,
+        )
+
+
+async def _post_under(
+    lease: gpuqueue.Lease,
+    client: httpx.AsyncClient,
+    payload: dict[str, Any],
+    *,
+    budget: float,
+    sleep: SleepFn,
+    clock: ClockFn,
+) -> httpx.Response:
     url = f"{settings.LLM_BASE_URL}/chat/completions"
-    headers = {"Authorization": f"Bearer {settings.LLM_API_KEY}"}
     started = clock()
+    first = True
     retries = 0
+    pass_retries = 0
 
     while True:
         elapsed = clock() - started
         request_timeout = (
-            budget if retries == 0 else max(MIN_REQUEST_TIMEOUT, budget - elapsed)
+            budget if first else max(MIN_REQUEST_TIMEOUT, budget - elapsed)
         )
+        first = False
+        with_pass = lease.has_pass
         response = await client.post(
-            url, json=payload, headers=headers, timeout=request_timeout
+            url,
+            json=payload,
+            headers={"Authorization": f"Bearer {lease.api_key}"},
+            timeout=request_timeout,
         )
+
+        if response.status_code in (401, 403) and with_pass:
+            if not await lease.still_held():
+                continue  # finish the work in hand with LLM_API_KEY
+            pass_retries += 1
+            if (
+                pass_retries > MAX_PASS_RETRIES
+                or (clock() - started) + PASS_RETRY_WAIT >= budget
+            ):
+                logger.error(
+                    "The model gateway refused a GPU lease that still stands",
+                    extra={"lease_id": lease.id, "status_code": response.status_code},
+                )
+                raise gpuqueue.GpuQueueRefused(
+                    "the model gateway does not accept this lease "
+                    f"(HTTP {response.status_code})"
+                )
+            await sleep(PASS_RETRY_WAIT)
+            continue
 
         if response.status_code in (401, 403):
             raise LLMAuthError(
@@ -130,12 +202,12 @@ async def post_chat(
                 response=response,
             )
 
-        if response.status_code == 503 and retries < MAX_DRAIN_RETRIES:
+        if response.status_code == 503:
             retry_after = response.headers.get("Retry-After")
             wait = _parse_retry_after(retry_after) if retry_after is not None else None
             if wait is not None:
                 wait = max(wait, MIN_RETRY_WAIT)
-                if (clock() - started) + wait < budget:
+                if retries < MAX_DRAIN_RETRIES and (clock() - started) + wait < budget:
                     logger.info(
                         f"gateway draining, retrying in {wait:g} s",
                         extra={"retry_after_seconds": wait},
@@ -143,5 +215,7 @@ async def post_chat(
                     await sleep(wait)
                     retries += 1
                     continue
+                if gpuqueue.enabled():
+                    raise gpuqueue.GpuBusy("The model gateway is busy. Try again later")
 
         return response

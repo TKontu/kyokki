@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.endpoints.stock import IdempotencyKeyHeader, claim_request, replayed
-from app.api.errors import AgentError, ErrorCode, coded_error
+from app.api.errors import AgentError, ErrorCode, coded_error, gpu_queue_error
 from app.api.exceptions import handle_integrity_errors, reference_conflict_detail
 from app.core.config import settings
 from app.crud import product_master as crud_product
@@ -66,6 +66,7 @@ from app.services.broadcast_helpers import (
 )
 from app.services.catalog_estimates import refresh_catalog_shelf_lives
 from app.services.expiry_recompute import recompute_expiry_for_product
+from app.services.gpuqueue import GpuQueueError
 from app.services.llm_extractor import LLMExtractionError
 from app.services.off_service import (
     OffApiError,
@@ -680,7 +681,8 @@ async def estimate_catalog_shelf_lives(
 
     Returns:
         - 200: What would change, or what did.
-        - 503: The model gateway could not be reached, or answered unusably.
+        - 503: The model gateway could not be reached, or answered unusably, or the GPU
+          queue is busy or refused the claim (GQ1).
           Nothing is written in that case, including by a partly-finished batch.
     """
     try:
@@ -690,6 +692,8 @@ async def estimate_catalog_shelf_lives(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Could not estimate shelf lives: {exc}",
         ) from exc
+    except GpuQueueError as exc:
+        raise gpu_queue_error(exc) from exc
 
     # Applying changes what every iPad shows, so say so (CLAUDE.md's broadcast rule).
     for item in result.moved:

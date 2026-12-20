@@ -687,13 +687,22 @@ def main(argv: list[str] | None = None) -> int:
             payload, url=url, api_key=settings.LLM_API_KEY, timeout=timeout
         )
 
+    from scripts._gpu import run_under_lease
+
+    from app.services.product_emoji import PROPOSAL_SECONDS
+
     # Written after every batch, so a crash keeps what was finished.
-    results = run(
-        products,
-        reference,
-        complete,
-        args.batch_size,
-        on_batch=lambda so_far: write_outputs(so_far, args.out, args.title),
+    results = run_under_lease(
+        lambda _lease: run(
+            products,
+            reference,
+            complete,
+            args.batch_size,
+            on_batch=lambda so_far: write_outputs(so_far, args.out, args.title),
+        ),
+        model=model,
+        est=PROPOSAL_SECONDS * (len(products) // args.batch_size + 1),
+        note="emoji trial",
     )
     written = write_outputs(results, args.out, args.title)
     print(" ".join(f"{k}={v}" for k, v in count(results).items()))

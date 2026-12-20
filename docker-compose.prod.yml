@@ -43,6 +43,12 @@ x-backend-env: &backend-env
   COMFYUI_POLL_INTERVAL: ${COMFYUI_POLL_INTERVAL:-2}
   ICON_IMAGE_SIZE: ${ICON_IMAGE_SIZE:-256}
   ICON_CURATION_ENABLED: ${ICON_CURATION_ENABLED:-false}
+  # GPU queue (docs/DEPLOY.md "GPU queue"). Empty URL: off. The rest: empty means the default.
+  GPUQUEUE_URL: ${GPUQUEUE_URL:-}
+  GPUQUEUE_INTERACTIVE_WAIT: ${GPUQUEUE_INTERACTIVE_WAIT:-}
+  GPUQUEUE_LOAD_ALLOWANCE: ${GPUQUEUE_LOAD_ALLOWANCE:-}
+  GPUQUEUE_MINERU_CLAIM: ${GPUQUEUE_MINERU_CLAIM:-}
+  GPUQUEUE_COMFYUI_CLAIM: ${GPUQUEUE_COMFYUI_CLAIM:-}
   EXTRACTION_OFFERS_CATALOG: ${EXTRACTION_OFFERS_CATALOG:-true}
   OPENFOODFACTS_API_URL: ${OPENFOODFACTS_API_URL:-https://world.openfoodfacts.org/api/v2}
   FUZZY_MATCH_THRESHOLD: ${FUZZY_MATCH_THRESHOLD:-80}
@@ -98,7 +104,11 @@ services:
 
   kyokki-api:
     <<: *backend-image
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+    # The graceful timeout ends background jobs (icons, estimates) before docker kills the
+    # container at 10 s, so that they give their GPU leases back (GQ1)
+    command: >-
+      uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+      --timeout-graceful-shutdown 5
     ports:
       - "${API_PORT:-17300}:8000"
     volumes: *backend-volumes

@@ -16,8 +16,8 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
-from uuid import uuid4
+from typing import Any, cast
+from uuid import UUID, uuid4
 
 from rapidfuzz import fuzz
 from sqlalchemy import select
@@ -43,6 +43,7 @@ from app.parsers.base import ExtractedLine, OtherLine, ReceiptExtraction
 from app.parsers.heuristic import parse_receipt_text
 from app.parsers.profiles import profile_for
 from app.schemas.receipt import ReceiptStatus
+from app.services import gpuqueue, receipt_queue
 from app.services.broadcast_helpers import broadcast_receipt_status
 from app.services.llm_extractor import (
     CategoryOption,
@@ -694,6 +695,9 @@ async def reconcile_text_read(
 
     Model products the checks cannot place are kept as read; nothing is dropped, and a
     failing re-read never fails the receipt.
+
+    Raises:
+        gpuqueue.GpuQueueError: no GPU for the re-read now (GQ1).
     """
     receipt = _Receipt.of(text, extraction.receipt_total)
     lines = receipt.lines
@@ -744,6 +748,8 @@ async def reconcile_text_read(
             retry = await extract_unaccounted_lines(
                 [(n, lines[n]) for n in sorted(context)], categories
             )
+        except gpuqueue.GpuQueueError:
+            raise  # not a bad re-read: the receipt goes back in the queue (GQ1)
         except Exception as exc:  # a bad re-read never fails the receipt (verdict #19)
             logger.warning(
                 "Targeted re-read failed; listing unaccounted lines as printed",
@@ -1073,7 +1079,12 @@ class ReceiptProcessingService:
         return claim is None or row.processing_started_at == claim
 
     async def process_receipt(self, receipt: Receipt) -> ProcessingResult:
-        """Process a receipt through the full pipeline and update the record."""
+        """Process a receipt through the full pipeline and update the record.
+
+        Raises:
+            gpuqueue.GpuQueueError: the GPU queue would not let it be read now (GQ1). The
+                receipt is `queued` again. Every other failure is stored on the receipt.
+        """
         row: Any = receipt  # Column-typed model: assign plain values
         receipt_id = receipt.id  # a rollback expires the object; keep its key
         timings = ReadTimings()
@@ -1256,6 +1267,15 @@ class ReceiptProcessingService:
                 resolutions=resolutions,
                 error=None,
             )
+
+        except gpuqueue.GpuQueueError:
+            # No GPU, which says nothing about the receipt: it waits its turn again (GQ1)
+            await self.db.rollback()
+            if await self._owns_claim(receipt_id, claim):
+                await receipt_queue.put_back(self.db, cast(UUID, receipt_id))
+            else:
+                await self.db.rollback()
+            raise
 
         except Exception as e:
             error_msg = f"Receipt processing failed: {str(e)}"[:MAX_ERROR_CHARS]

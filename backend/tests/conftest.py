@@ -53,6 +53,51 @@ def _no_api_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "KYOKKI_API_TOKENS", [])
 
 
+@pytest.fixture(autouse=True)
+def _no_gpu_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the real gpuqueue broker, whatever the developer's .env says (GQ1).
+
+    The ``broker`` fixture turns the queue on, with a broker inside the test process.
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "GPUQUEUE_URL", "")
+
+
+@pytest.fixture
+def broker(monkeypatch: pytest.MonkeyPatch, _no_gpu_queue: None):
+    """The GPU queue, turned on, answered by a fake broker that grants at once."""
+    from app.core.config import settings
+    from app.services import gpuqueue
+    from tests.fake_gpu import REAL_KEY, FakeBroker
+
+    fake = FakeBroker()
+    monkeypatch.setattr(settings, "GPUQUEUE_URL", "http://broker.test")
+    monkeypatch.setattr(settings, "LLM_API_KEY", REAL_KEY)
+    monkeypatch.setattr(gpuqueue, "_transport", fake)
+    monkeypatch.setattr(gpuqueue, "LOST_PAUSE", 0.0)
+    monkeypatch.setattr(gpuqueue, "BROKER_RETRY_PAUSE", 0.001)
+    return fake
+
+
+@pytest.fixture
+def gpu_host(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
+    """Every real connection the code opens ends here: the model, MinerU and ComfyUI."""
+    import httpx
+
+    from tests.fake_gpu import FakeGpuHost
+
+    host = FakeGpuHost()
+    if "broker" in request.fixturenames:
+        host.broker = request.getfixturevalue("broker")
+
+    async def handle(_transport: object, request: httpx.Request) -> httpx.Response:
+        return await host.handle(request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    return host
+
+
 @pytest.fixture
 async def client() -> AsyncGenerator[AsyncClient, None]:
     """Async HTTP client for endpoints that do not touch the database.

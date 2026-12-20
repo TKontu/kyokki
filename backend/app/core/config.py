@@ -3,7 +3,7 @@ import math
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import SecretStr, computed_field, field_validator
+from pydantic import SecretStr, ValidationInfo, computed_field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.core.api_tokens import parse_token_entries
@@ -152,6 +152,41 @@ class Settings(BaseSettings):
             raise ValueError("COMFYUI_TIMEOUT must be at least 60 seconds")
         return v
 
+    # gpuqueue (GQ1): leases on the GPUs the homelab's projects share. Empty: Kyokki calls
+    # MinerU, the model and ComfyUI straight away, as it always did. Set (e.g.
+    # http://192.168.0.94:8800), it calls them only under a granted lease, and no timeout
+    # below counts the waiting (app/services/gpuqueue.py, docs/DEPLOY.md "GPU queue").
+    GPUQUEUE_URL: str = ""
+    # Seconds a request from a screen waits for a GPU before it answers "busy". The receipt
+    # worker, the background jobs and the scripts wait without limit.
+    GPUQUEUE_INTERACTIVE_WAIT: float = 20.0
+    # Seconds that loading a model may add to the first request under a lease, at most.
+    GPUQUEUE_LOAD_ALLOWANCE: float = 600.0
+    # What to claim for MinerU and for ComfyUI; the model's claim is llm=<LLM_MODEL>.
+    GPUQUEUE_MINERU_CLAIM: str = "mineru"
+    GPUQUEUE_COMFYUI_CLAIM: str = "comfyui.a2000"
+
+    @field_validator(
+        "GPUQUEUE_INTERACTIVE_WAIT",
+        "GPUQUEUE_LOAD_ALLOWANCE",
+        "GPUQUEUE_MINERU_CLAIM",
+        "GPUQUEUE_COMFYUI_CLAIM",
+        mode="before",
+    )
+    @classmethod
+    def empty_gpuqueue_value_means_default(
+        cls, v: object, info: ValidationInfo
+    ) -> object:
+        # The example env files ship some of these keys with no value
+        if isinstance(v, str) and not v.strip():
+            return cls.model_fields[str(info.field_name)].default
+        return v
+
+    @field_validator("GPUQUEUE_URL")
+    @classmethod
+    def gpuqueue_url_has_no_trailing_slash(cls, v: str) -> str:
+        return v.strip().rstrip("/")
+
     # Telegram receipt drop-in bot (MVP-T1). The bot is disabled while no token is set.
     # Receipt queue worker (python -m app.worker, MVP-R3)
     RECEIPT_WORKER_POLL_SECONDS: float = 2.0  # idle wait between queue checks
@@ -177,12 +212,17 @@ class Settings(BaseSettings):
         where selection still took LLM_TIMEOUT. The catalog estimates run after confirm, outside receipt
         processing, and are not counted. The window is never below the budget plus 5
         minutes of slack for the database, whatever an older stack.env says (verdict #1).
+
+        With the GPU queue on, a lease can start with a model that is not loaded, and the
+        first request under it gets up to GPUQUEUE_LOAD_ALLOWANCE more time (GQ1). Waiting
+        for the lease is not counted at all: the receipt is still `queued` then.
         """
         models = max(
             4 * self.LLM_TIMEOUT, 3 * self.LLM_TIMEOUT + self.LLM_ESTIMATE_TIMEOUT
         )
         budget = math.ceil((self.MINERU_TIMEOUT + models) / 60) + 5
-        return max(self.RECEIPT_STALE_MINUTES or 0, budget)
+        loading = self.GPUQUEUE_LOAD_ALLOWANCE if self.GPUQUEUE_URL else 0
+        return max(self.RECEIPT_STALE_MINUTES or 0, budget) + math.ceil(loading / 60)
 
     # Watched folder receipt drop-in (A2, app/services/receipt_folder.py): a phone or
     # computer sync app (Syncthing, a network share, e-receipts saved from mail) drops

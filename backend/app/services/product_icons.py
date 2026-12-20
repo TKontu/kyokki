@@ -21,6 +21,10 @@ process (`comfyui.py`'s own lock), not across the two API workers. A failure kee
 image was there before (or none) and marks `failed`, with no retry loop; a `pending` whose job
 died counts as stale after twice `COMFYUI_TIMEOUT`, so the backfill tries it again.
 
+With the GPU queue on (GQ1) a render also needs a lease, which may take hours. The job takes it
+before the Postgres lock, whose deadline and the render's therefore start after the grant, and
+keeps the row's `pending` fresh meanwhile: waiting is not being dead.
+
 Automatic scheduling (a new product, or one just renamed) is gated at generation time -
 `icon_needs_generation` skips `cleared` and an exact/cook emoji, and a non-food name is always
 skipped - because nothing here has a database session at schedule time to check first. A
@@ -68,7 +72,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.crud import product_master as crud_product
 from app.models.product_master import EmojiMatch, IconStatus, ProductMaster
-from app.services import comfyui, icon_library
+from app.services import comfyui, gpuqueue, icon_library
 from app.services.broadcast_helpers import broadcast_product_update
 from app.services.icon_briefs import brief_for
 from app.services.icon_subjects import subject_for
@@ -84,6 +88,8 @@ ICON_LOCK_KEY = 0x4B794F19  # "KyO" + Q18-G2
 STALE_AFTER_TIMEOUTS = (
     2  # a pending older than this many COMFYUI_TIMEOUTs has no live job
 )
+# How often, within the stale window, a live job renews its `pending` (GQ1).
+PENDING_RENEWALS = 4
 # How often a job that lost the race for the render lock checks again (F10 review).
 LOCK_POLL_INTERVAL = 2.0
 # `icon_workflow.SEED_MAX` is ComfyUI's full unsigned 64-bit range, but `icon_seed` is a
@@ -210,6 +216,47 @@ async def _gateway_turn() -> AsyncIterator[None]:
         await asyncio.sleep(LOCK_POLL_INTERVAL)
 
 
+@asynccontextmanager
+async def _keep_pending_fresh(product_id: UUID) -> AsyncIterator[None]:
+    """While this job lives, a `pending` row of its product never counts as stale.
+
+    Only with the GPU queue on: without it a job cannot outlast the window. Each renewal is
+    its own short session, so a long wait holds no pooled connection.
+    """
+    if not gpuqueue.enabled():
+        yield
+        return
+
+    async def renew() -> None:
+        while True:
+            await asyncio.sleep(
+                STALE_AFTER_TIMEOUTS * settings.COMFYUI_TIMEOUT / PENDING_RENEWALS
+            )
+            try:
+                async with open_session() as db:
+                    await crud_product.touch_pending_icon(db, product_id)
+            except Exception as exc:  # noqa: BLE001 - the next renewal may succeed
+                logger.warning(
+                    "Could not renew a waiting icon",
+                    extra={"product_id": str(product_id), "error": repr(exc)},
+                )
+
+    renewing = asyncio.create_task(renew())
+    try:
+        yield
+    finally:
+        renewing.cancel()
+
+
+async def _still_wanted(product_id: UUID, seed: int) -> bool:
+    """After a long wait: whether the row is still pending for this very job."""
+    async with open_session() as db:
+        product = await crud_product.get_icon_subject(db, product_id)
+        return product is not None and bool(
+            product.icon_status == IconStatus.PENDING and product.icon_seed == seed
+        )
+
+
 def _downscale(image_bytes: bytes) -> bytes:
     """ComfyUI's 1024x1024 output, downscaled to `settings.ICON_IMAGE_SIZE`.
 
@@ -248,7 +295,7 @@ async def draw_icon(product_id: UUID, hint: str | None = None) -> None:
     one's to rename.
     """
     try:
-        async with _job_lock():
+        async with _keep_pending_fresh(product_id), _job_lock():
             await _generate(product_id, hint)
     except Exception as exc:  # noqa: BLE001 - a background job has nobody to raise to
         logger.warning(
@@ -385,10 +432,14 @@ async def _generate(product_id: UUID, hint: str | None) -> None:
         await crud_product.mark_icon_pending(db, product, job_seed)
 
     try:
-        started = time.monotonic()
         workflow = build_icon_workflow(icon_subject(name, hint), seed=job_seed)
-        async with _gateway_turn():
-            outputs = await comfyui.render(workflow)
+        with gpuqueue.patient():
+            async with comfyui.gpu_lease():
+                if gpuqueue.enabled() and not await _still_wanted(product_id, job_seed):
+                    return  # cleared, deleted or regenerated while this one waited
+                started = time.monotonic()
+                async with _gateway_turn():
+                    outputs = await comfyui.render(workflow)
         if not outputs:
             raise comfyui.ComfyUIError("ComfyUI returned no image")
         image = _downscale(outputs[0])

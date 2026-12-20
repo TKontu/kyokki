@@ -18,7 +18,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.errors import ErrorCode, coded_error
+from app.api.errors import ErrorCode, coded_error, gpu_queue_error
 from app.api.exceptions import handle_integrity_errors
 from app.core.logging import get_logger
 from app.crud import receipt as crud_receipt
@@ -43,6 +43,7 @@ from app.services import (
     receipt_queue,
 )
 from app.services.generic_products import CategoryRequired, UnknownProduct
+from app.services.gpuqueue import GpuQueueError
 from app.services.receipt_ingest import (
     ReceiptTooLarge,
     UnsupportedReceiptType,
@@ -445,7 +446,8 @@ async def reanalyse_receipt_line(
         HTTPException 409: The receipt is not reviewable (confirmed, or not read yet).
         HTTPException 400: The hint is too long.
         HTTPException 502: The model answered, but not usably.
-        HTTPException 503: The model gateway could not be reached or rejected the key.
+        HTTPException 503: The model gateway could not be reached or rejected the key, or
+            the GPU queue is busy or refused the claim (GQ1).
         HTTPException 504: The model did not answer within its budget.
     """
     try:
@@ -483,3 +485,5 @@ async def reanalyse_receipt_line(
         raise coded_error(
             status.HTTP_504_GATEWAY_TIMEOUT, str(exc), ErrorCode.MODEL_TIMEOUT
         ) from exc
+    except GpuQueueError as exc:
+        raise gpu_queue_error(exc) from exc

@@ -2,6 +2,8 @@
 
 Routes between pdfplumber (digital PDFs) and MinerU (photo receipts). When MinerU cannot be
 reached, ``OCRUnavailableError`` lets the pipeline read the image with a vision model instead.
+A GPU queue that is busy or refuses (GQ1) is not that: it raises its own error, so a receipt is
+never read less well because of the queue.
 """
 
 import asyncio
@@ -15,10 +17,14 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.services import gpuqueue
 
 logger = get_logger(__name__)
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+
+# Booked for one receipt's OCR: a rendered receipt took 20.6 s (docs/vLLM_MANUAL_TEST.md)
+OCR_SECONDS = 30
 
 # A photo Telegram compressed (it caps the long side at 1280) leaves a receipt ~290 px
 # wide, and MinerU then invents words instead of reading them: the deployed Lidl photo
@@ -52,6 +58,21 @@ def content_type_for(file_path: str | Path) -> str:
     """
     guessed, _ = mimetypes.guess_type(str(file_path))
     return guessed or "application/octet-stream"
+
+
+async def needs_mineru(file_path: str | Path) -> bool:
+    """Whether reading this file reaches MinerU: every image, and a PDF with no text layer.
+
+    The same routing as `extract_text_from_receipt`, asked before there is a lease (GQ1). A
+    PDF that cannot be opened answers no: reading it fails before MinerU is called.
+    """
+    path = Path(file_path)
+    if not is_pdf(path):
+        return path.suffix.lower() in IMAGE_SUFFIXES
+    try:
+        return not (await asyncio.to_thread(_extract_from_pdf, path)).strip()
+    except Exception:  # noqa: BLE001 - already logged; the read reports it on the receipt
+        return False
 
 
 async def extract_text_from_receipt(file_path: str) -> str:
@@ -199,6 +220,7 @@ async def _extract_from_image(image_path: Path) -> str:
     Raises:
         OCRUnavailableError: Connection failure, timeout, or a 5xx response.
         httpx.HTTPError: Other request failures (4xx).
+        gpuqueue.GpuQueueError: no GPU in time, or the claim was refused (queue on).
     """
     url = f"{settings.MINERU_BASE_URL}/file_parse"
 
@@ -219,8 +241,14 @@ async def _extract_from_image(image_path: Path) -> str:
 
     name, data, upload_content_type = await prepared_image_upload(image_path)
 
+    claim = settings.GPUQUEUE_MINERU_CLAIM
     try:
-        async with httpx.AsyncClient(timeout=settings.MINERU_TIMEOUT) as client:
+        async with (
+            gpuqueue.lease([claim], est=OCR_SECONDS, note="receipt OCR") as lease,
+            httpx.AsyncClient(
+                timeout=settings.MINERU_TIMEOUT + lease.take_load_seconds(claim)
+            ) as client,
+        ):
             files = {"files": (name, data, upload_content_type)}
             logger.debug(f"Sending {image_path.name} to MinerU at {url}")
             response = await client.post(url, data=form_data, files=files)
@@ -231,6 +259,13 @@ async def _extract_from_image(image_path: Path) -> str:
         logger.warning("MinerU unreachable", extra={"error": repr(e)})
         raise OCRUnavailableError(f"MinerU unreachable: {e!r}") from e
     except httpx.HTTPStatusError as e:
+        if (
+            gpuqueue.enabled()
+            and e.response.status_code == 503
+            and "Retry-After" in e.response.headers
+        ):
+            # Busy, not broken: no reason to read the image without OCR
+            raise gpuqueue.GpuBusy("The OCR service is busy. Try again later") from e
         if e.response.status_code >= 500:
             logger.warning(
                 "MinerU server error", extra={"status": e.response.status_code}

@@ -18,6 +18,10 @@ It runs as a FastAPI background task, after the response has gone: the cook neve
 the model. It opens its own session, because the request's is closed by then, and it never
 raises - there is nobody left to raise to. A model that cannot answer leaves the placeholder
 where it was, with one warning line, and "Re-estimate" on the products page can try again.
+
+With the GPU queue on (GQ1) the same jobs run as one, `decorate_new_products`: the three that ask
+the model share one lease, because the gateway unloads the model between leases, and the icon
+takes its own ComfyUI lease after that. What needs no GPU is done before the wait.
 """
 
 from collections.abc import Sequence
@@ -31,12 +35,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.db.session as app_session
 from app.core.logging import get_logger
 from app.models.product_master import ProductMaster
+from app.services import gpuqueue
 from app.services.broadcast_helpers import broadcast_inventory_update
-from app.services.catalog_estimates import estimate_products
-from app.services.display_names import schedule_display_names
+from app.services.catalog_estimates import estimate_products, estimate_seconds
+from app.services.display_names import (
+    propose_display_names_for_new_products,
+    schedule_display_names,
+)
 from app.services.llm_extractor import LLMExtractionError
-from app.services.product_emoji import schedule_emoji
-from app.services.product_icons import schedule_icons
+from app.services.product_emoji import (
+    PROPOSAL_SECONDS,
+    apply_known_emoji,
+    propose_missing_emoji,
+    schedule_emoji,
+)
+from app.services.product_icons import (
+    apply_library_icon,
+    draw_icons,
+    schedule_icons,
+)
 
 logger = get_logger(__name__)
 
@@ -56,11 +73,50 @@ def schedule_estimates(
     estimate: the shelf life dates the food, the icon, the emoji and the display name only
     decorate its tile.
     """
-    if product_ids:
+    if product_ids and gpuqueue.enabled():
+        background_tasks.add_task(decorate_new_products, list(product_ids))
+    elif product_ids:
         background_tasks.add_task(estimate_new_products, list(product_ids))
         schedule_icons(background_tasks, product_ids)
         schedule_emoji(background_tasks, product_ids)
         schedule_display_names(background_tasks, product_ids)
+
+
+async def decorate_new_products(product_ids: Sequence[UUID]) -> None:
+    """Every job a new product needs, in one go, with the GPU queue on (GQ1). Never raises."""
+    ids = [str(product_id) for product_id in product_ids]
+    missed = await apply_known_emoji(product_ids)
+    for product_id in product_ids:
+        try:
+            await apply_library_icon(product_id)
+        except Exception as exc:  # noqa: BLE001 - draw_icons below tries again
+            logger.warning(
+                "Applying a library icon failed",
+                extra={"product_id": str(product_id), "error": repr(exc)},
+            )
+
+    # One request per missed emoji, and one for all the display names
+    seconds = estimate_seconds(len(ids)) + PROPOSAL_SECONDS * (len(missed) + 1)
+    try:
+        with gpuqueue.patient():
+            async with gpuqueue.lease(
+                [gpuqueue.model_claim()], est=seconds, note="new products"
+            ):
+                await estimate_new_products(product_ids)
+                await propose_missing_emoji(missed)
+                await propose_display_names_for_new_products(product_ids)
+    except gpuqueue.GpuQueueError as exc:
+        logger.warning(
+            "No GPU for new products; keeping the placeholders",
+            extra={"product_ids": ids, "error": str(exc)},
+        )
+    try:
+        await draw_icons(product_ids)
+    except Exception as exc:  # noqa: BLE001 - a background task has nobody to raise to
+        logger.warning(
+            "Drawing new products' icons failed",
+            extra={"product_ids": ids, "error": repr(exc)},
+        )
 
 
 async def estimate_new_products(product_ids: Sequence[UUID]) -> None:
@@ -72,17 +128,29 @@ async def estimate_new_products(product_ids: Sequence[UUID]) -> None:
         return
     ids = [str(product_id) for product_id in product_ids]
     try:
-        async with open_session() as db:
-            products = list(
-                (
-                    await db.execute(
-                        select(ProductMaster).where(ProductMaster.id.in_(product_ids))
+        # The lease first: a session opened before it would hold a pooled connection for
+        # as long as the GPU is busy (GQ1)
+        with gpuqueue.patient():
+            async with (
+                gpuqueue.lease(
+                    [gpuqueue.model_claim()],
+                    est=estimate_seconds(len(ids)),
+                    note="shelf-life estimates",
+                ),
+                open_session() as db,
+            ):
+                products = list(
+                    (
+                        await db.execute(
+                            select(ProductMaster).where(
+                                ProductMaster.id.in_(product_ids)
+                            )
+                        )
                     )
+                    .scalars()
+                    .all()
                 )
-                .scalars()
-                .all()
-            )
-            result = await estimate_products(db, products, apply=True)
+                result = await estimate_products(db, products, apply=True)
     except LLMExtractionError as exc:
         logger.warning(
             "No shelf-life estimate for new products; keeping the placeholder",

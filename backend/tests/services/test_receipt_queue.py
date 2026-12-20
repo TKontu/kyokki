@@ -267,3 +267,56 @@ class TestEnqueueIsConditional:
             await receipt_queue.enqueue(db_session, receipt, now=NOW)
 
         assert "confirmed" in str(excinfo.value)
+
+
+class TestUnderTheGpuQueue:
+    """GQ1: look at the queue without claiming, claim one receipt, put it back."""
+
+    async def test_next_waiting_is_the_order_they_are_claimed_in(
+        self, db_session, broadcasts
+    ) -> None:
+        for minutes in (1, 9, 5):
+            await _receipt(
+                db_session,
+                ReceiptStatus.QUEUED,
+                queued_at=NOW - timedelta(minutes=minutes),
+            )
+        waiting = await receipt_queue.next_waiting(db_session, 2)
+        assert len(waiting) == 2
+        for each in waiting:
+            claimed = await receipt_queue.claim_next(db_session, now=NOW)
+            assert claimed is not None
+            assert (claimed.id, claimed.image_path) == (each.id, each.path)
+
+    async def test_claim_one_receipt_and_never_another(
+        self, db_session, broadcasts
+    ) -> None:
+        await _receipt(
+            db_session, ReceiptStatus.QUEUED, queued_at=NOW - timedelta(minutes=5)
+        )
+        wanted = await _receipt(db_session, ReceiptStatus.QUEUED, queued_at=NOW)
+        claimed = await receipt_queue.claim_next(
+            db_session, now=NOW, receipt_id=wanted.id
+        )
+        assert claimed is not None and claimed.id == wanted.id
+        again = await receipt_queue.claim_next(
+            db_session, now=NOW, receipt_id=wanted.id
+        )
+        assert again is None
+
+    async def test_one_put_back_is_first_in_line_again(
+        self, db_session, broadcasts
+    ) -> None:
+        first = await _receipt(
+            db_session, ReceiptStatus.QUEUED, queued_at=NOW - timedelta(minutes=5)
+        )
+        await _receipt(db_session, ReceiptStatus.QUEUED, queued_at=NOW)
+        await receipt_queue.claim_next(db_session, now=NOW)
+
+        await receipt_queue.put_back(db_session, first.id)
+
+        assert first.processing_status == ReceiptStatus.QUEUED
+        assert first.processing_started_at is None
+        assert broadcasts.await_args.kwargs["status"] == "queued"
+        (waiting,) = await receipt_queue.next_waiting(db_session, 1)
+        assert waiting.id == first.id

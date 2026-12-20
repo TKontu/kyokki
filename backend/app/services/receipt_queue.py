@@ -7,6 +7,7 @@ after ``RECEIPT_STALE_MINUTES`` so it can be retried.
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import cast
 from uuid import UUID
@@ -101,17 +102,60 @@ async def enqueue(
     return receipt
 
 
+# The order receipts are read in
+_OLDEST_FIRST = (Receipt.queued_at.asc().nulls_first(), Receipt.created_at)
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """A queued receipt, as much as the worker needs to ask for a GPU (GQ1)."""
+
+    id: UUID
+    path: str
+
+
+async def next_waiting(db: AsyncSession, limit: int) -> list[Waiting]:
+    """The receipts `claim_next` would take next, without claiming them."""
+    rows = await db.execute(
+        select(Receipt.id, Receipt.image_path)
+        .where(Receipt.processing_status == ReceiptStatus.QUEUED)
+        .order_by(*_OLDEST_FIRST)
+        .limit(limit)
+    )
+    return [Waiting(id=row.id, path=str(row.image_path)) for row in rows]
+
+
+async def put_back(db: AsyncSession, receipt_id: UUID) -> None:
+    """Queue a claimed receipt again, where it was: no GPU could be had to read it (GQ1).
+
+    ``queued_at`` stays, so it is first in line. The caller holds the row's lock and has
+    checked that the claim is still its own.
+    """
+    await db.execute(
+        update(Receipt)
+        .where(Receipt.id == receipt_id)
+        .values(processing_status=ReceiptStatus.QUEUED, processing_started_at=None)
+    )
+    await db.commit()
+    await db.get(Receipt, receipt_id, populate_existing=True)
+    await broadcast_receipt_status(receipt_id=receipt_id, status="queued")
+    logger.info("Receipt put back in the queue", extra={"receipt_id": str(receipt_id)})
+
+
 async def claim_next(
-    db: AsyncSession, *, now: datetime | None = None
+    db: AsyncSession, *, now: datetime | None = None, receipt_id: UUID | None = None
 ) -> Receipt | None:
     """Mark the oldest queued receipt ``processing`` and return it; None when the queue is empty.
 
-    ``SKIP LOCKED`` lets concurrent claimers pass over a row another one is taking.
+    With ``receipt_id``, only that one, if it is still queued: the worker's GPU lease was
+    checked against it. ``SKIP LOCKED`` lets concurrent claimers pass over a row another one
+    is taking.
     """
+    queued = select(Receipt.id).where(Receipt.processing_status == ReceiptStatus.QUEUED)
+    if receipt_id is not None:
+        queued = queued.where(Receipt.id == receipt_id)
     oldest = (
-        select(Receipt.id)
-        .where(Receipt.processing_status == ReceiptStatus.QUEUED)
-        .order_by(Receipt.queued_at.asc().nulls_first(), Receipt.created_at)
+        queued.order_by(*_OLDEST_FIRST)
         .limit(1)
         .with_for_update(skip_locked=True)
         .scalar_subquery()

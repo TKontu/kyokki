@@ -41,7 +41,7 @@ from typing import Any
 from app.core.config import settings
 from app.db.seed_categories import SEED_CATEGORIES
 from app.parsers.base import ExtractedLine
-from app.services import llm_extractor, receipt_processing
+from app.services import gpuqueue, llm_extractor, receipt_processing
 from app.services.llm_extractor import (
     CategoryOption,
     LLMExtractionError,
@@ -50,6 +50,7 @@ from app.services.llm_extractor import (
     format_numbered,
     number_receipt_lines,
 )
+from app.services.llm_http import MODEL_CALL_SECONDS
 from app.services.matching_service import normalize_receipt_name
 from app.services.receipt_processing import reconcile_text_read
 
@@ -543,75 +544,87 @@ async def main(argv: list[str] | None = None) -> int:
             f"reasoning {settings.LLM_REASONING_STRENGTH}, "
             f"{len(options)} seeded categories, {offered}"
         )
-    for fixture in fixtures:
-        path = Path(fixture)
-        text = path.read_text(encoding="utf-8")
-        expected = expected_for(path)
-        for run in range(1, args.runs + 1):
-            row: dict[str, Any] = {
-                "fixture": path.name,
-                "run": run,
-                "catalog": len(catalog),
-                "wording": wording,
-            }
-            started = time.monotonic()
-            try:
-                row.update(
-                    await measure(
-                        text,
-                        options,
-                        catalog,
-                        expected,
-                        not args.no_reconcile,
-                        args.raw_dir,
-                        f"{path.stem}-{len(catalog)}-{wording}-run{run}",
+    # One GPU lease for every run (GQ1), waiting for it as long as it takes: the model is
+    # unloaded between leases, and a reload would end up in the timings.
+    with gpuqueue.patient():
+        async with gpuqueue.lease(
+            [gpuqueue.model_claim()],
+            est=len(fixtures) * args.runs * MODEL_CALL_SECONDS,
+            note="extraction measurement",
+        ):
+            for fixture in fixtures:
+                path = Path(fixture)
+                text = path.read_text(encoding="utf-8")
+                expected = expected_for(path)
+                for run in range(1, args.runs + 1):
+                    row: dict[str, Any] = {
+                        "fixture": path.name,
+                        "run": run,
+                        "catalog": len(catalog),
+                        "wording": wording,
+                    }
+                    started = time.monotonic()
+                    try:
+                        row.update(
+                            await measure(
+                                text,
+                                options,
+                                catalog,
+                                expected,
+                                not args.no_reconcile,
+                                args.raw_dir,
+                                f"{path.stem}-{len(catalog)}-{wording}-run{run}",
+                            )
+                        )
+                    except LLMExtractionError as exc:
+                        # A failed read is a result too (a timeout is what production sees)
+                        row.update(
+                            error=str(exc), model_s=round(time.monotonic() - started, 1)
+                        )
+                        if args.raw_dir is not None and exc.raw_completion:
+                            args.raw_dir.mkdir(parents=True, exist_ok=True)
+                            failed = args.raw_dir / f"{path.stem}-run{run}-failed.txt"
+                            failed.write_text(exc.raw_completion, encoding="utf-8")
+                            row["raw_saved"] = str(failed)
+                        results.append(row)
+                        if not args.json:
+                            print(f"\n{row['fixture']} run {run}: FAILED {exc}")
+                        continue
+                    results.append(row)
+                    if args.json:
+                        continue
+                    print(
+                        f"\n{row['fixture']} run {run}: prompt {row['prompt_chars']} chars, "
+                        f"model {row['model_s']} s, lines {row['lines']}, "
+                        f"found {row['found']}/{row['expected']}, "
+                        f"generic {row['generic']}, category {row['category']} "
+                        f"(household {row['non_food']}), sl {row['sl']}, os {row['os']}, "
+                        f"pw {row['pw']}, cited {row['cited']}, x {row['x']}, t {row['t']}, "
+                        f"te {row['te']}, lc {row['lc']}, cc {row['cc']}, "
+                        f"invalid {row['invalid']}"
                     )
-                )
-            except LLMExtractionError as exc:
-                # A failed read is a result too (a timeout is what production sees)
-                row.update(error=str(exc), model_s=round(time.monotonic() - started, 1))
-                if args.raw_dir is not None and exc.raw_completion:
-                    args.raw_dir.mkdir(parents=True, exist_ok=True)
-                    failed = args.raw_dir / f"{path.stem}-run{run}-failed.txt"
-                    failed.write_text(exc.raw_completion, encoding="utf-8")
-                    row["raw_saved"] = str(failed)
-                results.append(row)
-                if not args.json:
-                    print(f"\n{row['fixture']} run {run}: FAILED {exc}")
-                continue
-            results.append(row)
-            if args.json:
-                continue
-            print(
-                f"\n{row['fixture']} run {run}: prompt {row['prompt_chars']} chars, "
-                f"model {row['model_s']} s, lines {row['lines']}, "
-                f"found {row['found']}/{row['expected']}, "
-                f"generic {row['generic']}, category {row['category']} "
-                f"(household {row['non_food']}), sl {row['sl']}, os {row['os']}, "
-                f"pw {row['pw']}, cited {row['cited']}, x {row['x']}, t {row['t']}, "
-                f"te {row['te']}, lc {row['lc']}, cc {row['cc']}, "
-                f"invalid {row['invalid']}"
-            )
-            if row.get("raw_saved"):
-                print(
-                    f"  categories under half the rows: raw answer {row['raw_saved']}"
-                )
-            if "after_lines" in row:
-                print(
-                    f"  after reconciliation ({row['reconcile_s']} s): lines "
-                    f"{row['after_lines']}, found {row['after_found']}/{row['expected']}, "
-                    f"category {row['after_category']}, unaccounted {row['unaccounted']}, "
-                    f"re-reads {row['re_reads']} ({row['re_read_s']} s), "
-                    f"recovered {row['retry']}, raw {row['raw']}, profile {row['profile']} "
-                    f"(+{row['profile_only']}), sum {row['items_sum']} vs total "
-                    f"{row['t']} (expected {row['expected_total']})"
-                )
-                if row["raw_names"] or row["missing"]:
-                    print(f"  raw rows {row['raw_names']}, missing {row['missing']}")
-                if row["note"]:
-                    print(f"  note: {row['note']}")
-            for w in row["watch"]:
-                print(f"  {w['n']} -> {w['g']} ({w['c']})")
+                    if row.get("raw_saved"):
+                        print(
+                            f"  categories under half the rows: raw answer {row['raw_saved']}"
+                        )
+                    if "after_lines" in row:
+                        print(
+                            f"  after reconciliation ({row['reconcile_s']} s): lines "
+                            f"{row['after_lines']}, found {row['after_found']}/{row['expected']}, "
+                            f"category {row['after_category']}, unaccounted {row['unaccounted']}, "
+                            f"re-reads {row['re_reads']} ({row['re_read_s']} s), "
+                            f"recovered {row['retry']}, raw {row['raw']}, profile {row['profile']} "
+                            f"(+{row['profile_only']}), sum {row['items_sum']} vs total "
+                            f"{row['t']} (expected {row['expected_total']})"
+                        )
+                        if row["raw_names"] or row["missing"]:
+                            print(
+                                f"  raw rows {row['raw_names']}, missing {row['missing']}"
+                            )
+                        if row["note"]:
+                            print(f"  note: {row['note']}")
+                    for w in row["watch"]:
+                        print(f"  {w['n']} -> {w['g']} ({w['c']})")
     if args.json:
         json.dump(results, sys.stdout, ensure_ascii=False, indent=2)
         print()
