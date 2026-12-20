@@ -5,7 +5,7 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier". The display 
 - **Objective (operator, 2026-12-20):** "Make kyokki and its timeouts respect gpuqueue; but make it configurable so that
   it doesnt have to use gpuqueue."
 - **Contract (#239):**
-  - `GPUQUEUE_URL` empty (the default): nothing changes. Set: MinerU, the language model and ComfyUI are called only
+  - `GPUQUEUE_URL` empty (the default): GPU calls go out as before. Set: MinerU, the language model and ComfyUI are called only
     under a granted lease. `services/gpuqueue.py` is the only module that knows the broker.
   - A receipt stays `queued` until its lease is granted, so no timeout and no stale window counts the waiting. The stale
     window grows by `GPUQUEUE_LOAD_ALLOWANCE` (10 min) for a model that has to load first.
@@ -28,6 +28,7 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier". The display 
   - A PDF is parsed before its receipt is claimed. One that kills the worker would be tried again at every restart.
   - The CLI's wait limit (`cli/kyokki/commands.py`, 2400 s) counts queueing and is shorter than the 45-minute stale window.
   - httpx logs one INFO line per wait call, about 360 an hour while a receipt waits.
+  - A short database error while a receipt waits costs the worker its place in the GPU queue.
   - A gateway that keeps answering 403 on a valid lease makes the worker read the same receipt again about once a minute.
   - The live level gives Kyokki one card at a time and 30 card-minutes an hour, shared by all its services. A photo counts
     as two cards.

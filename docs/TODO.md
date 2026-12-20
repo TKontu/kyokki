@@ -3156,7 +3156,7 @@ Scope = the MVP increment plan above, waves 1–6. Nothing from "Post-MVP fronti
 
 **Kyokki waits for its turn on the GPUs, if told to (operator and planner, 2026-12-20, GQ1)** — The operator asked for gpuqueue support that can be switched off; it is off unless `GPUQUEUE_URL` is set. The planner chose: a receipt waits without limit and stays `queued`; a screen waits 20 s and then says the GPU is busy; a photo books MinerU and the model in one lease, so it never waits in the middle; one lease covers at most five receipts and 900 s; a new product's model jobs share one lease and its icon takes its own afterwards; with the broker unreachable the work runs without a lease, as `gq run` does; a busy queue never gives a worse reading, the receipt goes back to the queue instead.
 
-**Only work somebody waits for goes ahead in the GPU queue (operator, 2026-12-20, GQ1)** — The receipt worker and calls from a screen use gpuqueue's live level. Background jobs and scripts do not, so a bulk run never passes other projects' work or uses up the allowance of the person waiting.
+**Only work somebody waits for goes ahead in the GPU queue (ruling passed on by the loop manager, 2026-12-20, GQ1)** — The receipt worker and calls from a screen use gpuqueue's live level. Background jobs and scripts do not, so a bulk run never passes other projects' work or uses up the allowance of the person waiting.
 
 **Small images are enlarged before OCR** — an image whose shorter side is below
 `MINERU_UPSCALE_BELOW_WIDTH` (1000 px) is enlarged 1.25-3x before MinerU and before the vision
