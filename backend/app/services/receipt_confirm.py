@@ -385,6 +385,7 @@ class _Confirmation:
             purchase_date=item.purchase_date,
             expiry_date=item.expiry_date,
             location=item.location,
+            frozen_days=await self.resolver.frozen_days(product, item.location),
             receipt_id=cast(UUID, self.receipt.id),
             join_source=join_source,
             join_key=join_key,
