@@ -18,6 +18,8 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
 - **Residuals:**
   - SL2 in the frontier: leaving the freezer does not re-date an item.
   - Items already in the freezer were not re-dated.
+  - A product set to freezer storage through the API but filed under another category, such as meat, keeps
+    that category's fridge figure. No screen can set this.
   - Until the categories load, the sheet can show the ordinary date for a product without a frozen figure
     of its own. A name typed as new that joins a product with its own figure shows the category's date. In
     both cases the server stores the right one. A cleared date stays blank in the sheet.

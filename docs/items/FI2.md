@@ -10,8 +10,9 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
     are `ErrorCode` in `backend/app/api/errors.py`; raise them with `coded_error()`.
   - `useErrorText()` in `frontend/lib/errorText.ts` is the only place that decides what an error reads
     as. Finnish: the text under `errors` in `lib/i18n` for a known code, else the caller's fallback.
-    English: the server's message for a refusal, else the fallback. No screen shows `error.message`
-    itself, except the crash screen's one technical line.
+    English: the server's message for a refusal, else the fallback. As before, the scan page and reading a
+    line again also show a 5xx message in English, and the fridge and area pages any error's message.
+    No screen shows `error.message` itself, except the crash screen's one technical line.
   - A mutation's `meta.label` is a translation key, translated where the banner shows it.
 - **Evidence:** every call site is tested in Finnish against its codes, an uncoded refusal, a 5xx and a
   network failure. The header was seen to pass the production Next.js proxy on a GET and an upload. The
@@ -24,6 +25,8 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
     code covers several reasons.
   - Confirming a receipt, among others, has no label of its own in the failed-action banner ("Toiminto
     epäonnistui").
+  - With icon curation switched off, the icon mark's refusal reads as "no longer here". The button is hidden
+    then.
   - A toast already on screen keeps its language when the setting changes.
   - "Open it again to see why" can fail for up to 30 s: with live updates down and the receipt being read
     again from another device, the reopened page can still show the old review.

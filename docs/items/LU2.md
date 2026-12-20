@@ -10,7 +10,8 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
   - `useBackendStatus` calls data stale after 90 s, but lists poll every 5 minutes while the stream is
     healthy, so an idle page can show "last updated" with nothing wrong;
   - `app/area/[id]/page.tsx` computes `consumed_since` once, when the page opens;
-  - category changes, icon marks, and product create, delete and enrich send no broadcast.
+  - category changes, icon marks, and product create, delete and enrich send no broadcast of their own. A
+    new product's background icon, emoji or name job may send `product_update` later.
 - **In scope:**
   - the Undo preview polls with `useListPollInterval`;
   - "last updated" appears only when data is older than the interval in force allows, so never while the

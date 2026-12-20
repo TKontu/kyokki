@@ -16,6 +16,8 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
   - The guard stops clicks, not focus: a second tap on a text field or select behind the sheet still
     focuses it, which may open the iPad keyboard. Nothing is changed by that, and it did so before.
   - A quick deliberate tap within 500 ms of closing a sheet is ignored too, also on a toast's button.
+  - A browser that sent a zero time stamp for real taps would ignore them for up to 2.5 s after a sheet
+    closes. No target browser is known to.
   - Safari was not run. If it stamps a tap when it is handled, a tap that a busy page handles late can
     still get through.
 - **Seen (owed):** on the iPad, double tap Add for a missed receipt item and the dark area beside a sheet;
