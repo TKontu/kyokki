@@ -12,18 +12,32 @@ from .api.router import api_router
 from .core.config import settings
 from .core.logging import get_logger, setup_logging
 from .services.broadcast_helpers import close_redis_client
-from .services.websockets import manager
+from .services.websockets import manager, resync_message
 
 # from .middleware.logging import LoggingMiddleware  # TODO: Create if needed
 
 
+# An idle subscription is pinged this often; a ping still unanswered at the next one means
+# Redis is gone even though nothing closed the connection (hung, or the route dropped).
+REDIS_PING_SECONDS = 5.0
+
+
 async def redis_listener(app: FastAPI):
     """
-    Listens to a Redis channel and broadcasts messages to WebSocket clients.
+    Listens to a Redis channel and broadcasts messages to WebSocket and SSE clients.
     Reconnects automatically with exponential backoff on failure.
+
+    Redis pub/sub keeps nothing for an absent subscriber, so the clients are told (LU1):
+    ``manager.live`` is true only while the subscription is confirmed, and a subscription
+    that follows a gap sends every client one ``resync``. Both hang on Redis's own
+    ``subscribe`` confirmation, because redis-py may reconnect and resubscribe inside
+    ``get_message`` without raising anything here.
     """
     logger = get_logger("redis_listener")
     backoff = 1  # seconds; doubles on each failure, capped at 60
+    # Whether something may have been published that this worker did not hear. Not before
+    # the first subscription at startup; from then on, any new confirmation ends a gap.
+    gap = False
 
     while True:
         redis_client = None
@@ -34,14 +48,25 @@ async def redis_listener(app: FastAPI):
             )
             pubsub = redis_client.pubsub()
             await pubsub.subscribe("updates")
-            backoff = 1  # reset on successful connect
-            logger.info("redis_listener_connected")
+            unanswered_ping = False
 
             while True:
-                message = await pubsub.get_message(
-                    ignore_subscribe_messages=True, timeout=1.0
-                )
-                if message and message.get("type") == "message":
+                message = await pubsub.get_message(timeout=REDIS_PING_SECONDS)
+                if message is None:
+                    if unanswered_ping:
+                        raise redis.ConnectionError("Redis stopped answering")
+                    unanswered_ping = True
+                    await pubsub.ping()
+                    continue
+                unanswered_ping = False
+                if message.get("type") == "subscribe":
+                    backoff = 1  # reset on successful connect
+                    manager.live = True
+                    logger.info("redis_listener_connected", extra={"after_gap": gap})
+                    if gap:
+                        await manager.broadcast(resync_message())
+                    gap = True
+                elif message.get("type") == "message":
                     logger.info(
                         "redis_message_received",
                         extra={"message_data": message["data"].decode("utf-8")},
@@ -54,6 +79,8 @@ async def redis_listener(app: FastAPI):
             break  # clean shutdown — do not retry
 
         except Exception as e:
+            manager.live = False
+            gap = True
             logger.error(
                 "redis_listener_error",
                 extra={"error": str(e), "retry_in_seconds": backoff},
@@ -63,6 +90,7 @@ async def redis_listener(app: FastAPI):
             backoff = min(backoff * 2, 60)
 
         finally:
+            manager.live = False
             for resource in (pubsub, redis_client):
                 if resource is not None:
                     with contextlib.suppress(Exception):

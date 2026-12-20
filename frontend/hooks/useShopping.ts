@@ -5,6 +5,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useListPollInterval } from '@/hooks/useListPollInterval'
 import shoppingAPI, { newIdempotencyKey } from '@/lib/api/shopping'
 import type {
   ShoppingGenerateRequest,
@@ -27,9 +28,11 @@ export const shoppingKeys = {
  * presence flag, not a bought-only filter).
  */
 export function useShoppingList(params?: ShoppingListParams) {
+  const refetchInterval = useListPollInterval()
   return useQuery({
     queryKey: shoppingKeys.list(params),
     queryFn: () => shoppingAPI.list(params),
+    refetchInterval,
   })
 }
 

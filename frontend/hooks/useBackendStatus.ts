@@ -16,7 +16,7 @@ import { isAPIError, isNetworkError } from '@/lib/api/errors'
 export const TICK_MS = 15_000
 
 /**
- * Old enough to be worth saying. Three times the stock poll (`INVENTORY_POLL_MS`), so one slow
+ * Old enough to be worth saying. Three times the stock poll (`FALLBACK_POLL_MS`), so one slow
  * or dropped request says nothing and a display that has genuinely stopped updating does.
  */
 export const STALE_AFTER_MS = 90_000

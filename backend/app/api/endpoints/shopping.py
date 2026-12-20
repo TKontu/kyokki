@@ -61,6 +61,9 @@ class _PurchaseRequest(BaseModel):
     purchased: bool
 
 
+# The iPad's proxy strips a trailing slash (Next.js), and the redirect back to it names this
+# server's own internal address, which no browser can follow - so both paths answer (LU1).
+@router.get("", response_model=list[ShoppingListItemResponse], include_in_schema=False)
 @router.get("/", response_model=list[ShoppingListItemResponse])
 async def get_shopping_list(
     skip: int = Query(0, ge=0, description="Number of items to skip"),
@@ -209,6 +212,12 @@ async def get_shopping_item(
     return item
 
 
+@router.post(
+    "",
+    response_model=ShoppingListItemResponse,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+)
 @router.post(
     "/", response_model=ShoppingListItemResponse, status_code=status.HTTP_201_CREATED
 )

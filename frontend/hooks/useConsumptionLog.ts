@@ -5,6 +5,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
+import { useListPollInterval } from '@/hooks/useListPollInterval'
 import consumptionLogAPI from '@/lib/api/consumptionLog'
 import type {
   ConsumptionLogEntry,
@@ -35,9 +36,11 @@ export interface WasteParams {
 
 /** A page of the history, newest first; `{ action: ['discard'] }` is the waste. */
 export function useConsumptionLog(params?: ConsumptionLogParams) {
+  const refetchInterval = useListPollInterval()
   return useQuery<ConsumptionLogEntry[]>({
     queryKey: consumptionLogKeys.list(params),
     queryFn: () => consumptionLogAPI.list(params),
+    refetchInterval,
   })
 }
 
@@ -46,26 +49,32 @@ export function useConsumptionLog(params?: ConsumptionLogParams) {
  * month into the browser to add it up.
  */
 export function useConsumptionSummary(params?: SummaryParams) {
+  const refetchInterval = useListPollInterval()
   return useQuery<ConsumptionSummary>({
     queryKey: consumptionLogKeys.summary(params),
     queryFn: () => consumptionLogAPI.summary(params),
+    refetchInterval,
   })
 }
 
 /** The waste rate for a window, plus the categories that waste the most (planner ruling,
  * 2026-10-02). */
 export function useWasteStats(params?: WasteParams) {
+  const refetchInterval = useListPollInterval()
   return useQuery<WasteStats>({
     queryKey: consumptionLogKeys.waste(params),
     queryFn: () => consumptionLogAPI.waste(params),
+    refetchInterval,
   })
 }
 
 /** The last 8 ISO weeks' waste rate, oldest first. Ignores the screen's window - the trend
  * always looks back from today. */
 export function useWasteTrend(weeks?: number) {
+  const refetchInterval = useListPollInterval()
   return useQuery<WasteTrend>({
     queryKey: consumptionLogKeys.wasteTrend(weeks),
     queryFn: () => consumptionLogAPI.wasteTrend(weeks ? { weeks } : undefined),
+    refetchInterval,
   })
 }

@@ -16,7 +16,7 @@ Each connected stream owns one bounded queue (``ConnectionManager.subscribe_sse`
 cleanup happens in the ``finally`` block below, so a client that disconnects does not leak
 its queue either.
 
-Two header details the review found by actually reproducing them against the production
+Details the review found by actually reproducing them against the production
 image (``.next/standalone``), not just the backend in isolation:
 
 - ``Cache-Control: no-cache, no-transform`` - ``no-cache`` alone does not stop Next's
@@ -25,6 +25,10 @@ image (``.next/standalone``), not just the backend in isolation:
   would receive nothing until the connection ended - silently defeating the whole feature,
   even though a plain ``curl`` (which sends no ``Accept-Encoding``) streamed it fine.
   ``no-transform`` is what Next's compression middleware checks to skip a response.
+- The heartbeat also says whether updates can arrive at all (LU1): ``{"live": false}`` while
+  this worker's Redis subscription is down, so the client polls instead of trusting a stream
+  that is open but silent. A change is sent at once rather than at the next heartbeat. It
+  stays the same ``ping`` event, so a page from before this still sees a sign of life.
 - The heartbeat must keep the Next rewrite's own idle-upstream timeout
   (``proxyTimeout``, 30s by default) from closing the connection, so
   ``HEARTBEAT_INTERVAL_SECONDS`` has to stay well under that - 15s leaves comfortable room.
@@ -53,16 +57,23 @@ HEARTBEAT_INTERVAL_SECONDS = 15.0
 # A named event, not a bare SSE comment (``: ...``): EventSource never surfaces comments
 # to JavaScript at all, so a client has no way to notice a connection that looks alive but
 # has gone silent (F2) unless the heartbeat is something `addEventListener` can see.
-HEARTBEAT_EVENT = "event: ping\ndata: {}\n\n"
+HEARTBEAT_EVENT = 'event: ping\ndata: {"live": true}\n\n'
+NOT_LIVE_EVENT = 'event: ping\ndata: {"live": false}\n\n'
 
 
 async def _event_stream(request: Request) -> AsyncGenerator[str, None]:
     queue = manager.subscribe_sse()
     last_heartbeat = time.monotonic()
+    told_live = True  # what a client takes an open stream to mean until told otherwise
     try:
         while True:
             if await request.is_disconnected():
                 break
+            if manager.live != told_live:
+                told_live = manager.live
+                last_heartbeat = time.monotonic()
+                yield HEARTBEAT_EVENT if told_live else NOT_LIVE_EVENT
+                continue
             try:
                 message = await asyncio.wait_for(
                     queue.get(), timeout=DISCONNECT_POLL_SECONDS
@@ -71,7 +82,7 @@ async def _event_stream(request: Request) -> AsyncGenerator[str, None]:
                 now = time.monotonic()
                 if now - last_heartbeat >= HEARTBEAT_INTERVAL_SECONDS:
                     last_heartbeat = now
-                    yield HEARTBEAT_EVENT
+                    yield HEARTBEAT_EVENT if told_live else NOT_LIVE_EVENT
                 continue
             last_heartbeat = time.monotonic()
             # Never log the payload itself (product names, quantities) at INFO.
@@ -87,8 +98,8 @@ async def events_stream(request: Request) -> StreamingResponse:
 
     One ``data:`` line per broadcast message (the existing
     ``{"type", "timestamp", "entity_id", "data"}`` shape, JSON-encoded), plus a
-    ``resync`` message in place of one that was dropped because this client fell
-    behind. Read scope under AG1, like any GET.
+    ``resync`` message in place of what this client missed: it fell behind, or the
+    Redis subscription was lost and is back. Read scope under AG1, like any GET.
     """
     logger.info("sse_client_connected")
     return StreamingResponse(

@@ -4,10 +4,19 @@
  * `GET /api/events`, `backend/app/api/endpoints/events.py`), the reconnect backoff schedule,
  * and a small store other hooks read to know whether the stream is currently connected.
  *
- * `useInventory.ts` reads `getLiveStatus`/`subscribeLiveStatus` to relax its poll interval
- * while the stream is carrying updates. The connection itself lives in `useLiveUpdates.ts`,
- * which is the only thing that calls `setLiveStatus`.
+ * `hooks/useListPollInterval.ts` reads `getLiveStatus`/`subscribeLiveStatus` to relax every
+ * list's poll while the stream is carrying updates. The connection itself lives in
+ * `useLiveUpdates.ts`, which is the only thing that calls `setLiveStatus`.
  */
+
+/**
+ * How often a list is read again while no live stream is carrying updates. The iPad is an
+ * always-on display nobody focuses or reloads, so every list has to refresh itself (MVP-P2, LU1).
+ */
+export const FALLBACK_POLL_MS = 30_000
+/** While the stream is healthy a broadcast refreshes the lists already; this is the backstop
+ *  for a message that was somehow missed (A5). */
+export const LIVE_POLL_MS = 5 * 60_000
 
 /** Same origin as every other `/api/*` call, so it passes through `middleware.ts` and the
  *  Next.js rewrite like any GET — the token never has to reach the browser (AG1). */
@@ -51,9 +60,22 @@ export function parseLiveMessage(raw: string): LiveMessage | null {
   return null
 }
 
-/** `'failing'` (F8): connecting has failed `FAILURE_THRESHOLD` times in a row without
+/** What a heartbeat says about the server's own feed (LU1): `false` only when it says outright
+ *  that updates cannot arrive. An older server's empty heartbeat counts as healthy. */
+export function heartbeatIsLive(raw: string): boolean {
+  try {
+    return (JSON.parse(raw) as { live?: unknown } | null)?.live !== false
+  } catch {
+    return true
+  }
+}
+
+/** `'disconnected'` also covers a stream that is open but whose server has lost its own feed
+ *  (LU1): what matters to a reader is whether updates can arrive.
+ *
+ *  `'failing'` (F8): connecting has failed `FAILURE_THRESHOLD` times in a row without
  *  ever succeeding once. Every reader that only cares about "is it carrying updates
- *  right now" (e.g. `useInventory.ts`'s poll interval) should treat it exactly like
+ *  right now" (e.g. `useListPollInterval.ts`) should treat it exactly like
  *  `'disconnected'` - it exists only so something can be surfaced for a connection that
  *  is not just briefly down but stuck. */
 export type LiveStatus = 'connected' | 'disconnected' | 'failing'

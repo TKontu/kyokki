@@ -54,8 +54,8 @@ class FakeEventSource {
   }
 
   /** The named heartbeat event (`event: ping`), not a bare SSE comment - see F2. */
-  emitPing() {
-    this.listeners.get('ping')?.forEach((handler) => handler({ data: '' }))
+  emitPing(data = '') {
+    this.listeners.get('ping')?.forEach((handler) => handler({ data }))
   }
 
   emitError() {
@@ -393,6 +393,57 @@ describe('useLiveUpdates', () => {
       expect(FakeEventSource.instances).toHaveLength(2)
       expect(FakeEventSource.instances[0].closed).toBe(true)
     })
+  })
+
+  describe('a stream that is open but carries no updates (LU1)', () => {
+    it('stops counting as connected when the heartbeat says the server lost its feed', () => {
+      renderHook(() => useLiveUpdates(newClient()))
+      act(() => latestSource().emitOpen())
+      expect(getLiveStatus()).toBe('connected')
+
+      act(() => latestSource().emitPing('{"live": false}'))
+      expect(getLiveStatus()).toBe('disconnected')
+
+      act(() => latestSource().emitPing('{"live": true}'))
+      expect(getLiveStatus()).toBe('connected')
+    })
+
+    it('keeps the connection itself: such a heartbeat is still a sign of life', () => {
+      renderHook(() => useLiveUpdates(newClient()))
+      act(() => latestSource().emitOpen())
+
+      for (let i = 0; i < 4; i += 1) {
+        act(() => {
+          jest.advanceTimersByTime(20_000)
+          latestSource().emitPing('{"live": false}')
+        })
+      }
+
+      expect(FakeEventSource.instances).toHaveLength(1)
+      expect(getLiveStatus()).toBe('disconnected')
+    })
+
+    it('trusts a heartbeat that says nothing, as an older server sends', () => {
+      renderHook(() => useLiveUpdates(newClient()))
+      act(() => latestSource().emitOpen())
+      act(() => latestSource().emitPing('{}'))
+      expect(getLiveStatus()).toBe('connected')
+    })
+  })
+
+  it('catches up when the very first connection only succeeds on a later attempt', () => {
+    // The page loaded its lists before the failures, so it has missed what came in between
+    const queryClient = newClient()
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries')
+    renderHook(() => useLiveUpdates(queryClient))
+
+    act(() => {
+      latestSource().emitError()
+      jest.advanceTimersByTime(1_000)
+    })
+    act(() => latestSource().emitOpen())
+
+    expect(invalidate).toHaveBeenCalledWith()
   })
 
   describe('stale-instance guards (F7)', () => {

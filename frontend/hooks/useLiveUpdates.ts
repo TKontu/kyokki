@@ -13,8 +13,9 @@
  * On a message, this invalidates the smallest set of TanStack Query keys the message
  * type implies, coalesced so a burst (a receipt confirm broadcasts many items) causes at
  * most one refetch per key rather than one per message. Polling remains the fallback:
- * `useInventory.ts` reads `lib/live.ts`'s connection status to relax its interval while
- * this is connected, and falls back to the normal 30 s poll the moment it is not.
+ * `useListPollInterval.ts` reads `lib/live.ts`'s status to relax every list's interval while
+ * this is carrying updates, and falls back to the normal 30 s poll the moment it is not -
+ * including when the stream is open but its heartbeat says the server lost its own feed (LU1).
  *
  * A dead connection does not always fire `onerror` - a half-open socket, or a
  * backgrounded home-screen PWA whose connection died silently, can just stop delivering
@@ -26,7 +27,7 @@
  *
  * If connecting keeps failing without ever succeeding once, the live status becomes
  * `'failing'` after `FAILURE_THRESHOLD` attempts (F8): still retries forever at the
- * capped backoff (nothing here gives up), but `useInventory.ts` treats it the same as
+ * capped backoff (nothing here gives up), but `useListPollInterval.ts` treats it the same as
  * `'disconnected'`, and it is worth one console warning so a persistent misconfiguration
  * (e.g. a token that is always rejected) is not completely silent.
  */
@@ -40,6 +41,7 @@ import { consumptionLogKeys } from '@/hooks/useConsumptionLog'
 import { shoppingKeys } from '@/hooks/useShopping'
 import {
   EVENTS_PATH,
+  heartbeatIsLive,
   INITIAL_BACKOFF_MS,
   nextBackoffMs,
   parseLiveMessage,
@@ -109,7 +111,7 @@ export function useLiveUpdates(queryClient: QueryClient): void {
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
     let staleCheckTimer: ReturnType<typeof setInterval> | null = null
     let backoff = INITIAL_BACKOFF_MS
-    let everConnected = false
+    let attempts = 0
     let consecutiveFailures = 0
     let warnedAboutFailing = false
     let lastActivity = Date.now()
@@ -157,6 +159,7 @@ export function useLiveUpdates(queryClient: QueryClient): void {
       // Next.js rewrite exactly like a fetch to `/api/inventory` would (F6).
       const es = new EventSource(EVENTS_PATH)
       source = es
+      attempts += 1
       markAlive()
 
       es.onopen = () => {
@@ -166,10 +169,9 @@ export function useLiveUpdates(queryClient: QueryClient): void {
         warnedAboutFailing = false
         markAlive()
         setLiveStatus('connected')
-        // A reconnect may have missed messages while the stream was down; a fresh first
-        // connect has nothing to catch up on (the initial queries are already current).
-        if (everConnected) invalidateAll()
-        everConnected = true
+        // Any later attempt may have missed messages while the stream was down; a first one
+        // that just works has nothing to catch up on (the initial queries are already current).
+        if (attempts > 1) invalidateAll()
       }
       es.onmessage = (event) => {
         if (source !== es) return
@@ -185,9 +187,10 @@ export function useLiveUpdates(queryClient: QueryClient): void {
       // The heartbeat (`event: ping`, backend/app/api/endpoints/events.py) is a named
       // event rather than an SSE comment specifically so it reaches here: EventSource
       // never surfaces a bare `: comment` line to JavaScript at all.
-      es.addEventListener('ping', () => {
+      es.addEventListener('ping', (event) => {
         if (source !== es) return
         markAlive()
+        setLiveStatus(heartbeatIsLive(event.data) ? 'connected' : 'disconnected')
       })
       es.onerror = () => {
         if (source === es) source = null

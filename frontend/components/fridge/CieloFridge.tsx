@@ -17,7 +17,6 @@
  * its part of it at the same coordinates, which carries FridgeView's contract.
  */
 
-import React from 'react'
 import { buildFridgeView, type Area, type AreaId } from '@/lib/fridge'
 import type { InventoryItem } from '@/types/inventory'
 import { AreaSpot } from './AreaSpot'
@@ -232,7 +231,9 @@ export function labelSizeFor(area: Area, box: Box): number {
 }
 
 export function CieloFridge({ items, onConsume, onMore, onClearExpired }: CieloFridgeProps) {
-  const view = React.useMemo(() => buildFridgeView(items), [items])
+  // Not memoised on `items`: it also depends on today's date, and a memo kept yesterday's strip
+  // and dots until the stock itself changed (LU1)
+  const view = buildFridgeView(items)
   const byId = Object.fromEntries(view.areas.map((entry) => [entry.area.id, entry])) as Record<
     AreaId,
     { area: Area; items: InventoryItem[] }
