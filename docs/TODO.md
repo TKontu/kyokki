@@ -43,8 +43,9 @@ one tap on Confirm, with a tap on a line only to correct it, and no English text
 **What is wrong today**
 - **Matching (RV4).** How often matching misses and how many proposals are wrong is not measured on
   real receipts yet (RV0/RV5 were deployed on 2026-12-20; the report has not been run).
-- **Finnish (FI4).** No English is known to be left on the app's own screens. 14 Finnish texts are marked as
-  doubtful in the wording list and wait for the operator.
+- **Finnish (FI4).** Known English left: the crash screen's one technical line, the browser tab's title, the
+  install prompt, and any product that has no Finnish name yet. 14 Finnish texts are marked as doubtful in the
+  wording list and wait for the operator.
 - **Freezer (SL2).** Food taken out of the freezer keeps its freezer date, as DEC-10 settled; asked again.
 
 **Ruled (operator, 2026-12-14)**, recorded in `PRODUCT_IDENTITY_SPEC.md`, "Rulings (2026-12-14)":

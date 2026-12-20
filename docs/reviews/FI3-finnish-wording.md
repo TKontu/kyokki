@@ -9,8 +9,9 @@ Finnish wording that was there before.
 the text you want. Everything you do not mention stays as it is.
 
 Words in braces are filled in by the app. "a / b" is the text for one and for several. The texts live
-in `frontend/lib/i18n/fi.ts`, except the areas (`lib/fridge.ts`), the locations (`lib/stock.ts`), how a
-receipt was read (`lib/receipts.ts`) and the Gone headline (`lib/gone.ts`).
+in `frontend/lib/i18n/fi.ts`, except the areas (`lib/fridge.ts`), the locations (`lib/stock.ts`), the shop
+names, a missing shop or date and how a receipt was read (`lib/receipts.ts`), and the Gone headline
+(`lib/gone.ts`).
 
 Not here, because no list named them: the 14 category names (#220), and the Finnish product names,
 which are data and are corrected on each product's sheet.
