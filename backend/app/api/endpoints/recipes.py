@@ -1,4 +1,4 @@
-"""API endpoints for native recipes (RC1, RC3, RC4)."""
+"""API endpoints for native recipes (RC1, RC3, RC4, RC6)."""
 
 from decimal import Decimal
 from typing import Any
@@ -20,11 +20,15 @@ from app.schemas.recipe import (
     RecipeCreate,
     RecipeIngredientResponse,
     RecipeResponse,
+    RecipeSwapIn,
+    RecipeSwapListResponse,
+    RecipeSwapOut,
     RecipeUpdate,
 )
 from app.services import min_stock
 from app.services import recipe_availability as availability_service
 from app.services import recipe_cook as cook_service
+from app.services import recipe_swaps as swaps_service
 from app.services import recipes as recipe_service
 from app.services.broadcast_helpers import (
     broadcast_inventory_update,
@@ -42,7 +46,8 @@ def _raise_http(exc: recipe_service.RecipeError) -> None:
         recipe_service.RecipeNotFoundError
         | recipe_service.RecipeIngredientNotFoundError
         | recipe_service.ProductNotFoundError
-        | recipe_service.IngredientNotFoundError,
+        | recipe_service.IngredientNotFoundError
+        | swaps_service.RecipeSwapNotFoundError,
     ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -217,6 +222,65 @@ async def link_ingredient_product(
             return await recipe_service.link_ingredient_product(
                 db, recipe_id, ingredient_id, body
             )
+    except recipe_service.RecipeError as exc:
+        _raise_http(exc)
+        raise
+
+
+@router.get(
+    "/{recipe_id}/ingredients/{ingredient_id}/swaps",
+    response_model=RecipeSwapListResponse,
+)
+async def list_ingredient_swaps(
+    recipe_id: UUID,
+    ingredient_id: UUID,
+    suggest: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+) -> RecipeSwapListResponse:
+    """List ranked substitution candidates for one recipe ingredient (RC6)."""
+    try:
+        return await swaps_service.list_swaps(
+            db, recipe_id, ingredient_id, suggest=suggest
+        )
+    except recipe_service.RecipeError as exc:
+        _raise_http(exc)
+        raise
+
+
+@router.post(
+    "/{recipe_id}/ingredients/{ingredient_id}/swaps",
+    response_model=RecipeSwapOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def confirm_ingredient_swap(
+    recipe_id: UUID,
+    ingredient_id: UUID,
+    body: RecipeSwapIn,
+    db: AsyncSession = Depends(get_db),
+) -> RecipeSwapOut:
+    """Confirm (upsert) a swap for one recipe ingredient without modifying product links."""
+    try:
+        async with handle_integrity_errors():
+            return await swaps_service.confirm_swap(db, recipe_id, ingredient_id, body)
+    except recipe_service.RecipeError as exc:
+        _raise_http(exc)
+        raise
+
+
+@router.delete(
+    "/{recipe_id}/ingredients/{ingredient_id}/swaps/{swap_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_ingredient_swap(
+    recipe_id: UUID,
+    ingredient_id: UUID,
+    swap_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Forget a previously confirmed swap for one recipe ingredient."""
+    try:
+        async with handle_integrity_errors():
+            await swaps_service.delete_swap(db, recipe_id, ingredient_id, swap_id)
     except recipe_service.RecipeError as exc:
         _raise_http(exc)
         raise

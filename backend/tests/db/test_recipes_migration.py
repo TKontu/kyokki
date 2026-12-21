@@ -61,6 +61,15 @@ def _load_cooking_session_migration():
     return module
 
 
+def _load_recipe_swap_migration():
+    (path,) = VERSIONS.glob("*_recipe_swap.py")
+    spec = importlib.util.spec_from_file_location("recipe_swap_dep", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _run(sync_conn, step: str) -> None:
     context = MigrationContext.configure(sync_conn)
     with Operations.context(context):
@@ -71,6 +80,12 @@ def _run_cooking_session(sync_conn, step: str) -> None:
     context = MigrationContext.configure(sync_conn)
     with Operations.context(context):
         getattr(_load_cooking_session_migration(), step)()
+
+
+def _run_recipe_swap(sync_conn, step: str) -> None:
+    context = MigrationContext.configure(sync_conn)
+    with Operations.context(context):
+        getattr(_load_recipe_swap_migration(), step)()
 
 
 def _table_names(sync_conn) -> set[str]:
@@ -88,6 +103,10 @@ class TestUpgradeDowngrade:
         before = await conn.run_sync(_table_names)
         assert before >= RECIPE_TABLES
 
+        had_recipe_swap = "recipe_swap" in before
+        if had_recipe_swap:
+            await conn.run_sync(_run_recipe_swap, "downgrade")
+
         had_cooking_session = "cooking_session" in before
         if had_cooking_session:
             await conn.run_sync(_run_cooking_session, "downgrade")
@@ -102,3 +121,5 @@ class TestUpgradeDowngrade:
 
         if had_cooking_session:
             await conn.run_sync(_run_cooking_session, "upgrade")
+        if had_recipe_swap:
+            await conn.run_sync(_run_recipe_swap, "upgrade")

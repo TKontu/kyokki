@@ -19,6 +19,7 @@ from app.models.recipe import (
     RecipeIngredient,
     RecipeSection,
     RecipeStep,
+    RecipeSwap,
 )
 from app.models.shopping_list_item import ShoppingListItem
 from app.models.store_product_alias import StoreProductAlias
@@ -45,5 +46,6 @@ __all__ = [
     "Ingredient",
     "IngredientName",
     "RecipeIngredient",
+    "RecipeSwap",
     "CookingSession",
 ]

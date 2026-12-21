@@ -33,9 +33,8 @@ class TestTheRevision:
     def test_it_follows_recipes(self) -> None:
         assert _load_migration().down_revision == "c1a9f3e82b47"
 
-    def test_it_is_the_only_head(self) -> None:
-        (head,) = _script().get_heads()
-        assert head == _load_migration().revision
+    # Was "the only head" until RC6's e7b2c4d89a15 followed it
+    # (`test_recipe_swap_migration.py`); that test owns the head now.
 
     def test_history_stays_one_line_through_it(self) -> None:
         script = _script()
