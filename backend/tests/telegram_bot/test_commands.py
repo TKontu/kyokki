@@ -15,13 +15,20 @@ from app.models.product_name import ProductName
 from app.models.receipt import Receipt
 from app.models.shopping_list_item import ShoppingListItem
 from app.telegram_bot import messages
+from app.telegram_bot.commands import NameAmount, UnknownUnit, parse_name_amount
 from app.telegram_bot.handlers import BotHandler
 
 from .conftest import FakeTelegram
 
 ALLOWED = 1001
 STRANGER = 2002
-UNIT_TYPES = {"dl": "volume", "g": "weight", "pcs": "count"}
+UNIT_TYPES = {
+    "dl": "volume",
+    "g": "weight",
+    "pcs": "count",
+    "tsp": "volume",
+    "tbsp": "volume",
+}
 
 
 class FakeNotifier:
@@ -183,9 +190,14 @@ class TestAccessAndHelp:
     async def test_help_and_start_list_the_commands(self, handler, telegram):
         await _say(handler, "/help")
         await _say(handler, "/start")
+        await _say(handler, "/ohje")
 
-        assert _replies(telegram) == [messages.help_text(), messages.help_text()]
-        for command in ("/list", "/add", "/bought", "/used"):
+        assert _replies(telegram) == [
+            messages.help_text(),
+            messages.help_text(),
+            messages.help_text(),
+        ]
+        for command in ("/lista", "/lisaa", "/ostettu", "/kaytetty", "/ohje"):
             assert command in messages.help_text()
 
     async def test_plain_text_still_gets_the_help(self, handler, telegram, db):
@@ -224,7 +236,7 @@ class TestList:
         await _say(handler, "/list")
 
         assert _replies(telegram) == [messages.list_empty_text()]
-        assert messages.list_empty_text() == "The shopping list is empty."
+        assert messages.list_empty_text() == "Ostoslista on tyhjä."
 
     async def test_open_rows_numbered_in_the_shopping_screen_order(
         self, handler, telegram, db
@@ -240,9 +252,9 @@ class TestList:
 
         (reply,) = _replies(telegram)
         assert reply.splitlines() == [
-            "1. Milk — 2 l (urgent)",
-            "2. Bread — 1 pcs",
-            "3. Candles — 1 pcs (low)",
+            "1. Milk — 2 l (kiireellinen)",
+            "2. Bread — 1 kpl",
+            "3. Candles — 1 kpl (matala)",
         ]
 
     async def test_bot_name_suffix_is_accepted(self, handler, telegram, db):
@@ -250,7 +262,7 @@ class TestList:
 
         await _say(handler, "/list@KyokkiBot")
 
-        assert _replies(telegram) == ["1. Bread — 1 pcs"]
+        assert _replies(telegram) == ["1. Bread — 1 kpl"]
 
 
 class TestAdd:
@@ -312,7 +324,7 @@ class TestAdd:
         (row,) = await _rows(db)
         assert row.product_master_id is None
         assert (row.name, row.unit) == ("milk", "pcs")
-        assert "not linked" in _replies(telegram)[0]
+        assert "ei yhdistetty" in _replies(telegram)[0]
 
     async def test_without_a_name_explains_the_usage(
         self, handler, telegram, db, broadcast
@@ -532,7 +544,7 @@ class TestUsed:
         await _say(handler, "/used milk 1 dl")
 
         (reply,) = _replies(telegram)
-        assert reply.startswith("Which one")
+        assert reply.startswith("Mikä näistä")
         assert len(reply.splitlines()) - 1 <= 5
         items = (await db.execute(select(InventoryItem))).scalars().all()
         assert all(item.current_quantity == Decimal("10") for item in items)
@@ -547,7 +559,7 @@ class TestUsed:
         await _say(handler, "/used milk")
 
         (reply,) = _replies(telegram)
-        assert reply.startswith("Which one")
+        assert reply.startswith("Mikä näistä")
         assert "Oat milk" in reply
 
     async def test_insufficient_stock_changes_nothing(
@@ -576,7 +588,7 @@ class TestUsed:
 
         await db.refresh(item)
         assert item.current_quantity == Decimal("10")
-        assert _replies(telegram)[0].startswith("Nothing changed")
+        assert _replies(telegram)[0].startswith("Mitään ei muutettu")
         after_decrease.assert_not_awaited()
 
     async def test_without_a_name_explains_the_usage(
@@ -585,3 +597,89 @@ class TestUsed:
         await _say(handler, "/used")
 
         assert _replies(telegram) == [messages.used_usage_text()]
+
+
+class TestParseNameAmountFinnishUnits:
+    @pytest.mark.parametrize(
+        ("args", "expected"),
+        [
+            ("suola 2 tl", NameAmount("suola", Decimal("2"), "tsp")),
+            ("suola 2tl", NameAmount("suola", Decimal("2"), "tsp")),
+            ("suola 1,5 TL", NameAmount("suola", Decimal("1.5"), "tsp")),
+            ("öljy 1 rkl", NameAmount("öljy", Decimal("1"), "tbsp")),
+            ("öljy 3rkl", NameAmount("öljy", Decimal("3"), "tbsp")),
+            ("öljy 2 RKL", NameAmount("öljy", Decimal("2"), "tbsp")),
+            ("kananmunat 6 kpl", NameAmount("kananmunat", Decimal("6"), "kpl")),
+        ],
+    )
+    def test_finnish_units_are_accepted(self, args, expected):
+        assert parse_name_amount(args) == expected
+
+    def test_unknown_unit_still_raises(self):
+        with pytest.raises(UnknownUnit) as exc_info:
+            parse_name_amount("maito 2 pullo")
+        assert exc_info.value.unit == "pullo"
+
+
+class TestFinnishCommandAliases:
+    async def test_lista_and_ostettu_by_number(self, handler, telegram, db, broadcast):
+        bread = await _row(db, "Ruisleipä", minutes_ago=5)
+        milk = await _row(db, "Maito", quantity="2", unit="l", priority="urgent")
+
+        await _say(handler, "/lista")
+        await _say(handler, "/ostettu 1")
+
+        await db.refresh(milk)
+        await db.refresh(bread)
+        assert milk.is_purchased
+        assert not bread.is_purchased
+        assert _replies(telegram)[0].splitlines() == [
+            "1. Maito — 2 l (kiireellinen)",
+            "2. Ruisleipä — 1 kpl",
+        ]
+        assert _replies(telegram)[1] == messages.bought_text("Maito")
+
+    async def test_lista_with_bot_suffix(self, handler, telegram, db):
+        await _row(db, "Leipä")
+        await _say(handler, "/lista@KyokkiBot")
+        assert _replies(telegram) == ["1. Leipä — 1 kpl"]
+
+    @pytest.mark.parametrize("cmd", ["/lisaa", "/lisää"])
+    async def test_lisaa_aliases_with_finnish_units(
+        self, handler, telegram, db, broadcast, cmd
+    ):
+        await _say(handler, f"{cmd} suola 2 tl")
+        await _say(handler, f"{cmd} öljy 1 rkl")
+
+        rows = await _rows(db)
+        assert {(r.name, r.quantity, r.unit) for r in rows} == {
+            ("suola", Decimal("2"), "tsp"),
+            ("öljy", Decimal("1"), "tbsp"),
+        }
+        assert "2 tl" in _replies(telegram)[0]
+        assert "1 rkl" in _replies(telegram)[1]
+
+    async def test_ostettu_by_name(self, handler, telegram, db, broadcast):
+        bread = await _row(db, "Ruisleipä")
+
+        await _say(handler, "/ostettu ruisleipä")
+
+        await db.refresh(bread)
+        assert bread.is_purchased
+        assert _replies(telegram) == [messages.bought_text("Ruisleipä")]
+
+    @pytest.mark.parametrize("cmd", ["/kaytetty", "/käytetty"])
+    async def test_kaytetty_aliases_with_finnish_units(
+        self, handler, telegram, db, broadcast, after_decrease, cmd
+    ):
+        salt = await _product(db, "Suola", unit="tsp")
+        item = await _item(db, salt, "5", unit="tsp")
+
+        await _say(handler, f"{cmd} suola 2 tl")
+
+        await db.refresh(item)
+        assert item.current_quantity == Decimal("3")
+        assert _replies(telegram) == [
+            messages.used_text("Suola", Decimal("5"), Decimal("3"), "tsp")
+        ]
+        assert "5 → 3 tl" in _replies(telegram)[0]

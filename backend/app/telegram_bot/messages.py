@@ -14,71 +14,116 @@ MAX_NEW_NAMES = 8
 MAX_NAME_CHARS = 60
 
 _STORE_NAMES = {
-    "s-group": "S-group",
-    "k-group": "K-group",
+    "s-group": "S-ryhmä",
+    "k-group": "K-ryhmä",
     "lidl": "Lidl",
     "tokmanni": "Tokmanni",
 }
 
+_UNIT_LABELS = {
+    "pcs": "kpl",
+    "tsp": "tl",
+    "tbsp": "rkl",
+}
+
+_WEEKDAYS = (
+    "maanantaina",
+    "tiistaina",
+    "keskiviikkona",
+    "torstaina",
+    "perjantaina",
+    "lauantaina",
+    "sunnuntaina",
+)
+
+_MONTHS = (
+    "",
+    "tammikuuta",
+    "helmikuuta",
+    "maaliskuuta",
+    "huhtikuuta",
+    "toukokuuta",
+    "kesäkuuta",
+    "heinäkuuta",
+    "elokuuta",
+    "syyskuuta",
+    "lokakuuta",
+    "marraskuuta",
+    "joulukuuta",
+)
+
+
+def unit_text(unit: str) -> str:
+    """Display canonical units in natural Finnish (``pcs`` -> ``kpl``, ``tsp`` -> ``tl``)."""
+    return _UNIT_LABELS.get(unit, unit)
+
 
 def help_text() -> str:
     return (
-        "Share receipts here and Kyokki reads them.\n"
-        "- Order PDFs (S-kaupat, K-Ruoka)\n"
-        "- S-Group and K-Plussa app receipts or screenshots\n"
-        "- Photos of paper receipts, best sent as a file (uncompressed)\n"
-        "You get a summary when a receipt has been read. Review it on the iPad.\n"
+        "Jaa kuitit tänne, niin Kyokki lukee ne.\n"
+        "- Tilaus-PDF:t (S-kaupat, K-Ruoka)\n"
+        "- S-ryhmän ja K-Plussan sovelluskuitit tai kuvakaappaukset\n"
+        "- Valokuvat paperikuiteista, mieluiten tiedostona (pakkaamattomana)\n"
+        "Saat yhteenvedon, kun kuitti on luettu. Tarkista se iPadilla.\n"
         "\n"
-        "Commands:\n"
-        "/list - the shopping list, numbered\n"
-        "/add <name> [amount] [unit] - add to the list, e.g. /add milk 2 l\n"
-        "/bought <number or name> - tick a line bought, e.g. /bought 2\n"
-        "/used <name> [amount] [unit] - record something used up, e.g. /used milk 2 dl\n"
-        "/help - this text"
+        "Komennot (myös englanninkieliset komennot toimivat):\n"
+        "/lista - ostoslista numeroituna\n"
+        "/lisaa <nimi> [määrä] [yksikkö] - lisää listalle, esim. /lisaa maito 2 l\n"
+        "/ostettu <numero tai nimi> - merkitse rivi ostetuksi, esim. /ostettu 2\n"
+        "/kaytetty <nimi> [määrä] [yksikkö] - kirjaa käytetyksi, esim. /kaytetty maito 2 dl\n"
+        "/ohje - tämä ohje"
     )
 
 
 def unknown_chat_text(chat_id: int) -> str:
     return (
-        f"This bot is private. Your chat id is {chat_id}.\n"
-        "To use it, add the id to TELEGRAM_ALLOWED_CHAT_IDS and restart kyokki-telegram."
+        f"Tämä botti on yksityinen. Keskustelutunnuksesi on {chat_id}.\n"
+        "Ota se käyttöön lisäämällä tunnus asetukseen TELEGRAM_ALLOWED_CHAT_IDS "
+        "ja käynnistämällä kyokki-telegram uudelleen."
     )
 
 
 def received_text(ahead: int) -> str:
     if ahead <= 0:
-        return "Received, reading the receipt…"
-    return f"Received, queued ({ahead} ahead)…"
+        return "Vastaanotettu, luetaan kuittia…"
+    return f"Vastaanotettu, jonossa ({ahead} edellä)…"
 
 
 def gpu_waiting_text(start: datetime | None, now: datetime) -> str:
     """The receipt waits for the GPU (GQ2); ``start`` None when nobody knows how long."""
     if start is None:
-        return "Waiting for the GPU."
+        return "Odotetaan näytönohjainta."
     local, today = start.astimezone(TZ), now.astimezone(TZ).date()
     if local.date() == today:
         day = ""
     elif local.date() < today + timedelta(days=7):
-        day = f"on {local:%A} "
+        day = f"{_WEEKDAYS[local.weekday()]} "
     else:
-        day = f"on {local.day} {local:%B} "
-    return f"Waiting for the GPU. Reading should start {day}at about {local:%H:%M}."
+        day = f"{local.day}. {_MONTHS[local.month]} "
+    return f"Odotetaan näytönohjainta. Lukeminen alkaa arviolta {day}klo {local:%H:%M}."
 
 
 def gpu_refused_text() -> str:
-    return "The receipt is saved, but reading has stopped. Check the server settings."
+    return (
+        "Kuitti on tallennettu, mutta lukeminen on pysähtynyt. "
+        "Tarkista palvelimen asetukset."
+    )
 
 
 def unsupported_text() -> str:
-    return "Unsupported file. Send a PDF, JPEG, PNG or WebP receipt."
+    return (
+        "Tiedostotyyppiä ei tueta. Lähetä kuitti PDF-, JPEG-, PNG- tai WebP-tiedostona."
+    )
 
 
 def too_large_text() -> str:
-    return "The file is over 20 MB, which bots cannot download. Send a smaller file."
+    return (
+        "Tiedosto on yli 20 MB, jota botit eivät voi ladata. Lähetä pienempi tiedosto."
+    )
 
 
 def download_failed_text() -> str:
-    return "Could not download the file from Telegram. Try sending it again."
+    return "Tiedoston lataus Telegramista epäonnistui. Yritä lähettää se uudelleen."
 
 
 def failure_text(reason: str | None) -> str:
@@ -91,29 +136,32 @@ def failure_text(reason: str | None) -> str:
     """
     lowered = (reason or "").lower()
     if "deleted" in lowered:
-        text = "The receipt was deleted. Scan it again if you still have it."
+        text = "Kuitti poistettiin. Skannaa se uudelleen, jos se on vielä tallessa."
     elif (
         "stale" in lowered
         or "queued again" in lowered
         or "stopped processing" in lowered
     ):
-        text = "The reader is busy, try again later. It is saved; retry it on the iPad."
+        text = (
+            "Lukija on varattu, yritä myöhemmin uudelleen. "
+            "Kuitti on tallennettu; yritä uudelleen iPadilla."
+        )
     else:
-        text = "Couldn't read the receipt. It is saved; retry it on the iPad."
+        text = "Kuittia ei voitu lukea. Se on tallennettu; yritä uudelleen iPadilla."
     return text[:TELEGRAM_TEXT_LIMIT]
 
 
 def _store(receipt: ReceiptResponse) -> str:
     chain = receipt.store_chain
     if not chain:
-        return "Unknown store"
+        return "Tuntematon kauppa"
     return _STORE_NAMES.get(chain, chain[:1].upper() + chain[1:])
 
 
 def _date(receipt: ReceiptResponse) -> str:
     day = receipt.purchase_date
     if day is None:
-        return "date not read"
+        return "päivämäärää ei luettu"
     return f"{day.day}.{day.month}.{day.year}"
 
 
@@ -122,26 +170,26 @@ def _short(name: str) -> str:
 
 
 def result_text(receipt: ReceiptResponse) -> str:
-    """E.g. ``S-group, 2.1.2026: 49 items, 3 matched. New: A, B, … (+38). Review on the iPad.``"""
+    """E.g. ``S-ryhmä, 2.1.2026: 49 tuotetta, 3 tunnistettu. Uudet: A, B, … (+38). Tarkista iPadilla.``"""
     items = receipt.items
     matched = sum(1 for item in items if item.product_id is not None)
-    noun = "item" if len(items) == 1 else "items"
+    noun = "tuote" if len(items) == 1 else "tuotetta"
     lines = [
-        f"{_store(receipt)}, {_date(receipt)}: {len(items)} {noun}, {matched} matched."
+        f"{_store(receipt)}, {_date(receipt)}: {len(items)} {noun}, {matched} tunnistettu."
     ]
 
     new_names = [_short(item.name) for item in items if item.product_id is None]
     if new_names:
         shown = ", ".join(new_names[:MAX_NEW_NAMES])
         rest = len(new_names) - MAX_NEW_NAMES
-        lines.append(f"New: {shown}, … (+{rest})" if rest > 0 else f"New: {shown}")
+        lines.append(f"Uudet: {shown}, … (+{rest})" if rest > 0 else f"Uudet: {shown}")
 
     if receipt.extraction_method == "heuristic":
         lines.append(
-            "Read without the AI model; names are as printed. "
-            "Retry on the iPad when the model is back."
+            "Luettu ilman tekoälymallia; nimet ovat kuitin mukaisia. "
+            "Yritä uudelleen iPadilla, kun malli on taas käytettävissä."
         )
-    lines.append("Review on the iPad.")
+    lines.append("Tarkista iPadilla.")
     return "\n".join(lines)[:TELEGRAM_TEXT_LIMIT]
 
 
@@ -165,16 +213,19 @@ def with_review_link(text: str, public_url: str | None, receipt_id: UUID) -> str
 def duplicate_text(receipt: ReceiptResponse) -> str:
     status = receipt.processing_status
     if status in (ReceiptStatus.COMPLETED, ReceiptStatus.CONFIRMED):
-        return "Already received.\n" + result_text(receipt)
+        return "Kuitti on jo vastaanotettu.\n" + result_text(receipt)
     if status == ReceiptStatus.FAILED:
-        return "Already received, but it could not be read. Retry it on the iPad."
-    return "Already received, it is still being read."
+        return (
+            "Kuitti on jo vastaanotettu, mutta sitä ei voitu lukea. "
+            "Yritä uudelleen iPadilla."
+        )
+    return "Kuitti on jo vastaanotettu, sitä luetaan yhä."
 
 
 # Commands (CL3)
 
 MAX_CANDIDATES = 5
-_PRIORITY_NOTES = {"urgent": " (urgent)", "low": " (low)"}
+_PRIORITY_NOTES = {"urgent": " (kiireellinen)", "low": " (matala)"}
 
 
 def amount_text(value: Decimal) -> str:
@@ -184,9 +235,9 @@ def amount_text(value: Decimal) -> str:
 
 
 def shopping_list_text(rows: Sequence[Any]) -> str:
-    """Numbered open lines, ``1. Milk — 2 l (urgent)``, in the order given."""
+    """Numbered open lines, ``1. Maito — 2 l (kiireellinen)``, in the order given."""
     lines = [
-        f"{number}. {_short(str(row.name))} — {amount_text(row.quantity)} {row.unit}"
+        f"{number}. {_short(str(row.name))} — {amount_text(row.quantity)} {unit_text(str(row.unit))}"
         f"{_PRIORITY_NOTES.get(str(row.priority), '')}"
         for number, row in enumerate(rows, start=1)
     ]
@@ -194,85 +245,101 @@ def shopping_list_text(rows: Sequence[Any]) -> str:
 
 
 def list_empty_text() -> str:
-    return "The shopping list is empty."
+    return "Ostoslista on tyhjä."
 
 
 def added_text(name: str, quantity: Decimal, unit: str, *, linked: bool) -> str:
     link = (
-        "linked to the product"
+        "yhdistetty tuotteeseen"
         if linked
-        else "not linked to a product, so a restock will not tick it off"
+        else "ei yhdistetty tuotteeseen, joten varaston täydennys ei kuittaa sitä ostetuksi"
     )
-    return f"Added {_short(name)} — {amount_text(quantity)} {unit} ({link})."
+    return (
+        f"Lisätty {_short(name)} — {amount_text(quantity)} {unit_text(unit)} ({link})."
+    )
 
 
 def add_usage_text() -> str:
-    return "Say what to add, e.g. /add milk or /add milk 2 l."
+    return "Kerro mitä lisätään, esim. /lisaa maito tai /lisaa maito 2 l."
 
 
 def unknown_unit_text(unit: str) -> str:
-    return f"Unknown unit {_short(unit)!r}. Use l, dl, cl, ml, kg, g, tsp, tbsp or pcs."
+    return (
+        f"Tuntematon yksikkö {_short(unit)!r}. "
+        "Käytä yksikköä l, dl, cl, ml, kg, g, tl, rkl tai kpl."
+    )
 
 
 def bought_usage_text() -> str:
-    return "Say which line, e.g. /bought 2 (the number from /list) or /bought milk."
+    return (
+        "Kerro mikä rivi, esim. /ostettu 2 (numero komennosta /lista) "
+        "tai /ostettu maito."
+    )
 
 
 def bought_text(name: str) -> str:
-    return f"Ticked {_short(name)} as bought."
+    return f"Merkitty ostetuksi: {_short(name)}."
 
 
 def list_changed_text() -> str:
-    return "The list has changed since your last /list. Send /list and try again."
+    return (
+        "Lista on muuttunut viimeisimmän /lista-komennon jälkeen. "
+        "Lähetä /lista ja yritä uudelleen."
+    )
 
 
 def no_such_number_text(number: int, count: int) -> str:
-    noun = "line" if count == 1 else "lines"
-    return f"There is no line {number}: your last /list had {count} {noun}."
+    noun = "rivi" if count == 1 else "riviä"
+    return f"Riviä {number} ei ole: viimeisimmässä /lista-viestissä oli {count} {noun}."
 
 
 def bought_not_found_text(name: str) -> str:
-    return f"Nothing on the list is called {_short(name)!r}. Send /list to see it."
+    return f"Listalla ei ole riviä nimeltä {_short(name)!r}. Katso lista komennolla /lista."
 
 
 def bought_ambiguous_text(names: Sequence[str]) -> str:
     shown = ", ".join(_short(name) for name in names[:MAX_CANDIDATES])
     rest = len(names) - MAX_CANDIDATES
     more = f", … (+{rest})" if rest > 0 else ""
-    return f"Several lines match: {shown}{more}. Send /list and tick one by number."
+    return f"Useampi rivi täsmää: {shown}{more}. Lähetä /lista ja kuittaa numerolla."
 
 
 def used_usage_text() -> str:
-    return "Say what was used, e.g. /used eggs or /used milk 2 dl."
+    return "Kerro mitä käytettiin, esim. /kaytetty kananmunat tai /kaytetty maito 2 dl."
 
 
 def used_text(name: str, before: Decimal, after: Decimal, unit: str) -> str:
-    return f"Used {_short(name)}: {amount_text(before)} → {amount_text(after)} {unit}."
+    return (
+        f"Käytetty {_short(name)}: {amount_text(before)} → "
+        f"{amount_text(after)} {unit_text(unit)}."
+    )
 
 
 def used_needs_amount_text(name: str, unit: str) -> str:
     return (
-        f"How much {_short(name)} was used? "
-        f"Add the amount, e.g. /used {_short(name).lower()} 2 {unit}."
+        f"Kuinka paljon tuotetta {_short(name)} käytettiin? "
+        f"Lisää määrä, esim. /kaytetty {_short(name).lower()} 2 {unit_text(unit)}."
     )
 
 
 def not_found_text(name: str) -> str:
-    return f"No product is called {_short(name)!r}. Nothing changed."
+    return f"Tuotetta nimeltä {_short(name)!r} ei löytynyt. Mitään ei muutettu."
 
 
 def ambiguous_text(name: str, candidates: Sequence[str]) -> str:
-    lines = [f"Which one is {_short(name)!r}? Nothing changed. Try one of:"]
+    lines = [
+        f"Mikä näistä on {_short(name)!r}? Mitään ei muutettu. Kokeile jotain näistä:"
+    ]
     lines.extend(f"- {_short(candidate)}" for candidate in candidates[:MAX_CANDIDATES])
     return "\n".join(lines)
 
 
 def insufficient_text(name: str, available: Decimal, unit: str) -> str:
     return (
-        f"Only {amount_text(available)} {unit} of {_short(name)} is in stock. "
-        "Nothing changed."
+        f"Varastossa on vain {amount_text(available)} {unit_text(unit)} "
+        f"tuotetta {_short(name)}. Mitään ei muutettu."
     )
 
 
 def invalid_consume_text(reason: str) -> str:
-    return f"Nothing changed: {reason[:200]}"
+    return f"Mitään ei muutettu: {reason[:200]}"

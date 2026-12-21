@@ -216,7 +216,7 @@ class TestFiles:
 
         assert await _receipt_count(db_session) == 1
         assert len(queue.watched) == 1
-        assert telegram.sent[1][1].startswith("Already received")
+        assert telegram.sent[1][1].startswith("Kuitti on jo vastaanotettu")
 
     async def test_download_failure_replies_and_queues_nothing(
         self, session_factory, db_session
@@ -230,6 +230,8 @@ class TestFiles:
 
         await handler.handle_update(_update(ALLOWED, document=_document()))
 
-        assert telegram.sent[0][1].startswith("Could not download")
+        assert telegram.sent[0][1].startswith(
+            "Tiedoston lataus Telegramista epäonnistui"
+        )
         assert queue.empty()
         assert await _receipt_count(db_session) == 0

@@ -58,7 +58,7 @@ async def test_completed_receipt_edits_the_message_with_the_summary(
 
     ((chat_id, message_id, text),) = telegram.edited
     assert (chat_id, message_id) == (1001, 55)
-    assert text.startswith("S-group, date not read: 1 item, 0 matched.")
+    assert text.startswith("S-ryhmä, päivämäärää ei luettu: 1 tuote, 0 tunnistettu.")
     assert notifier.pending == {}
 
 
@@ -75,7 +75,7 @@ async def test_failed_receipt_edits_the_message_without_the_raw_error(
         await notifier.check_once()
 
     text = telegram.edited[0][2]
-    assert text.startswith("Couldn't read the receipt")
+    assert text.startswith("Kuittia ei voitu lukea.")
     assert "192.168" not in text
     assert "ConnectionError" not in text
     # The raw reason still reaches the log, just not the cook-facing reply.
@@ -111,7 +111,7 @@ async def test_deleted_receipt_is_reported_and_forgotten(db_session, session_fac
 
     await notifier.check_once()
 
-    assert telegram.edited[0][2].startswith("The receipt was deleted")
+    assert telegram.edited[0][2].startswith("Kuitti poistettiin.")
     assert notifier.pending == {}
 
 
@@ -132,7 +132,7 @@ async def test_edit_failure_falls_back_to_a_new_message(db_session, session_fact
     await notifier.check_once()
 
     assert telegram.sent[0][0] == 1001
-    assert telegram.sent[0][1].startswith("Couldn't read the receipt")
+    assert telegram.sent[0][1].startswith("Kuittia ei voitu lukea.")
     assert "bad file" not in telegram.sent[0][1]
     assert notifier.pending == {}
 
@@ -190,7 +190,7 @@ async def test_a_watched_receipt_is_edited_by_a_restarted_notifier_exactly_once(
 
     ((chat_id, message_id, text),) = telegram.edited
     assert (chat_id, message_id) == (1001, 55)
-    assert text.startswith("S-group, date not read: 1 item, 0 matched.")
+    assert text.startswith("S-ryhmä, päivämäärää ei luettu: 1 tuote, 0 tunnistettu.")
     row = await _row(db_session, receipt.id, 1001)
     assert row is not None and row.notified_at is not None
 
@@ -233,7 +233,9 @@ async def test_a_mail_or_folder_receipt_read_after_start_goes_to_every_allowed_c
     assert telegram.edited == []
     assert sorted(chat for chat, _ in telegram.sent) == [1001, 2002]
     for _, text in telegram.sent:
-        assert text.startswith("S-group, date not read: 1 item, 0 matched.")
+        assert text.startswith(
+            "S-ryhmä, päivämäärää ei luettu: 1 tuote, 0 tunnistettu."
+        )
     for chat_id in (1001, 2002):
         row = await _row(db_session, receipt.id, chat_id)
         assert row is not None and row.notified_at is not None
@@ -245,7 +247,7 @@ async def test_a_failed_mail_receipt_is_reported_too(db_session, session_factory
     await _receipt(db_session, ReceiptStatus.FAILED, error="Receipt processing failed")
 
     assert await notifier.check_once() == 1
-    assert telegram.sent[0][1].startswith("Couldn't read the receipt")
+    assert telegram.sent[0][1].startswith("Kuittia ei voitu lukea.")
 
 
 async def test_a_receipt_still_being_read_is_not_announced_yet(
@@ -341,7 +343,7 @@ async def test_without_a_public_url_there_is_no_link(db_session, session_factory
 
     text = telegram.edited[0][2]
     assert "/receipt/" not in text
-    assert text.endswith("Review on the iPad.")
+    assert text.endswith("Tarkista iPadilla.")
 
 
 # GQ2: while the receipt worker waits for the GPU, the acknowledgement says so.
@@ -349,7 +351,7 @@ async def test_without_a_public_url_there_is_no_link(db_session, session_factory
 WAIT_KEY = "kyokki:gpu_wait:receipts"
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)  # 14:00 in Helsinki, a Sunday
 START = datetime(2026, 12, 20, 14, 10, tzinfo=UTC)  # 16:10 in Helsinki
-AT_1610 = "Waiting for the GPU. Reading should start at about 16:10."
+AT_1610 = "Odotetaan näytönohjainta. Lukeminen alkaa arviolta klo 16:10."
 
 
 class NoEdit(FakeTelegram):
@@ -438,7 +440,7 @@ async def test_the_edit_follows_the_start_only_in_steps_of_15_minutes(
 
     assert [text for _, _, text in telegram.edited] == [
         AT_1610,
-        "Waiting for the GPU. Reading should start at about 16:25.",
+        "Odotetaan näytönohjainta. Lukeminen alkaa arviolta klo 16:25.",
         AT_1610,
     ]
 
@@ -455,7 +457,10 @@ async def test_an_unknown_start_is_left_out_and_added_once_known(
         await notifier.check_once()
 
     # A start that becomes unknown again is no better news than the one already shown
-    assert [text for _, _, text in telegram.edited] == ["Waiting for the GPU.", AT_1610]
+    assert [text for _, _, text in telegram.edited] == [
+        "Odotetaan näytönohjainta.",
+        AT_1610,
+    ]
 
 
 async def test_a_start_already_past_is_not_promised(db_session, session_factory, wait):
@@ -466,7 +471,7 @@ async def test_a_start_already_past_is_not_promised(db_session, session_factory,
 
     await notifier.check_once()
 
-    assert [text for _, _, text in telegram.edited] == ["Waiting for the GPU."]
+    assert [text for _, _, text in telegram.edited] == ["Odotetaan näytönohjainta."]
 
 
 async def test_a_refusal_and_its_end_are_each_said_once(
@@ -482,7 +487,7 @@ async def test_a_refusal_and_its_end_are_each_said_once(
 
     assert [text for _, _, text in telegram.edited] == [
         AT_1610,
-        "The receipt is saved, but reading has stopped. Check the server settings.",
+        "Kuitti on tallennettu, mutta lukeminen on pysähtynyt. Tarkista palvelimen asetukset.",
         AT_1610,
     ]
     assert telegram.sent == []
@@ -503,7 +508,7 @@ async def test_the_result_replaces_the_wait(db_session, session_factory, wait):
     assert await notifier.check_once() == 1
 
     assert len(telegram.edited) == 2
-    assert telegram.edited[-1][2].startswith("S-group, date not read: 1 item")
+    assert telegram.edited[-1][2].startswith("S-ryhmä, päivämäärää ei luettu: 1 tuote")
     assert telegram.sent == []
     assert notifier.pending == {}
 
@@ -527,7 +532,7 @@ async def test_a_failed_wait_edit_sends_nothing_and_is_not_hammered(
     assert await notifier.check_once() == 1
     ((chat_id, text),) = telegram.sent
     assert chat_id == 1001
-    assert text.startswith("S-group, date not read: 1 item")
+    assert text.startswith("S-ryhmä, päivämäärää ei luettu: 1 tuote")
 
 
 async def test_the_result_still_arrives_after_a_restart_during_the_wait(
@@ -547,7 +552,7 @@ async def test_the_result_still_arrives_after_a_restart_during_the_wait(
 
     await _finish(db_session, receipt)
     assert await after.check_once() == 1
-    assert telegram.edited[-1][2].startswith("S-group, date not read: 1 item")
+    assert telegram.edited[-1][2].startswith("S-ryhmä, päivämäärää ei luettu: 1 tuote")
     assert telegram.sent == []
 
 

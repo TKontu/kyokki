@@ -46,6 +46,23 @@ LIST_LIMIT = 100
 _AMOUNT = re.compile(r"^(\d+(?:[.,]\d+)?)([^\W\d_]+)?$")
 _NUMBER = re.compile(r"^\d+$")
 
+# Finnish unit aliases normalised to canonical names accepted by ``canonical_factor``
+_UNIT_ALIASES: dict[str, str] = {
+    "tl": "tsp",
+    "rkl": "tbsp",
+}
+
+# Finnish slash-command aliases mapped to the canonical English command names
+_COMMAND_ALIASES: dict[str, str] = {
+    "/lista": "/list",
+    "/lisaa": "/add",
+    "/lisää": "/add",
+    "/ostettu": "/bought",
+    "/kaytetty": "/used",
+    "/käytetty": "/used",
+    "/ohje": "/help",
+}
+
 
 class UnknownUnit(ValueError):
     def __init__(self, unit: str) -> None:
@@ -82,10 +99,12 @@ def parse_name_amount(args: str) -> NameAmount:
         return NameAmount(name=" ".join(tokens))
 
     if unit is not None:
+        normalized_unit = _UNIT_ALIASES.get(unit.strip().lower(), unit)
         try:
-            canonical_factor(unit)
+            canonical_factor(normalized_unit)
         except ValueError:
             raise UnknownUnit(unit) from None
+        unit = normalized_unit
     try:
         value = Decimal(amount.replace(",", "."))
     except InvalidOperation:  # pragma: no cover - the pattern only admits numbers
@@ -121,16 +140,17 @@ class Commands:
     async def handle(self, chat_id: int, text: str) -> str:
         head, _, args = text.strip().partition(" ")
         command = head.split("@", 1)[0].lower()
+        canonical = _COMMAND_ALIASES.get(command, command)
         args = args.strip()
-        if command == "/list":
+        if canonical == "/list":
             reply = await self._list(chat_id)
-        elif command == "/add":
+        elif canonical == "/add":
             reply = await self._add(args)
-        elif command == "/bought":
+        elif canonical == "/bought":
             reply = await self._bought(chat_id, args)
-        elif command == "/used":
+        elif canonical == "/used":
             reply = await self._used(args)
-        elif command in ("/help", "/start"):
+        elif canonical in ("/help", "/start"):
             reply = _Reply(messages.help_text(), "help")
         else:
             reply = _Reply(messages.help_text(), "unknown_command")
