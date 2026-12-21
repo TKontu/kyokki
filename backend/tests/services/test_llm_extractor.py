@@ -24,6 +24,7 @@ from app.services.llm_extractor import (
     number_receipt_lines,
     parse_completion,
     prefilter_receipt_text,
+    prompt_lines,
 )
 
 CATEGORIES = [
@@ -1157,3 +1158,61 @@ class TestConfigurationErrors:
             await extract_from_text(RECEIPT_TEXT, CATEGORIES)
 
         assert caught.value.raw_completion is None
+
+
+class TestHtmlTableReceiptLines:
+    """RV6: HTML tables returned by OCR become one numbered line per table row."""
+
+    def test_table_rows_become_separate_numbered_lines(self):
+        raw = (
+            "NORTHERN GROCER\n"
+            "<table>"
+            "<thead><tr><th colspan='2'>ITEMS</th></tr></thead>"
+            "<tbody>"
+            "<tr><td>OAT MILK 1L</td><td>2,45</td></tr>"
+            "<tr><td>BREAD &amp; ROLLS</td><td>3,90&nbsp;B</td></tr>"
+            "<tr><td>   </td><td></td></tr>"
+            "<tr><td>WHOLE<br/>GRAIN PASTA</td><td>1,85</td></tr>"
+            "</tbody>"
+            "<tfoot><tr><td>TOTAL</td><td>8,20</td></tr></tfoot>"
+            "</table>\n"
+            "THANK YOU"
+        )
+        expected = [
+            "NORTHERN GROCER",
+            "ITEMS",
+            "OAT MILK 1L 2,45",
+            "BREAD & ROLLS 3,90 B",
+            "WHOLE GRAIN PASTA 1,85",
+            "TOTAL 8,20",
+            "THANK YOU",
+        ]
+        assert prompt_lines(raw) == expected
+        assert number_receipt_lines(raw) == list(enumerate(expected, start=1))
+
+    def test_case_insensitive_tags_and_inline_surrounding_text(self):
+        raw = (
+            "HEADER <TABLE border='1'>"
+            "<TR><TD rowspan='1'>APPLE</TD><TD>1,50</TD></TR>"
+            "</TABLE> FOOTER"
+        )
+        assert prompt_lines(raw) == ["HEADER", "APPLE 1,50", "FOOTER"]
+
+    def test_non_table_angle_brackets_are_preserved(self):
+        plain = "YOGHURT FAT < 5%\nTEMP > 4C\nMILK 1,29"
+        assert prompt_lines(plain) == ["YOGHURT FAT < 5%", "TEMP > 4C", "MILK 1,29"]
+
+        mixed = (
+            "YOGHURT FAT < 5%\n"
+            "<table><tr><td>MILK</td><td>1,29</td></tr></table>\n"
+            "TEMP > 4C"
+        )
+        assert prompt_lines(mixed) == ["YOGHURT FAT < 5%", "MILK 1,29", "TEMP > 4C"]
+
+    def test_multiple_tables_nested_cell_tags_and_unclosed_table(self):
+        raw = (
+            "<table><tr><td><b>MILK</b> <i>1L</i></td><td>1,29</td></tr></table>\n"
+            "MID\n"
+            "<table><tr><td>BREAD</td><td>2,50</td></tr>"
+        )
+        assert prompt_lines(raw) == ["MILK 1L 1,29", "MID", "BREAD 2,50"]

@@ -18,11 +18,12 @@ till prints: a line's amount stands at its end.
   A dotted time after a date anywhere on the line (``Kuitti 27.9.2026 klo 18.05``) is not
   either. ``clock_time`` marks the weaker case, a time after one short word (``KLO 11.49``),
   which reconciliation treats as an amount only when the sums say money is missing.
-- The receipt decides the precision (``amount_style``): ``cents`` when a line ends in a
-  two-decimal amount; ``mills`` when the model's total is printed with three decimals
-  (``TOTAL 3.150``, KWD, BHD); otherwise ``whole`` (JPY, HUF, ISK), where whole numbers count.
-  Outside ``mills`` a separator followed by exactly three digits is a thousands separator
-  ("1,299" is 1299), except after a lone 0 ("0,913" is a weight).
+- The receipt decides the precision (``amount_style``): ``mills`` when the model's total
+  is printed with three decimals (``TOTAL 3.150``, KWD, BHD); ``cents`` when a line ends in
+  a two-decimal amount or the model's total has cents (RV6); otherwise ``whole`` (JPY, HUF,
+  ISK), where whole numbers count. Outside ``mills`` a separator followed by exactly three
+  digits is a thousands separator ("1,299" is 1299), except after a lone 0 ("0,913" is a
+  weight).
 """
 
 import re
@@ -143,6 +144,8 @@ def amount_style(lines: Iterable[str], total: float | None = None) -> AmountStyl
         match = _end_amount(line)
         if match is not None and _decimals(match["number"]) == 2:
             return "cents"
+    if total is not None and abs(total - round(total)) >= 0.005:
+        return "cents"
     return "whole"
 
 
