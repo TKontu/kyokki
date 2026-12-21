@@ -3,20 +3,22 @@
  */
 
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ToastProvider } from '@/components/ui/Toast'
 import { LANGUAGE_KEY } from '@/lib/language'
 import recipesAPI from '@/lib/api/recipes'
 import RecipesPage from '@/app/recipes/page'
-import type { Recipe } from '@/types/recipe'
+import type { Recipe, RecipeAvailability } from '@/types/recipe'
 
 jest.mock('@/lib/api/recipes', () => ({
   __esModule: true,
   default: {
     listRecipes: jest.fn(),
+    listCookableRecipes: jest.fn(),
     getRecipe: jest.fn(),
+    getRecipeAvailability: jest.fn(),
     createRecipe: jest.fn(),
     updateRecipe: jest.fn(),
     deleteRecipe: jest.fn(),
@@ -99,6 +101,7 @@ function renderPage() {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockedAPI.listCookableRecipes.mockResolvedValue([])
   window.localStorage.setItem(LANGUAGE_KEY, 'fi')
 })
 
@@ -189,5 +192,114 @@ describe('RecipesPage', () => {
         steps: [expect.objectContaining({ text: 'Keitä pasta' })],
       })
     )
+  })
+
+  it('shows availability badges and filters by cookable and expiring recipes', async () => {
+    const pastaAvailability: RecipeAvailability = {
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      scaled_servings: null,
+      cookable: true,
+      available_ratio: 1,
+      required_count: 2,
+      available_count: 2,
+      partial_count: 0,
+      missing_count: 0,
+      unlinked_count: 0,
+      expiring_score: 0,
+      ingredients: [],
+    }
+    const soupAvailability: RecipeAvailability = {
+      recipe_id: 'rec-2',
+      recipe_name: 'Lohikeitto',
+      servings: 4,
+      scaled_servings: null,
+      cookable: false,
+      available_ratio: 0.75,
+      required_count: 4,
+      available_count: 3,
+      partial_count: 0,
+      missing_count: 1,
+      unlinked_count: 0,
+      expiring_score: 0.85,
+      ingredients: [],
+    }
+
+    mockedAPI.listRecipes.mockResolvedValue([PASTA, SOUP])
+    mockedAPI.listCookableRecipes.mockImplementation(async (params) =>
+      params?.strategy === 'expiring'
+        ? [soupAvailability, pastaAvailability]
+        : [pastaAvailability, soupAvailability]
+    )
+
+    renderPage()
+
+    expect(await screen.findByText('Tomaattipasta')).toBeInTheDocument()
+    expect(await screen.findByText('Voi kokata')).toBeInTheDocument()
+    expect(screen.getByText('3/4 saatavilla')).toBeInTheDocument()
+    expect(screen.getAllByText('Käyttää vanhenevia').length).toBeGreaterThanOrEqual(2)
+
+    // Filter to "Can cook now"
+    fireEvent.click(screen.getByRole('button', { name: 'Voi kokata nyt' }))
+    expect(screen.getByText('Tomaattipasta')).toBeInTheDocument()
+    expect(screen.queryByText('Lohikeitto')).not.toBeInTheDocument()
+
+    // Filter to "Uses expiring"
+    fireEvent.click(screen.getByRole('button', { name: 'Käyttää vanhenevia' }))
+    await waitFor(() =>
+      expect(mockedAPI.listCookableRecipes).toHaveBeenCalledWith({ strategy: 'expiring' })
+    )
+    expect(screen.getByText('Lohikeitto')).toBeInTheDocument()
+    expect(screen.queryByText('Tomaattipasta')).not.toBeInTheDocument()
+  })
+
+  it('sorts expiring recipes by expiring_score desc and renders English availability labels', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'en')
+    const pastaAvailability: RecipeAvailability = {
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      scaled_servings: null,
+      cookable: true,
+      available_ratio: 1,
+      required_count: 1,
+      available_count: 1,
+      partial_count: 0,
+      missing_count: 0,
+      unlinked_count: 0,
+      expiring_score: 0.25,
+      ingredients: [],
+    }
+    const soupAvailability: RecipeAvailability = {
+      recipe_id: 'rec-2',
+      recipe_name: 'Lohikeitto',
+      servings: 4,
+      scaled_servings: null,
+      cookable: false,
+      available_ratio: 0.5,
+      required_count: 2,
+      available_count: 1,
+      partial_count: 0,
+      missing_count: 1,
+      unlinked_count: 0,
+      expiring_score: 0.9,
+      ingredients: [],
+    }
+
+    mockedAPI.listRecipes.mockResolvedValue([PASTA, SOUP])
+    mockedAPI.listCookableRecipes.mockResolvedValue([soupAvailability, pastaAvailability])
+
+    renderPage()
+
+    expect(await screen.findByText('Can cook')).toBeInTheDocument()
+    expect(screen.getByText('1/2 available')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Uses expiring' }))
+    await waitFor(() =>
+      expect(mockedAPI.listCookableRecipes).toHaveBeenCalledWith({ strategy: 'expiring' })
+    )
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((el) => el.textContent)
+    expect(headings).toEqual(['Lohikeitto', 'Tomaattipasta'])
   })
 })

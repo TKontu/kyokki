@@ -141,10 +141,12 @@ describe('useLiveUpdates', () => {
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: inventoryKeys.lists() })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: consumptionLogKeys.all })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.cookables() })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.availabilities() })
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: receiptKeys.all })
   })
 
-  it('only invalidates inventory/products for a confirmed receipt, not an in-progress one', () => {
+  it('only invalidates inventory/products/recipe-availability for a confirmed receipt, not an in-progress one', () => {
     const queryClient = newClient()
     const invalidate = jest.spyOn(queryClient, 'invalidateQueries')
     renderHook(() => useLiveUpdates(queryClient))
@@ -155,6 +157,7 @@ describe('useLiveUpdates', () => {
     })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: receiptKeys.all })
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: inventoryKeys.lists() })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: recipeKeys.cookables() })
 
     invalidate.mockClear()
     act(() => {
@@ -164,6 +167,23 @@ describe('useLiveUpdates', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: receiptKeys.all })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: inventoryKeys.lists() })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: productKeys.all })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.cookables() })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.availabilities() })
+  })
+
+  it('invalidates recipe availability on scanner add/consume actions', () => {
+    const queryClient = newClient()
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries')
+    renderHook(() => useLiveUpdates(queryClient))
+
+    act(() => {
+      latestSource().emitMessage(message('scanner_action', { mode: 'consume' }))
+      jest.advanceTimersByTime(300)
+    })
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: inventoryKeys.lists() })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.cookables() })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.availabilities() })
   })
 
   it('refreshes an open receipt and the list when a receipt is queued still (GQ2)', () => {

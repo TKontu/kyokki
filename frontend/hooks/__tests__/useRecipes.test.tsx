@@ -9,19 +9,23 @@ import recipesAPI from '@/lib/api/recipes'
 import {
   recipeKeys,
   useRecipeList,
+  useCookableRecipes,
   useRecipe,
+  useRecipeAvailability,
   useCreateRecipe,
   useUpdateRecipe,
   useDeleteRecipe,
   useLinkIngredientProduct,
 } from '../useRecipes'
-import type { Recipe } from '@/types/recipe'
+import type { Recipe, RecipeAvailability } from '@/types/recipe'
 
 jest.mock('@/lib/api/recipes', () => ({
   __esModule: true,
   default: {
     listRecipes: jest.fn(),
+    listCookableRecipes: jest.fn(),
     getRecipe: jest.fn(),
+    getRecipeAvailability: jest.fn(),
     createRecipe: jest.fn(),
     updateRecipe: jest.fn(),
     deleteRecipe: jest.fn(),
@@ -90,6 +94,62 @@ describe('useRecipes hooks', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(mockedAPI.getRecipe).toHaveBeenCalledWith('rec-1', 8)
     expect(result.current.data?.scaled_servings).toBe(8)
+  })
+
+  it('fetches cookable recipes with strategy and servings', async () => {
+    const sampleAvailability: RecipeAvailability = {
+      recipe_id: 'rec-1',
+      recipe_name: 'Makaronilaatikko',
+      servings: 4,
+      scaled_servings: null,
+      cookable: true,
+      available_ratio: 1,
+      required_count: 2,
+      available_count: 2,
+      partial_count: 0,
+      missing_count: 0,
+      unlinked_count: 0,
+      expiring_score: 0.5,
+      ingredients: [],
+    }
+    mockedAPI.listCookableRecipes.mockResolvedValue([sampleAvailability])
+    const { Wrapper } = createWrapper()
+
+    const { result } = renderHook(() => useCookableRecipes({ strategy: 'expiring' }), {
+      wrapper: Wrapper,
+    })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(mockedAPI.listCookableRecipes).toHaveBeenCalledWith({ strategy: 'expiring' })
+    expect(result.current.data).toEqual([sampleAvailability])
+  })
+
+  it('fetches single recipe availability for requested servings', async () => {
+    const sampleAvailability: RecipeAvailability = {
+      recipe_id: 'rec-1',
+      recipe_name: 'Makaronilaatikko',
+      servings: 4,
+      scaled_servings: 6,
+      cookable: false,
+      available_ratio: 0.5,
+      required_count: 2,
+      available_count: 1,
+      partial_count: 1,
+      missing_count: 0,
+      unlinked_count: 0,
+      expiring_score: 0,
+      ingredients: [],
+    }
+    mockedAPI.getRecipeAvailability.mockResolvedValue(sampleAvailability)
+    const { Wrapper } = createWrapper()
+
+    const { result } = renderHook(() => useRecipeAvailability('rec-1', 6), {
+      wrapper: Wrapper,
+    })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(mockedAPI.getRecipeAvailability).toHaveBeenCalledWith('rec-1', 6)
+    expect(result.current.data).toEqual(sampleAvailability)
   })
 
   it('invalidates recipe queries on create, update, delete, and link', async () => {

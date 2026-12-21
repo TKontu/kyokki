@@ -147,3 +147,44 @@ export interface RecipeListParams {
   skip?: number
   limit?: number
 }
+
+export type IngredientAvailabilityStatus = 'available' | 'partial' | 'missing' | 'unlinked'
+
+export type CookableStrategy = 'all' | 'expiring'
+
+export interface RecipeIngredientAvailability {
+  ingredient_id: string
+  name: string
+  optional: boolean
+  status: IngredientAvailabilityStatus
+  required_amount: number | null
+  unit: string | null
+  available_amount: number | null
+  shortage_amount: number | null
+  unit_mismatch: boolean
+  product_id: string | null
+  product_name: string | null
+  link_source: LinkSource | null
+  earliest_expiry: string | null
+}
+
+export interface RecipeAvailability {
+  recipe_id: string
+  recipe_name: string
+  servings: number
+  scaled_servings: number | null
+  cookable: boolean
+  available_ratio: number
+  required_count: number
+  available_count: number
+  partial_count: number
+  missing_count: number
+  unlinked_count: number
+  expiring_score: number
+  ingredients: RecipeIngredientAvailability[]
+}
+
+export interface CookableRecipesParams {
+  servings?: number
+  strategy?: CookableStrategy
+}

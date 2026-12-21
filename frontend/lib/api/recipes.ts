@@ -6,8 +6,10 @@
 
 import apiClient from './client'
 import type {
+  CookableRecipesParams,
   IngredientProductLinkRequest,
   Recipe,
+  RecipeAvailability,
   RecipeCreate,
   RecipeIngredient,
   RecipeListParams,
@@ -57,9 +59,32 @@ export async function linkIngredientProduct(
   )
 }
 
+/** Rank recipes by stock availability (`all`) or soon-expiring stock usage (`expiring`) (RC3). */
+export async function listCookableRecipes(
+  params?: CookableRecipesParams
+): Promise<RecipeAvailability[]> {
+  return apiClient.get<RecipeAvailability[]>(
+    '/recipes/cookable',
+    params as Record<string, string | number | boolean | undefined>
+  )
+}
+
+/** Get per-ingredient stock availability and shortage details for a single recipe (RC3). */
+export async function getRecipeAvailability(
+  id: string,
+  servings?: number
+): Promise<RecipeAvailability> {
+  return apiClient.get<RecipeAvailability>(
+    `/recipes/${id}/availability`,
+    servings !== undefined ? { servings } : undefined
+  )
+}
+
 const recipesAPI = {
   listRecipes,
+  listCookableRecipes,
   getRecipe,
+  getRecipeAvailability,
   createRecipe,
   updateRecipe,
   deleteRecipe,

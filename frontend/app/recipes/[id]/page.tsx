@@ -17,11 +17,11 @@ import BottomSheet from '@/components/ui/BottomSheet'
 import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
 import { SkeletonCard } from '@/components/ui/Skeleton'
-import { useDeleteRecipe, useRecipe } from '@/hooks/useRecipes'
+import { useDeleteRecipe, useRecipe, useRecipeAvailability } from '@/hooks/useRecipes'
 import { useToast } from '@/hooks/useToast'
 import { useErrorText } from '@/lib/errorText'
 import { formatNumber, unitLabel, useT } from '@/lib/i18n'
-import type { RecipeIngredient } from '@/types/recipe'
+import type { RecipeIngredient, RecipeIngredientAvailability } from '@/types/recipe'
 
 export default function RecipeDetailPage() {
   const params = useParams<{ id: string }>()
@@ -39,10 +39,20 @@ export default function RecipeDetailPage() {
 
   const baseQuery = useRecipe(recipeId)
   const query = useRecipe(recipeId, requestedServings)
+  const availabilityQuery = useRecipeAvailability(recipeId, requestedServings)
   const deleteMutation = useDeleteRecipe()
 
   const recipe = query.data
+  const availability = availabilityQuery.data
   const editableRecipe = baseQuery.data ?? (requestedServings === undefined ? recipe : undefined)
+
+  const availabilityByIngredientId = useMemo(() => {
+    const map = new Map<string, RecipeIngredientAvailability>()
+    for (const item of availability?.ingredients ?? []) {
+      map.set(item.ingredient_id, item)
+    }
+    return map
+  }, [availability])
 
   const ingredientGroups = useMemo(
     () => (recipe ? groupBySection(recipe.ingredients, recipe.sections) : []),
@@ -207,6 +217,49 @@ export default function RecipeDetailPage() {
         </div>
       </Card>
 
+      {/* Availability summary */}
+      {availability && (
+        <Card padding="md">
+          <div className="flex flex-wrap items-center gap-2">
+            {availability.cookable ? (
+              <Badge variant="success" size="md">
+                {t('recipes.availability.cookable')}
+              </Badge>
+            ) : availability.required_count > 0 ? (
+              <Badge
+                variant={availability.available_count > 0 ? 'warning' : 'default'}
+                size="md"
+              >
+                {t('recipes.availability.ratio', {
+                  available: availability.available_count,
+                  required: availability.required_count,
+                })}
+              </Badge>
+            ) : null}
+            {availability.partial_count > 0 && (
+              <Badge variant="warning" size="sm">
+                {t('recipes.availability.partialCount', { count: availability.partial_count })}
+              </Badge>
+            )}
+            {availability.missing_count > 0 && (
+              <Badge variant="error" size="sm">
+                {t('recipes.availability.missingCount', { count: availability.missing_count })}
+              </Badge>
+            )}
+            {availability.unlinked_count > 0 && (
+              <Badge variant="default" size="sm">
+                {t('recipes.availability.unlinkedCount', { count: availability.unlinked_count })}
+              </Badge>
+            )}
+            {availability.expiring_score > 0 && (
+              <Badge variant="warning" size="sm">
+                {t('recipes.availability.usesExpiring')}
+              </Badge>
+            )}
+          </div>
+        </Card>
+      )}
+
       {/* Ingredients */}
       <section className="space-y-3">
         <h2 className="text-xl font-semibold text-ui-text dark:text-ui-dark-text">
@@ -231,6 +284,11 @@ export default function RecipeDetailPage() {
                     const amountText =
                       ing.amount !== null
                         ? `${formatNumber(ing.amount, language)}${ing.unit ? ` ${unitLabel(ing.unit, t)}` : ''}`
+                        : null
+                    const ingAvail = availabilityByIngredientId.get(ing.id)
+                    const shortageText =
+                      ingAvail && ingAvail.shortage_amount !== null
+                        ? `${formatNumber(ingAvail.shortage_amount, language)}${ingAvail.unit ? ` ${unitLabel(ingAvail.unit, t)}` : ''}`
                         : null
                     return (
                       <li
@@ -261,9 +319,39 @@ export default function RecipeDetailPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
+                          {ingAvail && (
+                            <>
+                              {ingAvail.status === 'available' ? (
+                                <Badge variant="success" size="sm">
+                                  {t('recipes.availability.statusAvailable')}
+                                </Badge>
+                              ) : ingAvail.status === 'partial' ? (
+                                <Badge variant="warning" size="sm">
+                                  {shortageText
+                                    ? t('recipes.availability.statusPartialShortage', {
+                                        shortage: shortageText,
+                                      })
+                                    : t('recipes.availability.statusPartial')}
+                                </Badge>
+                              ) : ingAvail.status === 'missing' ? (
+                                <Badge variant="error" size="sm">
+                                  {t('recipes.availability.statusMissing')}
+                                </Badge>
+                              ) : (
+                                <Badge variant="default" size="sm">
+                                  {t('recipes.availability.statusUnlinked')}
+                                </Badge>
+                              )}
+                              {ingAvail.unit_mismatch && (
+                                <Badge variant="warning" size="sm">
+                                  {t('recipes.availability.unitMismatch')}
+                                </Badge>
+                              )}
+                            </>
+                          )}
                           {ing.product_id ? (
                             <>
-                              <Badge variant="success" size="sm">
+                              <Badge variant="default" size="sm">
                                 {t('recipes.detail.linkedTo', {
                                   name: ing.product_name ?? ing.product_id,
                                 })}
@@ -279,9 +367,11 @@ export default function RecipeDetailPage() {
                             </>
                           ) : (
                             <>
-                              <Badge variant="warning" size="sm">
-                                {t('recipes.detail.unlinked')}
-                              </Badge>
+                              {!ingAvail && (
+                                <Badge variant="warning" size="sm">
+                                  {t('recipes.detail.unlinked')}
+                                </Badge>
+                              )}
                               <Button
                                 type="button"
                                 variant="secondary"

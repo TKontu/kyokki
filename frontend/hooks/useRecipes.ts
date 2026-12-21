@@ -12,6 +12,7 @@ import {
 import { useListPollInterval } from '@/hooks/useListPollInterval'
 import recipesAPI from '@/lib/api/recipes'
 import type {
+  CookableRecipesParams,
   IngredientProductLinkRequest,
   RecipeCreate,
   RecipeListParams,
@@ -25,6 +26,11 @@ export const recipeKeys = {
   details: () => [...recipeKeys.all, 'detail'] as const,
   detail: (id: string, servings?: number) =>
     [...recipeKeys.details(), id, servings ?? null] as const,
+  cookables: () => [...recipeKeys.all, 'cookable'] as const,
+  cookable: (params?: CookableRecipesParams) => [...recipeKeys.cookables(), params] as const,
+  availabilities: () => [...recipeKeys.all, 'availability'] as const,
+  availability: (id: string, servings?: number) =>
+    [...recipeKeys.availabilities(), id, servings ?? null] as const,
 }
 
 /** Query: list recipes with optional search (`q`), `tag`, and `product_id` filters. */
@@ -44,6 +50,29 @@ export function useRecipe(id: string | null, servings?: number) {
   return useQuery({
     queryKey: recipeKeys.detail(id ?? '', servings),
     queryFn: () => recipesAPI.getRecipe(id as string, servings),
+    enabled: Boolean(id),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  })
+}
+
+/** Query: rank recipes by stock availability or expiring-stock usage (RC3). */
+export function useCookableRecipes(params?: CookableRecipesParams) {
+  const refetchInterval = useListPollInterval()
+  return useQuery({
+    queryKey: recipeKeys.cookable(params),
+    queryFn: () => recipesAPI.listCookableRecipes(params),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    refetchInterval,
+  })
+}
+
+/** Query: per-ingredient stock availability for a single recipe (RC3). */
+export function useRecipeAvailability(id: string | null, servings?: number) {
+  return useQuery({
+    queryKey: recipeKeys.availability(id ?? '', servings),
+    queryFn: () => recipesAPI.getRecipeAvailability(id as string, servings),
     enabled: Boolean(id),
     placeholderData: keepPreviousData,
     staleTime: 30_000,

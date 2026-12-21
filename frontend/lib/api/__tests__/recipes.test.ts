@@ -6,13 +6,15 @@ import { http, HttpResponse } from 'msw'
 import { server, API_URL } from '@/test/msw/server'
 import recipesAPI, {
   listRecipes,
+  listCookableRecipes,
   getRecipe,
+  getRecipeAvailability,
   createRecipe,
   updateRecipe,
   deleteRecipe,
   linkIngredientProduct,
 } from '../recipes'
-import type { Recipe, RecipeIngredient } from '@/types/recipe'
+import type { Recipe, RecipeAvailability, RecipeIngredient } from '@/types/recipe'
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterEach(() => server.resetHandlers())
@@ -174,5 +176,102 @@ describe('recipesAPI', () => {
     expect(linked.product_id).toBe('prod-1')
     expect(linked.link_source).toBe('cook')
     expect(recipesAPI.linkIngredientProduct).toBe(linkIngredientProduct)
+  })
+
+  it('lists cookable recipes via GET /recipes/cookable with servings and strategy', async () => {
+    const availability: RecipeAvailability = {
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomato Pasta',
+      servings: 4,
+      scaled_servings: 2,
+      cookable: true,
+      available_ratio: 1,
+      required_count: 1,
+      available_count: 1,
+      partial_count: 0,
+      missing_count: 0,
+      unlinked_count: 0,
+      expiring_score: 0.5,
+      ingredients: [
+        {
+          ingredient_id: 'ing-1',
+          name: 'Penne',
+          optional: false,
+          status: 'available',
+          required_amount: 200,
+          unit: 'g',
+          available_amount: 500,
+          shortage_amount: null,
+          unit_mismatch: false,
+          product_id: 'prod-1',
+          product_name: 'Penne Pasta',
+          link_source: 'exact_key',
+          earliest_expiry: '2026-10-05',
+        },
+      ],
+    }
+
+    let seen: URLSearchParams | undefined
+    server.use(
+      http.get(`${API_URL}/recipes/cookable`, ({ request }) => {
+        seen = new URL(request.url).searchParams
+        return HttpResponse.json([availability])
+      })
+    )
+
+    const result = await listCookableRecipes({ servings: 2, strategy: 'expiring' })
+
+    expect(result).toEqual([availability])
+    expect(seen?.get('servings')).toBe('2')
+    expect(seen?.get('strategy')).toBe('expiring')
+    expect(recipesAPI.listCookableRecipes).toBe(listCookableRecipes)
+  })
+
+  it('fetches single recipe availability via GET /recipes/:id/availability', async () => {
+    const availability: RecipeAvailability = {
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomato Pasta',
+      servings: 4,
+      scaled_servings: 6,
+      cookable: false,
+      available_ratio: 0,
+      required_count: 1,
+      available_count: 0,
+      partial_count: 1,
+      missing_count: 0,
+      unlinked_count: 0,
+      expiring_score: 0,
+      ingredients: [
+        {
+          ingredient_id: 'ing-1',
+          name: 'Penne',
+          optional: false,
+          status: 'partial',
+          required_amount: 600,
+          unit: 'g',
+          available_amount: 400,
+          shortage_amount: 200,
+          unit_mismatch: false,
+          product_id: 'prod-1',
+          product_name: 'Penne Pasta',
+          link_source: 'cook',
+          earliest_expiry: null,
+        },
+      ],
+    }
+
+    let seen: URLSearchParams | undefined
+    server.use(
+      http.get(`${API_URL}/recipes/rec-1/availability`, ({ request }) => {
+        seen = new URL(request.url).searchParams
+        return HttpResponse.json(availability)
+      })
+    )
+
+    const result = await getRecipeAvailability('rec-1', 6)
+
+    expect(result).toEqual(availability)
+    expect(seen?.get('servings')).toBe('6')
+    expect(recipesAPI.getRecipeAvailability).toBe(getRecipeAvailability)
   })
 })

@@ -16,12 +16,20 @@ import { fieldInputClass } from '@/components/ui/formStyles'
 import { SkeletonCard } from '@/components/ui/Skeleton'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { SEARCH_DEBOUNCE_MS } from '@/hooks/useProducts'
-import { useRecipeList } from '@/hooks/useRecipes'
+import { useCookableRecipes, useRecipeList } from '@/hooks/useRecipes'
 import { useErrorText } from '@/lib/errorText'
 import { formatNumber, useT } from '@/lib/i18n'
-import type { Recipe, RecipeListParams } from '@/types/recipe'
+import type { Recipe, RecipeAvailability, RecipeListParams } from '@/types/recipe'
 
-function RecipeCard({ recipe }: { recipe: Recipe }) {
+type AvailabilityFilter = 'all' | 'cookable' | 'expiring'
+
+function RecipeCard({
+  recipe,
+  availability,
+}: {
+  recipe: Recipe
+  availability?: RecipeAvailability
+}) {
   const { t, language } = useT()
 
   return (
@@ -41,6 +49,31 @@ function RecipeCard({ recipe }: { recipe: Recipe }) {
               </Badge>
             )}
           </div>
+
+          {availability && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {availability.cookable ? (
+                <Badge variant="success" size="sm">
+                  {t('recipes.availability.cookable')}
+                </Badge>
+              ) : availability.required_count > 0 ? (
+                <Badge
+                  variant={availability.available_count > 0 ? 'warning' : 'default'}
+                  size="sm"
+                >
+                  {t('recipes.availability.ratio', {
+                    available: availability.available_count,
+                    required: availability.required_count,
+                  })}
+                </Badge>
+              ) : null}
+              {availability.expiring_score > 0 && (
+                <Badge variant="warning" size="sm">
+                  {t('recipes.availability.usesExpiring')}
+                </Badge>
+              )}
+            </div>
+          )}
 
           {recipe.description && (
             <p className="line-clamp-2 text-sm text-ui-text-secondary dark:text-ui-dark-text-secondary">
@@ -80,6 +113,7 @@ export default function RecipesPage() {
   const errorText = useErrorText()
   const [search, setSearch] = useState('')
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
+  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>('all')
   const [knownTags, setKnownTags] = useState<string[]>([])
   const [createOpen, setCreateOpen] = useState(false)
 
@@ -92,8 +126,40 @@ export default function RecipesPage() {
     return Object.keys(next).length > 0 ? next : undefined
   }, [debouncedSearch, selectedTag])
 
+  const cookableParams = useMemo(
+    () => ({ strategy: availabilityFilter === 'expiring' ? ('expiring' as const) : ('all' as const) }),
+    [availabilityFilter]
+  )
+
   const query = useRecipeList(params)
+  const cookableQuery = useCookableRecipes(cookableParams)
   const recipes = useMemo(() => query.data ?? [], [query.data])
+
+  const availabilityById = useMemo(() => {
+    const map = new Map<string, RecipeAvailability>()
+    for (const item of cookableQuery.data ?? []) {
+      map.set(item.recipe_id, item)
+    }
+    return map
+  }, [cookableQuery.data])
+
+  const visibleRecipes = useMemo(() => {
+    if (availabilityFilter === 'all') return recipes
+    if (availabilityFilter === 'cookable') {
+      return recipes.filter((recipe) => availabilityById.get(recipe.id)?.cookable === true)
+    }
+    return recipes
+      .filter((recipe) => (availabilityById.get(recipe.id)?.expiring_score ?? 0) > 0)
+      .sort((a, b) => {
+        const availA = availabilityById.get(a.id)
+        const availB = availabilityById.get(b.id)
+        const scoreDiff = (availB?.expiring_score ?? 0) - (availA?.expiring_score ?? 0)
+        if (scoreDiff !== 0) return scoreDiff
+        const ratioDiff = (availB?.available_ratio ?? 0) - (availA?.available_ratio ?? 0)
+        if (ratioDiff !== 0) return ratioDiff
+        return a.name.localeCompare(b.name)
+      })
+  }, [recipes, availabilityFilter, availabilityById])
 
   const availableTags = useMemo(() => {
     const set = new Set<string>(knownTags)
@@ -109,7 +175,10 @@ export default function RecipesPage() {
     setSelectedTag((current) => (current === tag ? null : tag))
   }
 
-  const hasFilters = debouncedSearch.length > 0 || selectedTag !== null
+  const hasFilters =
+    debouncedSearch.length > 0 || selectedTag !== null || availabilityFilter !== 'all'
+  const isLoadingList =
+    query.isPending || (availabilityFilter !== 'all' && cookableQuery.isPending)
 
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 p-4 sm:p-6">
@@ -131,6 +200,52 @@ export default function RecipesPage() {
           aria-label={t('recipes.searchPlaceholder')}
           className={fieldInputClass}
         />
+
+        <div
+          role="group"
+          aria-label={t('recipes.availabilityFilterLabel')}
+          className="flex flex-wrap gap-2"
+        >
+          <button
+            type="button"
+            onClick={() => setAvailabilityFilter('all')}
+            aria-pressed={availabilityFilter === 'all'}
+            className={[
+              'min-h-[36px] rounded-full border px-3 py-1 text-sm font-medium transition-colors',
+              availabilityFilter === 'all'
+                ? 'border-primary-600 bg-primary-600 text-white dark:border-primary-500 dark:bg-primary-500'
+                : 'border-ui-border bg-white text-ui-text-secondary hover:bg-ui-bg-secondary dark:border-ui-dark-border dark:bg-ui-dark-bg dark:text-ui-dark-text-secondary dark:hover:bg-ui-dark-bg-secondary',
+            ].join(' ')}
+          >
+            {t('recipes.filterAll')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAvailabilityFilter('cookable')}
+            aria-pressed={availabilityFilter === 'cookable'}
+            className={[
+              'min-h-[36px] rounded-full border px-3 py-1 text-sm font-medium transition-colors',
+              availabilityFilter === 'cookable'
+                ? 'border-primary-600 bg-primary-600 text-white dark:border-primary-500 dark:bg-primary-500'
+                : 'border-ui-border bg-white text-ui-text-secondary hover:bg-ui-bg-secondary dark:border-ui-dark-border dark:bg-ui-dark-bg dark:text-ui-dark-text-secondary dark:hover:bg-ui-dark-bg-secondary',
+            ].join(' ')}
+          >
+            {t('recipes.filterCookable')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAvailabilityFilter('expiring')}
+            aria-pressed={availabilityFilter === 'expiring'}
+            className={[
+              'min-h-[36px] rounded-full border px-3 py-1 text-sm font-medium transition-colors',
+              availabilityFilter === 'expiring'
+                ? 'border-primary-600 bg-primary-600 text-white dark:border-primary-500 dark:bg-primary-500'
+                : 'border-ui-border bg-white text-ui-text-secondary hover:bg-ui-bg-secondary dark:border-ui-dark-border dark:bg-ui-dark-bg dark:text-ui-dark-text-secondary dark:hover:bg-ui-dark-bg-secondary',
+            ].join(' ')}
+          >
+            {t('recipes.filterExpiring')}
+          </button>
+        </div>
 
         {availableTags.length > 0 && (
           <div className="flex flex-wrap gap-2">
@@ -170,7 +285,7 @@ export default function RecipesPage() {
         )}
       </div>
 
-      {query.isPending ? (
+      {isLoadingList ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <SkeletonCard />
           <SkeletonCard />
@@ -188,7 +303,7 @@ export default function RecipesPage() {
             {t('common.tryAgain')}
           </Button>
         </div>
-      ) : recipes.length === 0 ? (
+      ) : visibleRecipes.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-ui border border-dashed border-ui-border px-6 py-12 text-center dark:border-ui-dark-border">
           <p className="text-lg font-semibold text-ui-text dark:text-ui-dark-text">
             {t(hasFilters ? 'recipes.noMatchesTitle' : 'recipes.emptyTitle')}
@@ -204,6 +319,7 @@ export default function RecipesPage() {
                 onClick={() => {
                   setSearch('')
                   setSelectedTag(null)
+                  setAvailabilityFilter('all')
                 }}
               >
                 {t('recipes.clearFilters')}
@@ -217,8 +333,12 @@ export default function RecipesPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {recipes.map((recipe) => (
-            <RecipeCard key={recipe.id} recipe={recipe} />
+          {visibleRecipes.map((recipe) => (
+            <RecipeCard
+              key={recipe.id}
+              recipe={recipe}
+              availability={availabilityById.get(recipe.id)}
+            />
           ))}
         </div>
       )}
