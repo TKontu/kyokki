@@ -155,11 +155,15 @@ async def generate_shopping_list(
     `RUNOUT_WITHIN_DAYS` (or ran out after regular use) needs its `reorder_quantity`, or a
     week at its rate. A product `low_stock` already listed gets no second line.
 
-    Errors: 400 `invalid` (`sources` is not a non-empty list of known source names:
-    a bare string, an object, a list holding a non-string, an unknown name, an empty
-    list, or no `sources`), 409 `conflict`
-    (Idempotency-Key reused with another body). A dry run is never remembered.
-    Two runs at once serialise: the second merges into the first's items.
+    `{"recipe": {"id": "<uuid>", "servings"?: <positive number>}}` (RC5, several allowed):
+    computes net shortages across all requested recipes minus active stock on hand, taking
+    `max(restock_need, recipe_shortage)` when a product is also picked by `low_stock` or
+    `runout`, and adding unlinked ingredients as deduplicated free-text rows.
+
+    Errors: 400 `invalid` (`sources` is not a non-empty list of known source names and/or
+    valid recipe objects), 404 `not_found` (a requested recipe ID does not exist),
+    409 `conflict` (Idempotency-Key reused with another body). A dry run is never
+    remembered. Two runs at once serialise: the second merges into the first's items.
     """
     claim = (
         None if body.dry_run else claim_request(body, idempotency_key, GENERATE_ROUTE)
@@ -173,12 +177,16 @@ async def generate_shopping_list(
             )
     except shopping_generate.InvalidGenerate as exc:
         raise AgentError("invalid", str(exc)) from exc
+    except shopping_generate.RecipeSourceNotFound as exc:
+        raise AgentError("not_found", str(exc)) from exc
 
     if not result.dry_run:
         touched: list[tuple[GeneratedAction, ShoppingGenerateLine]] = [
             ("created", line) for line in result.added
         ] + [("updated", line) for line in result.updated]
         for action, line in touched:
+            if line.item_id is None:
+                continue
             item: Any = await shopping_list_item.get(db, id=line.item_id)
             if item is None:
                 continue

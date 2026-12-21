@@ -359,4 +359,9 @@ class TestPublishedSchema:
 
         sources = self._request_schema()["properties"]["sources"]
         assert sources["type"] == "array"
-        assert sources["items"]["enum"] == list(SOURCES)
+        variants = sources["items"]["oneOf"]
+        string_variant = next(v for v in variants if v.get("type") == "string")
+        recipe_variant = next(v for v in variants if v.get("type") == "object")
+        assert string_variant["enum"] == list(SOURCES)
+        assert recipe_variant["required"] == ["recipe"]
+        assert recipe_variant["properties"]["recipe"]["required"] == ["id"]

@@ -120,8 +120,14 @@ async def low_stock(db: AsyncSession) -> HaLowStockResponse:
     is a product currently short, whether or not the open list already has it.
     """
     result = await shopping_generate.generate(db, ["low_stock"], dry_run=True)
-    lines = [*result.added, *result.updated, *result.unchanged]
-    categories = await _categories_for(db, {line.product_id for line in lines})
+    lines = [
+        line
+        for line in (*result.added, *result.updated, *result.unchanged)
+        if line.product_id is not None
+    ]
+    categories = await _categories_for(
+        db, {line.product_id for line in lines if line.product_id is not None}
+    )
     shaped = [
         HaLowStockItem(
             id=line.product_id,
@@ -133,6 +139,7 @@ async def low_stock(db: AsyncSession) -> HaLowStockResponse:
             on_shopping_list=line.item_id is not None,
         )
         for line in lines
+        if line.product_id is not None
     ]
     return HaLowStockResponse(items=shaped, count=len(shaped))
 
