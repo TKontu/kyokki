@@ -11,8 +11,10 @@ import { ToastProvider } from '@/components/ui/Toast'
 import { LANGUAGE_KEY } from '@/lib/language'
 import recipesAPI from '@/lib/api/recipes'
 import productsAPI from '@/lib/api/products'
+import shoppingAPI from '@/lib/api/shopping'
+import inventoryAPI from '@/lib/api/inventory'
 import RecipeDetailPage from '@/app/recipes/[id]/page'
-import type { Recipe, RecipeAvailability } from '@/types/recipe'
+import type { Recipe, RecipeAvailability, RecipeCookResponse } from '@/types/recipe'
 import type { ProductMaster } from '@/types/product'
 
 const mockPush = jest.fn()
@@ -32,6 +34,7 @@ jest.mock('@/lib/api/recipes', () => ({
     updateRecipe: jest.fn(),
     deleteRecipe: jest.fn(),
     linkIngredientProduct: jest.fn(),
+    cookRecipe: jest.fn(),
   },
 }))
 
@@ -42,8 +45,27 @@ jest.mock('@/lib/api/products', () => ({
   },
 }))
 
+jest.mock('@/lib/api/shopping', () => ({
+  __esModule: true,
+  newIdempotencyKey: jest.fn(() => 'mock-idempotency-key'),
+  default: {
+    generate: jest.fn(),
+    newIdempotencyKey: jest.fn(() => 'mock-idempotency-key'),
+  },
+}))
+
+jest.mock('@/lib/api/inventory', () => ({
+  __esModule: true,
+  default: {
+    undo: jest.fn(),
+    undoPreview: jest.fn(),
+  },
+}))
+
 const mockedRecipes = recipesAPI as jest.Mocked<typeof recipesAPI>
 const mockedProducts = productsAPI as jest.Mocked<typeof productsAPI>
+const mockedShopping = shoppingAPI as jest.Mocked<typeof shoppingAPI>
+const mockedInventory = inventoryAPI as jest.Mocked<typeof inventoryAPI>
 
 const RECIPE: Recipe = {
   id: 'rec-1',
@@ -508,5 +530,299 @@ describe('RecipeDetailPage', () => {
     await waitFor(() =>
       expect(mockedRecipes.getRecipeAvailability).toHaveBeenCalledWith('rec-1', 5)
     )
+  })
+
+  it('opens Cook dry-run sheet, confirms cook with Idempotency-Key, and triggers Undo from toast', async () => {
+    const user = userEvent.setup()
+    mockedRecipes.getRecipe.mockResolvedValue(RECIPE)
+    mockedRecipes.getRecipeAvailability.mockResolvedValue({
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      scaled_servings: null,
+      cookable: true,
+      available_ratio: 1,
+      required_count: 1,
+      available_count: 1,
+      partial_count: 0,
+      missing_count: 0,
+      unlinked_count: 0,
+      expiring_score: 0.5,
+      ingredients: [
+        {
+          ingredient_id: 'ing-2',
+          name: 'Penne',
+          optional: false,
+          status: 'available',
+          required_amount: 300,
+          unit: 'g',
+          available_amount: 500,
+          shortage_amount: null,
+          unit_mismatch: false,
+          product_id: 'prod-2',
+          product_name: 'Penne',
+          link_source: 'exact_key',
+          earliest_expiry: '2026-10-05',
+        },
+      ],
+    })
+
+    const dryRunResponse: RecipeCookResponse = {
+      session_id: null,
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      dry_run: true,
+      batch_id: null,
+      deductions: [
+        {
+          recipe_ingredient_id: 'ing-2',
+          ingredient_name: 'Penne',
+          inventory_item_id: 'inv-1',
+          product_id: 'prod-2',
+          product_name: 'Penne',
+          amount: 300,
+          unit: 'g',
+          remaining: 200,
+          status: 'partial',
+          swapped: false,
+        },
+      ],
+      shortages: [],
+      swaps: [],
+      cooked_at: null,
+    }
+    const realCookResponse: RecipeCookResponse = {
+      ...dryRunResponse,
+      session_id: 'sess-1',
+      dry_run: false,
+      batch_id: 'batch-cook-1',
+      cooked_at: '2026-10-01T12:00:00Z',
+    }
+
+    mockedRecipes.cookRecipe
+      .mockResolvedValueOnce(dryRunResponse)
+      .mockResolvedValueOnce(realCookResponse)
+    mockedInventory.undo.mockResolvedValue({ undone: 1 })
+
+    renderDetail()
+    await screen.findByRole('heading', { name: 'Tomaattipasta' })
+
+    // No missing ingredients -> shopping button hidden
+    expect(
+      screen.queryByRole('button', { name: 'Lisää puuttuvat ostoslistalle' })
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Valmista' }))
+
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() =>
+      expect(mockedRecipes.cookRecipe).toHaveBeenCalledWith(
+        'rec-1',
+        { servings: 4, dry_run: true, allow_partial: false },
+        { idempotencyKey: undefined }
+      )
+    )
+    expect(await within(dialog).findByText('Vähennetään varastosta')).toBeInTheDocument()
+    expect(within(dialog).getByText('Penne')).toBeInTheDocument()
+    expect(within(dialog).getByText('300 g')).toBeInTheDocument()
+    expect(within(dialog).getByText(/Parasta ennen/)).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Vahvista valmistus' }))
+
+    await waitFor(() =>
+      expect(mockedRecipes.cookRecipe).toHaveBeenLastCalledWith(
+        'rec-1',
+        { servings: 4, dry_run: false, allow_partial: false },
+        { idempotencyKey: 'mock-idempotency-key' }
+      )
+    )
+
+    // Sheet closes and toast with Undo action appears
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(await screen.findByText('Valmistettu: "Tomaattipasta"')).toBeInTheDocument()
+
+    const undoBtn = screen.getByRole('button', { name: 'Kumoa' })
+    // Use fireEvent.click to avoid BottomSheet's 500ms tap-through guard right after close.
+    fireEvent.click(undoBtn)
+
+    await waitFor(() => expect(mockedInventory.undo).toHaveBeenCalledWith('batch-cook-1'))
+    expect(await screen.findByText('Valmistus kumottu')).toBeInTheDocument()
+  })
+
+  it('requires explicit allow_partial opt-in when required shortages exist', async () => {
+    const user = userEvent.setup()
+    mockedRecipes.getRecipe.mockResolvedValue(RECIPE)
+    const dryRunWithShortages: RecipeCookResponse = {
+      session_id: null,
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      dry_run: true,
+      batch_id: null,
+      deductions: [
+        {
+          recipe_ingredient_id: 'ing-2',
+          ingredient_name: 'Penne',
+          inventory_item_id: 'inv-1',
+          product_id: 'prod-2',
+          product_name: 'Penne',
+          amount: 300,
+          unit: 'g',
+          remaining: 0,
+          status: 'empty',
+          swapped: false,
+        },
+      ],
+      shortages: [
+        {
+          recipe_ingredient_id: 'ing-1',
+          ingredient_name: 'Tomaattimurska',
+          optional: false,
+          reason: 'missing',
+          required_amount: 400,
+          available_amount: 0,
+          shortage_amount: 400,
+          unit: 'g',
+          product_id: 'prod-1',
+          product_name: 'Tomaattimurska',
+        },
+        {
+          recipe_ingredient_id: 'ing-opt',
+          ingredient_name: 'Basilika',
+          optional: true,
+          reason: 'unlinked',
+          required_amount: null,
+          available_amount: null,
+          shortage_amount: null,
+          unit: null,
+          product_id: null,
+          product_name: null,
+        },
+      ],
+      swaps: [],
+      cooked_at: null,
+    }
+    const partialCookResponse: RecipeCookResponse = {
+      ...dryRunWithShortages,
+      session_id: 'sess-2',
+      dry_run: false,
+      batch_id: 'batch-cook-2',
+      cooked_at: '2026-10-01T12:05:00Z',
+    }
+    mockedRecipes.cookRecipe
+      .mockResolvedValueOnce(dryRunWithShortages)
+      .mockResolvedValueOnce(partialCookResponse)
+
+    renderDetail()
+    await screen.findByRole('heading', { name: 'Tomaattipasta' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Valmista' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('Puutteet')).toBeInTheDocument()
+    expect(within(dialog).getByText('Tomaattimurska')).toBeInTheDocument()
+    expect(within(dialog).getByText('Pakollinen')).toBeInTheDocument()
+    expect(within(dialog).getByText('Basilika')).toBeInTheDocument()
+    expect(within(dialog).getByText('Valinnainen')).toBeInTheDocument()
+    expect(within(dialog).getByText('Puuttuu 400 g')).toBeInTheDocument()
+
+    // Confirm button is disabled until allow_partial is checked
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Vahvista valmistus' })
+    expect(confirmBtn).toBeDisabled()
+
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Valmista silti (osittain)' }))
+
+    const partialBtn = within(dialog).getByRole('button', { name: 'Valmista silti (osittain)' })
+    expect(partialBtn).toBeEnabled()
+    await user.click(partialBtn)
+
+    await waitFor(() =>
+      expect(mockedRecipes.cookRecipe).toHaveBeenLastCalledWith(
+        'rec-1',
+        { servings: 4, dry_run: false, allow_partial: true },
+        { idempotencyKey: 'mock-idempotency-key' }
+      )
+    )
+  })
+
+  it('adds missing ingredients to the shopping list for the current servings count', async () => {
+    mockedRecipes.getRecipe.mockResolvedValue(RECIPE)
+    mockedShopping.generate.mockResolvedValue({
+      added: [
+        {
+          product_id: null,
+          name: 'Tomaattimurska',
+          need: 500,
+          unit: 'g',
+          on_hand: null,
+          min_stock: 0,
+          item_id: 'shop-1',
+          reason: 'Tomaattipasta',
+        },
+      ],
+      updated: [],
+      unchanged: [],
+      skipped: [],
+      dry_run: false,
+    })
+
+    renderDetail()
+    await screen.findByRole('heading', { name: 'Tomaattipasta' })
+
+    // Step servings to 5 first
+    fireEvent.click(screen.getByRole('button', { name: 'Lisää annos' }))
+    await waitFor(() =>
+      expect(mockedRecipes.getRecipeAvailability).toHaveBeenCalledWith('rec-1', 5)
+    )
+
+    // Use fireEvent.click to avoid BottomSheet's 500ms cross-test tap-through guard.
+    fireEvent.click(screen.getByRole('button', { name: 'Lisää puuttuvat ostoslistalle' }))
+
+    await waitFor(() =>
+      expect(mockedShopping.generate).toHaveBeenCalledWith(
+        { sources: [{ recipe: { id: 'rec-1', servings: 5 } }], dry_run: false },
+        'mock-idempotency-key'
+      )
+    )
+    expect(await screen.findByText('Lisättiin 1 tuote ostoslistalle')).toBeInTheDocument()
+  })
+
+  it('renders Cook sheet and Add missing to shopping list copy in English', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'en')
+    mockedRecipes.getRecipe.mockResolvedValue(RECIPE)
+    mockedShopping.generate.mockResolvedValue({
+      added: [],
+      updated: [],
+      unchanged: [],
+      skipped: [],
+      dry_run: false,
+    })
+    mockedRecipes.cookRecipe.mockResolvedValue({
+      session_id: null,
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      dry_run: true,
+      batch_id: null,
+      deductions: [],
+      shortages: [],
+      swaps: [],
+      cooked_at: null,
+    })
+
+    renderDetail()
+    await screen.findByRole('heading', { name: 'Tomaattipasta' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add missing to shopping list' }))
+    expect(
+      await screen.findByText('Everything needed is already in stock or on the shopping list')
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cook' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Cook recipe')).toBeInTheDocument()
+    expect(await within(dialog).findByText('No stock items will be deducted.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Confirm cook' })).toBeEnabled()
   })
 })

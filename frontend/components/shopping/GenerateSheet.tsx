@@ -20,8 +20,8 @@ import { useLanguage } from '@/lib/language'
 import type { Language } from '@/lib/language'
 import type {
   ShoppingGenerateLine,
+  ShoppingGenerateNamedSource,
   ShoppingGenerateResponse,
-  ShoppingGenerateSource,
 } from '@/types/shopping'
 
 export interface GenerateSheetProps {
@@ -34,8 +34,8 @@ function changeCount(preview: ShoppingGenerateResponse): number {
 }
 
 /** Every source, in the order the sheet offers (and sends) them. */
-const SOURCES: ShoppingGenerateSource[] = ['low_stock', 'runout']
-const SOURCE_LABELS: Record<ShoppingGenerateSource, string> = {
+const SOURCES: ShoppingGenerateNamedSource[] = ['low_stock', 'runout']
+const SOURCE_LABELS: Record<ShoppingGenerateNamedSource, string> = {
   low_stock: 'shopping.generate.lowStock',
   runout: 'shopping.generate.runout',
 }
@@ -93,7 +93,7 @@ function GenerateForm({ onClose }: { onClose: () => void }) {
   const checkFailed = useRef<(error: unknown) => string>(() => '')
   checkFailed.current = (error) => errorText(error, t('shopping.generate.checkError'))
   const [preview, setPreview] = useState<ShoppingGenerateResponse | null>(null)
-  const [sources, setSources] = useState<ShoppingGenerateSource[]>(SOURCES)
+  const [sources, setSources] = useState<ShoppingGenerateNamedSource[]>(SOURCES)
   // Only the newest preview counts: a slower answer for sources since changed is dropped.
   const previewRun = useRef(0)
   // F1: one key for the whole apply action. Minted the first time "Add to list" is pressed,
@@ -124,7 +124,7 @@ function GenerateForm({ onClose }: { onClose: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sources])
 
-  const toggle = (source: ShoppingGenerateSource) =>
+  const toggle = (source: ShoppingGenerateNamedSource) =>
     setSources((current) =>
       SOURCES.filter((s) => (s === source ? !current.includes(s) : current.includes(s)))
     )
@@ -215,7 +215,7 @@ function GenerateForm({ onClose }: { onClose: () => void }) {
               </h3>
               <ul>
                 {preview.added.map((line) => (
-                  <li key={line.product_id} className="text-ui-text dark:text-ui-dark-text">
+                  <li key={line.product_id ?? line.name} className="text-ui-text dark:text-ui-dark-text">
                     <LineText line={line} language={language} t={t} />
                   </li>
                 ))}
@@ -229,7 +229,7 @@ function GenerateForm({ onClose }: { onClose: () => void }) {
               </h3>
               <ul>
                 {preview.updated.map((line) => (
-                  <li key={line.product_id} className="text-ui-text dark:text-ui-dark-text">
+                  <li key={line.product_id ?? line.name} className="text-ui-text dark:text-ui-dark-text">
                     <LineText line={line} language={language} t={t} />
                   </li>
                 ))}
@@ -244,7 +244,7 @@ function GenerateForm({ onClose }: { onClose: () => void }) {
               <ul>
                 {preview.skipped.map((line) => (
                   <li
-                    key={line.product_id}
+                    key={line.product_id ?? line.name}
                     className="text-ui-text-secondary dark:text-ui-dark-text-secondary"
                   >
                     {/* The server's reason is English; each one is a unit it cannot convert */}

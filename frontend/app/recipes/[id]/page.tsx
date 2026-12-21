@@ -6,9 +6,10 @@
  * step timers, explicit ingredient product linking (CL8), edit sheet, and delete confirmation.
  */
 
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
+import { CookRecipeSheet } from '@/components/recipes/CookRecipeSheet'
 import { IngredientLinkSheet } from '@/components/recipes/IngredientLinkSheet'
 import { RecipeFormSheet } from '@/components/recipes/RecipeFormSheet'
 import { formatTimerRange, groupBySection } from '@/components/recipes/recipeFormatting'
@@ -18,7 +19,9 @@ import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
 import { SkeletonCard } from '@/components/ui/Skeleton'
 import { useDeleteRecipe, useRecipe, useRecipeAvailability } from '@/hooks/useRecipes'
+import { useGenerateShoppingList } from '@/hooks/useShopping'
 import { useToast } from '@/hooks/useToast'
+import { newIdempotencyKey } from '@/lib/api/shopping'
 import { useErrorText } from '@/lib/errorText'
 import { formatNumber, unitLabel, useT } from '@/lib/i18n'
 import type { RecipeIngredient, RecipeIngredientAvailability } from '@/types/recipe'
@@ -33,14 +36,17 @@ export default function RecipeDetailPage() {
   const errorText = useErrorText()
 
   const [requestedServings, setRequestedServings] = useState<number | undefined>(undefined)
+  const [cookOpen, setCookOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [linkingIngredient, setLinkingIngredient] = useState<RecipeIngredient | null>(null)
+  const shoppingKeyRef = useRef<{ servings: number; key: string } | null>(null)
 
   const baseQuery = useRecipe(recipeId)
   const query = useRecipe(recipeId, requestedServings)
   const availabilityQuery = useRecipeAvailability(recipeId, requestedServings)
   const deleteMutation = useDeleteRecipe()
+  const generateShopping = useGenerateShoppingList()
 
   const recipe = query.data
   const availability = availabilityQuery.data
@@ -50,6 +56,14 @@ export default function RecipeDetailPage() {
     const map = new Map<string, RecipeIngredientAvailability>()
     for (const item of availability?.ingredients ?? []) {
       map.set(item.ingredient_id, item)
+    }
+    return map
+  }, [availability])
+
+  const expiryByIngredientId = useMemo(() => {
+    const map = new Map<string, string | null>()
+    for (const item of availability?.ingredients ?? []) {
+      map.set(item.ingredient_id, item.earliest_expiry)
     }
     return map
   }, [availability])
@@ -98,10 +112,53 @@ export default function RecipeDetailPage() {
 
   const currentServings = requestedServings ?? recipe.scaled_servings ?? recipe.servings
   const isScaled = currentServings !== recipe.servings
+  const hasMissingIngredients = Boolean(
+    availability &&
+      (availability.missing_count > 0 ||
+        availability.partial_count > 0 ||
+        availability.unlinked_count > 0)
+  )
 
   const stepServings = (delta: number) => {
     const next = Math.max(1, Math.round((currentServings + delta) * 10) / 10)
     setRequestedServings(next === recipe.servings ? undefined : next)
+  }
+
+  const handleAddMissingToShopping = async () => {
+    if (
+      !shoppingKeyRef.current ||
+      shoppingKeyRef.current.servings !== currentServings
+    ) {
+      shoppingKeyRef.current = { servings: currentServings, key: newIdempotencyKey() }
+    }
+    const idempotencyKey = shoppingKeyRef.current.key
+
+    try {
+      const result = await generateShopping.mutateAsync({
+        sources: [{ recipe: { id: recipe.id, servings: currentServings } }],
+        dry_run: false,
+        idempotencyKey,
+      })
+      shoppingKeyRef.current = null
+      const addedCount = result.added.length
+      const updatedCount = result.updated.length
+      if (addedCount === 0 && updatedCount === 0) {
+        toast.success(t('recipes.detail.shoppingNothingMissing'))
+      } else if (addedCount > 0 && updatedCount > 0) {
+        toast.success(
+          t('recipes.detail.shoppingAddedAndUpdated', {
+            added: addedCount,
+            updated: updatedCount,
+          })
+        )
+      } else if (addedCount > 0) {
+        toast.success(t('recipes.detail.shoppingAdded', { count: addedCount }))
+      } else {
+        toast.success(t('recipes.detail.shoppingUpdated', { count: updatedCount }))
+      }
+    } catch (error) {
+      toast.error(errorText(error, t('recipes.detail.shoppingError')))
+    }
   }
 
   const handleDelete = async () => {
@@ -126,7 +183,10 @@ export default function RecipeDetailPage() {
         >
           ← {t('recipes.detail.back')}
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="primary" onClick={() => setCookOpen(true)}>
+            {t('recipes.detail.cook')}
+          </Button>
           <Button
             type="button"
             variant="secondary"
@@ -220,41 +280,54 @@ export default function RecipeDetailPage() {
       {/* Availability summary */}
       {availability && (
         <Card padding="md">
-          <div className="flex flex-wrap items-center gap-2">
-            {availability.cookable ? (
-              <Badge variant="success" size="md">
-                {t('recipes.availability.cookable')}
-              </Badge>
-            ) : availability.required_count > 0 ? (
-              <Badge
-                variant={availability.available_count > 0 ? 'warning' : 'default'}
-                size="md"
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {availability.cookable ? (
+                <Badge variant="success" size="md">
+                  {t('recipes.availability.cookable')}
+                </Badge>
+              ) : availability.required_count > 0 ? (
+                <Badge
+                  variant={availability.available_count > 0 ? 'warning' : 'default'}
+                  size="md"
+                >
+                  {t('recipes.availability.ratio', {
+                    available: availability.available_count,
+                    required: availability.required_count,
+                  })}
+                </Badge>
+              ) : null}
+              {availability.partial_count > 0 && (
+                <Badge variant="warning" size="sm">
+                  {t('recipes.availability.partialCount', { count: availability.partial_count })}
+                </Badge>
+              )}
+              {availability.missing_count > 0 && (
+                <Badge variant="error" size="sm">
+                  {t('recipes.availability.missingCount', { count: availability.missing_count })}
+                </Badge>
+              )}
+              {availability.unlinked_count > 0 && (
+                <Badge variant="default" size="sm">
+                  {t('recipes.availability.unlinkedCount', { count: availability.unlinked_count })}
+                </Badge>
+              )}
+              {availability.expiring_score > 0 && (
+                <Badge variant="warning" size="sm">
+                  {t('recipes.availability.usesExpiring')}
+                </Badge>
+              )}
+            </div>
+            {hasMissingIngredients && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={generateShopping.isPending}
+                onClick={handleAddMissingToShopping}
               >
-                {t('recipes.availability.ratio', {
-                  available: availability.available_count,
-                  required: availability.required_count,
-                })}
-              </Badge>
-            ) : null}
-            {availability.partial_count > 0 && (
-              <Badge variant="warning" size="sm">
-                {t('recipes.availability.partialCount', { count: availability.partial_count })}
-              </Badge>
-            )}
-            {availability.missing_count > 0 && (
-              <Badge variant="error" size="sm">
-                {t('recipes.availability.missingCount', { count: availability.missing_count })}
-              </Badge>
-            )}
-            {availability.unlinked_count > 0 && (
-              <Badge variant="default" size="sm">
-                {t('recipes.availability.unlinkedCount', { count: availability.unlinked_count })}
-              </Badge>
-            )}
-            {availability.expiring_score > 0 && (
-              <Badge variant="warning" size="sm">
-                {t('recipes.availability.usesExpiring')}
-              </Badge>
+                {t('recipes.detail.addMissingToShopping')}
+              </Button>
             )}
           </div>
         </Card>
@@ -453,6 +526,15 @@ export default function RecipeDetailPage() {
           </div>
         )}
       </section>
+
+      <CookRecipeSheet
+        open={cookOpen}
+        onClose={() => setCookOpen(false)}
+        recipeId={recipe.id}
+        recipeName={recipe.name}
+        servings={currentServings}
+        expiryByIngredientId={expiryByIngredientId}
+      />
 
       <IngredientLinkSheet
         open={linkingIngredient !== null}

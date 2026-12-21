@@ -10,6 +10,8 @@ import type {
   IngredientProductLinkRequest,
   Recipe,
   RecipeAvailability,
+  RecipeCookRequest,
+  RecipeCookResponse,
   RecipeCreate,
   RecipeIngredient,
   RecipeListParams,
@@ -80,6 +82,19 @@ export async function getRecipeAvailability(
   )
 }
 
+/** Cook a recipe (or dry-run it) with FEFO deduction, undo batching, and idempotency (RC4). */
+export async function cookRecipe(
+  id: string,
+  body: RecipeCookRequest,
+  options?: { idempotencyKey?: string }
+): Promise<RecipeCookResponse> {
+  const idempotencyKey = options?.idempotencyKey
+  return apiClient.request<RecipeCookResponse>('POST', `/recipes/${id}/cook`, {
+    body,
+    headers: body.dry_run || !idempotencyKey ? undefined : { 'Idempotency-Key': idempotencyKey },
+  })
+}
+
 const recipesAPI = {
   listRecipes,
   listCookableRecipes,
@@ -89,6 +104,7 @@ const recipesAPI = {
   updateRecipe,
   deleteRecipe,
   linkIngredientProduct,
+  cookRecipe,
 }
 
 export default recipesAPI
