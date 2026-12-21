@@ -1,6 +1,8 @@
 """Reply texts for the Telegram bot."""
 
 from datetime import UTC, date, datetime
+from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -52,11 +54,11 @@ class TestResultText:
 
         text = messages.result_text(receipt)
 
-        assert "Read without the AI model; names are as printed." in text
-        assert text.endswith("Review on the iPad.")
+        assert "Luettu ilman tekoälymallia; nimet ovat kuitin mukaisia." in text
+        assert text.endswith("Tarkista iPadilla.")
 
     def test_model_read_receipt_has_no_fallback_note(self):
-        assert "without the AI model" not in messages.result_text(
+        assert "ilman tekoälymallia" not in messages.result_text(
             _receipt([_line("MAITO")])
         )
 
@@ -67,29 +69,51 @@ class TestResultText:
 
         text = messages.result_text(_receipt(lines))
 
-        assert text.startswith("S-group, 2.1.2026: 49 items, 3 matched.")
+        assert text.startswith("S-ryhmä, 2.1.2026: 49 tuotetta, 3 tunnistettu.")
         assert (
-            "New: PRODUCT 0, PRODUCT 1, PRODUCT 2, PRODUCT 3, PRODUCT 4, PRODUCT 5, PRODUCT 6, PRODUCT 7, … (+38)"
+            "Uudet: PRODUCT 0, PRODUCT 1, PRODUCT 2, PRODUCT 3, PRODUCT 4, PRODUCT 5, PRODUCT 6, PRODUCT 7, … (+38)"
             in text
         )
         assert "KNOWN 0" not in text
-        assert text.endswith("Review on the iPad.")
+        assert text.endswith("Tarkista iPadilla.")
 
     def test_all_matched_has_no_new_line(self):
         text = messages.result_text(_receipt([_line("MAITO", matched=True)]))
-        assert "New:" not in text
-        assert "1 item, 1 matched." in text
+        assert "Uudet:" not in text
+        assert "1 tuote, 1 tunnistettu." in text
+
+    def test_zero_items_uses_partitive(self):
+        text = messages.result_text(_receipt([]))
+        assert "0 tuotetta, 0 tunnistettu." in text
 
     def test_few_unmatched_names_are_listed_without_a_count(self):
         text = messages.result_text(_receipt([_line("MAITO"), _line("LEIPÄ")]))
-        assert "New: MAITO, LEIPÄ\n" in text + "\n"
+        assert "Uudet: MAITO, LEIPÄ\n" in text + "\n"
         assert "(+" not in text
+
+    @pytest.mark.parametrize(
+        ("chain", "expected"),
+        [
+            ("s-group", "S-ryhmä"),
+            ("k-group", "K-ryhmä"),
+            ("lidl", "Lidl"),
+            ("tokmanni", "Tokmanni"),
+            (None, "Tuntematon kauppa"),
+            ("", "Tuntematon kauppa"),
+            ("prisma", "Prisma"),
+        ],
+    )
+    def test_store_names_in_finnish(self, chain, expected):
+        text = messages.result_text(_receipt([_line("MAITO")], store_chain=chain))
+        assert text.startswith(f"{expected}, ")
 
     def test_unknown_store_and_date(self):
         text = messages.result_text(
             _receipt([_line("MAITO")], store_chain=None, purchase_date=None)
         )
-        assert text.startswith("Unknown store, date not read: 1 item, 0 matched.")
+        assert text.startswith(
+            "Tuntematon kauppa, päivämäärää ei luettu: 1 tuote, 0 tunnistettu."
+        )
 
     def test_long_names_stay_under_telegram_limit(self):
         lines = [_line("X" * 500) for _ in range(40)]
@@ -103,42 +127,51 @@ class TestOtherTexts:
         text = messages.unknown_chat_text(-100123)
         assert "-100123" in text
         assert "TELEGRAM_ALLOWED_CHAT_IDS" in text
+        assert "kyokki-telegram" in text
 
-    def test_help_asks_for_photos_as_files(self):
+    def test_help_asks_for_photos_as_files_and_lists_finnish_commands(self):
         text = messages.help_text()
         assert "PDF" in text
-        assert "as a file" in text
+        assert "tiedostona" in text
+        for cmd in ("/lista", "/lisaa", "/ostettu", "/kaytetty", "/ohje"):
+            assert cmd in text
 
     def test_received_mentions_queue_position(self):
-        assert "reading" in messages.received_text(0)
-        assert "2 ahead" in messages.received_text(2)
+        assert "luetaan" in messages.received_text(0)
+        assert "2 edellä" in messages.received_text(2)
 
     def test_duplicate_of_completed_receipt_repeats_the_result(self):
         receipt = _receipt([_line("MAITO")])
         text = messages.duplicate_text(receipt)
-        assert text.startswith("Already received")
-        assert "1 item, 0 matched" in text
+        assert text.startswith("Kuitti on jo vastaanotettu.")
+        assert "1 tuote, 0 tunnistettu" in text
 
     def test_duplicate_still_processing(self):
         receipt = _receipt([], processing_status="processing", ocr_structured=None)
-        assert "still being read" in messages.duplicate_text(receipt)
+        assert "luetaan yhä" in messages.duplicate_text(receipt)
 
     def test_duplicate_still_queued(self):
         receipt = _receipt([], processing_status="queued", ocr_structured=None)
-        assert "still being read" in messages.duplicate_text(receipt)
+        assert "luetaan yhä" in messages.duplicate_text(receipt)
+
+    def test_duplicate_failed(self):
+        receipt = _receipt([], processing_status="failed", ocr_structured=None)
+        text = messages.duplicate_text(receipt)
+        assert "jo vastaanotettu" in text
+        assert "ei voitu lukea" in text
 
     def test_failure_is_short(self):
         text = messages.failure_text("Receipt processing failed: " + "x" * 1000)
-        assert text.startswith("Couldn't read the receipt")
+        assert text.startswith("Kuittia ei voitu lukea.")
         assert len(text) < 400
 
     def test_failure_text_with_no_reason(self):
         text = messages.failure_text(None)
-        assert text.startswith("Couldn't read the receipt")
+        assert text.startswith("Kuittia ei voitu lukea.")
 
     def test_failure_text_for_a_deleted_receipt(self):
         text = messages.failure_text("the receipt was deleted")
-        assert text.startswith("The receipt was deleted")
+        assert text.startswith("Kuitti poistettiin.")
 
     def test_failure_text_for_a_superseded_receipt_says_busy(self):
         reason = (
@@ -146,7 +179,7 @@ class TestOtherTexts:
             "before the read finished"
         )
         text = messages.failure_text(reason)
-        assert "busy" in text.lower()
+        assert "varattu" in text.lower()
 
     @pytest.mark.parametrize(
         "reason",
@@ -173,15 +206,15 @@ class TestOtherTexts:
         assert "KeyError" not in text
         assert "9292" not in text
         assert "503" not in text
-        assert text.startswith("Couldn't read the receipt")
+        assert text.startswith("Kuittia ei voitu lukea.")
 
     def test_review_link_is_appended_when_a_public_url_is_set(self):
         receipt_id = uuid4()
         text = messages.with_review_link(
-            "Review on the iPad.", "https://kyokki.example", receipt_id
+            "Tarkista iPadilla.", "https://kyokki.example", receipt_id
         )
         assert (
-            text == f"Review on the iPad.\nhttps://kyokki.example/receipt/{receipt_id}"
+            text == f"Tarkista iPadilla.\nhttps://kyokki.example/receipt/{receipt_id}"
         )
 
     def test_review_link_has_no_double_slash(self):
@@ -209,26 +242,119 @@ class TestOtherTexts:
         assert "20 MB" in messages.too_large_text()
 
 
+class TestCommandTexts:
+    def test_units_are_displayed_in_finnish(self):
+        rows = [
+            SimpleNamespace(
+                name="Kananmuna", quantity=Decimal("6"), unit="pcs", priority="normal"
+            ),
+            SimpleNamespace(
+                name="Suola", quantity=Decimal("2"), unit="tsp", priority="urgent"
+            ),
+            SimpleNamespace(
+                name="Öljy", quantity=Decimal("1"), unit="tbsp", priority="low"
+            ),
+            SimpleNamespace(
+                name="Maito", quantity=Decimal("10"), unit="dl", priority="normal"
+            ),
+        ]
+        assert messages.shopping_list_text(rows).splitlines() == [
+            "1. Kananmuna — 6 kpl",
+            "2. Suola — 2 tl (kiireellinen)",
+            "3. Öljy — 1 rkl (matala)",
+            "4. Maito — 10 dl",
+        ]
+        assert "2 tl" in messages.added_text("Suola", Decimal("2"), "tsp", linked=True)
+        assert "1 rkl" in messages.added_text(
+            "Öljy", Decimal("1"), "tbsp", linked=False
+        )
+        assert "6 → 5 kpl" in messages.used_text(
+            "Kananmuna", Decimal("6"), Decimal("5"), "pcs"
+        )
+        assert "2 tl" in messages.used_needs_amount_text("Suola", "tsp")
+        assert "1 rkl" in messages.insufficient_text("Öljy", Decimal("1"), "tbsp")
+
+    def test_no_such_number_singular_and_plural(self):
+        assert "1 rivi." in messages.no_such_number_text(5, 1)
+        assert "3 riviä." in messages.no_such_number_text(5, 3)
+
+    def test_unknown_unit_lists_finnish_units(self):
+        text = messages.unknown_unit_text("pullo")
+        assert "'pullo'" in text
+        for unit in ("tl", "rkl", "kpl"):
+            assert unit in text
+
+
 @pytest.mark.parametrize(
     ("start", "text"),
     [
-        (None, "Waiting for the GPU."),
+        (None, "Odotetaan näytönohjainta."),
         (
             datetime(2026, 12, 20, 14, 10, tzinfo=UTC),
-            "Waiting for the GPU. Reading should start at about 16:10.",
+            "Odotetaan näytönohjainta. Lukeminen alkaa arviolta klo 16:10.",
         ),
         # 22:30 UTC is already Monday in Helsinki
         (
             datetime(2026, 12, 20, 22, 30, tzinfo=UTC),
-            "Waiting for the GPU. Reading should start on Monday at about 00:30.",
+            "Odotetaan näytönohjainta. Lukeminen alkaa arviolta maanantaina klo 00:30.",
         ),
         # A week on, the weekday alone would read as today
         (
             datetime(2026, 12, 27, 7, 5, tzinfo=UTC),
-            "Waiting for the GPU. Reading should start on 27 December at about 09:05.",
+            "Odotetaan näytönohjainta. Lukeminen alkaa arviolta 27. joulukuuta klo 09:05.",
         ),
     ],
 )
 def test_the_wait_names_its_start_in_helsinki_time(start, text):
     now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
     assert messages.gpu_waiting_text(start, now) == text
+
+
+@pytest.mark.parametrize(
+    ("day_offset", "expected_weekday"),
+    [
+        (1, "maanantaina"),
+        (2, "tiistaina"),
+        (3, "keskiviikkona"),
+        (4, "torstaina"),
+        (5, "perjantaina"),
+        (6, "lauantaina"),
+    ],
+)
+def test_gpu_waiting_finnish_weekdays(day_offset, expected_weekday):
+    # 2026-12-20 is a Sunday
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    start = datetime(2026, 12, 20 + day_offset, 10, 0, tzinfo=UTC)
+    assert f"arviolta {expected_weekday} klo 12:00." in messages.gpu_waiting_text(
+        start, now
+    )
+
+
+def test_gpu_waiting_sunday_weekday():
+    # 2026-12-21 is Monday; 2026-12-27 is Sunday (6 days later)
+    now = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+    start = datetime(2026, 12, 27, 10, 0, tzinfo=UTC)
+    assert "arviolta sunnuntaina klo 12:00." in messages.gpu_waiting_text(start, now)
+
+
+@pytest.mark.parametrize(
+    ("month", "expected_month"),
+    [
+        (1, "tammikuuta"),
+        (2, "helmikuuta"),
+        (3, "maaliskuuta"),
+        (4, "huhtikuuta"),
+        (5, "toukokuuta"),
+        (6, "kesäkuuta"),
+        (7, "heinäkuuta"),
+        (8, "elokuuta"),
+        (9, "syyskuuta"),
+        (10, "lokakuuta"),
+        (11, "marraskuuta"),
+        (12, "joulukuuta"),
+    ],
+)
+def test_gpu_waiting_finnish_months(month, expected_month):
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    start = datetime(2026 if month > 1 else 2027, month, 15, 10, 0, tzinfo=UTC)
+    assert f"15. {expected_month} klo " in messages.gpu_waiting_text(start, now)
