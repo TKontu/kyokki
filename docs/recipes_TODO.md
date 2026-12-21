@@ -42,7 +42,8 @@ From what is in storage, the kitchen can:
 
 ## Increments
 
-### RC1 — Recipe model and API (backend, migration)
+### RC1 — Recipe model and API (backend, migration) — merged (#245)
+- Merged in #245 (`c1a9f3e82b47_recipes.py`, `models/recipe.py`, `schemas/recipe.py`, `crud/recipe.py`, `services/recipes.py`, `api/endpoints/recipes.py`); not yet seen on the homelab.
 - Tables:
   - `recipe`: name, description, servings, total/active time, difficulty, tags, source
     (`manual | import`, source URL or project id), language, timestamps.
@@ -142,27 +143,8 @@ AG8 CLI + skill: after RC4 and RC5
 Needs **CL8 L1** (exact keys) merged first: RC1's automatic linking uses the same key function.
 
 ## Open questions (decide in the named increment)
-- RC1: `pcs` ingredients against weight stock ("2 tomatoes" vs 500 g): a per-product average
-  piece weight, or ask at cook time.
-- RC1/RC2, **decide before RC1's migration** (from the HowToCook translation project, 2026-12-13;
-  a proposal, not a ruling): **where an ingredient's product link is stored.** The operator wants
-  exchangeable ingredient names. RC1 as written stores `product_master_id` on each
-  `recipe_ingredient`, so an ingredient with no exact key must be linked again in every recipe:
-  light soy sauce (生抽) alone is in about 100 of HowToCook's 374 recipes, which use 1,117 distinct
-  ingredient names.
-  - Proposal: an `ingredient` table (source, source key, preferred name, `product_master_id`
-    nullable, `link_source`) plus `ingredient_name` (ingredient, name, language).
-    `recipe_ingredient` points at the ingredient and keeps its text as written. The cook links an
-    ingredient once and all its recipes follow; a per-recipe override stays possible.
-  - The export gives every ingredient a permanent `key`, a preferred English name, other English
-    names and the Chinese names. Names may change between exports; the key does not. Import matches
-    ingredients on (source, key), never on the name.
-  - The CL8 rule is unchanged: a product is linked by an exact key or by the cook. To decide: may
-    any of an ingredient's names be tried as an exact key (K2/K3), and what if two of them hit
-    different products (proposed: link neither, show both as unticked suggestions)?
-  - Imported names should not be written to `product_name`: names there are unique across the
-    catalog and join receipts to products.
-  - Exchanging one food for another stays RC6. A shared key only means "the same ingredient".
+- ~~RC1: `pcs` ingredients against weight stock~~ — settled in R7 (#245): `product_master.avg_piece_grams` already exists and covers `pcs`-vs-weight; RC1 stores canonical DEC-1 units (`dl | tsp | tbsp | g | pcs`).
+- ~~RC1/RC2: where an ingredient's product link is stored~~ — settled in R7 (#245): adopted shared `ingredient` + `ingredient_name` tables alongside `recipe_ingredient.product_master_id` per-recipe override; exact-key multi-name conflict links neither; `recipe` includes `source_url`, `source_id`, and `source_hash` for RC2 re-import.
 - RC2: the HowToCook file format from the translation project. Proposed: one JSON file per recipe
   with a permanent id, an `index.json` with a hash per recipe, and `ingredients.json`. Re-import
   compares hashes, so RC1 also needs the source id and hash on `recipe`, and a rule for recipes

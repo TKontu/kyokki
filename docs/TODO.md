@@ -63,12 +63,12 @@ Starts when Phase 1 is done. The three tracks touch mostly separate code, so the
 
 | ID | What | Size | Status |
 | --- | --- | --- | --- |
-| RC1 | Recipe model and API (`recipes_TODO.md`; holds the round's migration lane) | L | next; question: pieces against weight |
-| RC2-RC4 | Recipe import, what can be cooked now, cook with undo | L | after RC1 |
-| RC7 | Recipes on the iPad, in Finnish from the start | L | after RC1's contract |
+| RC1 | Recipe model and API (`recipes_TODO.md`; holds the round's migration lane) | L | merged (#245); not yet seen on the homelab |
+| RC2-RC4 | Recipe import, what can be cooked now, cook with undo | L | next (RC1 merged) |
+| RC7 | Recipes on the iPad, in Finnish from the start | L | ready (RC1 contract merged) |
 | SH1 | Ticking an item bought offers to add it to stock | M | ruling D3 |
 | RC5 | Missing recipe ingredients to the shopping list | M | after RC3 |
-| MS1 | Telegram bot replies and commands in Finnish (all replies are English today) | S | ready to detail |
+| MS1 | Telegram bot replies and commands in Finnish (all replies are English today) | S | merged (#244); not yet seen on the homelab |
 | MS2 | Plain messages about shopping: "lisää maitoa ja leipää", "mitä kauppalistalla on?", "ostin maidon" | M | ruling D4; after MS1 |
 | MS3 | Plain questions about stock: "onko meillä maitoa?", "mikä vanhenee?" | M | after MS2 |
 | CL1 | Confirm a fully matched receipt from Telegram | M | after RV1, ruling D5 |
@@ -3164,3 +3164,11 @@ read; it applies to every ingest channel, the switch is on by default and `0` tu
 **The receipt stale window moved 28 → 35 minutes** — the vision re-read is one more model call, so
 the derived window follows `max(4 x LLM_TIMEOUT, 3 x LLM_TIMEOUT + LLM_ESTIMATE_TIMEOUT)`; an old
 `RECEIPT_STALE_MINUTES=28` is raised to it (2026-10-31, #208).
+
+**Shared recipe ingredients with per-recipe override (planner, 2026-12-21, RC1, #245)** — Adopted
+the `docs/recipes_TODO.md` recommendations for the native recipe schema: shared `ingredient` and
+`ingredient_name` tables sit alongside `recipe_ingredient.product_master_id` (per-recipe override
+takes precedence over the shared link); exact-key auto-linking checks all candidate names via
+`product_identity.decide_name` and links neither when two names hit different products; `recipe`
+carries `source_url`, `source_id`, and `source_hash` so RC2 re-import needs no extra migration;
+`product_master.avg_piece_grams` covers `pcs`-vs-weight conversions.
