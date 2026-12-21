@@ -263,6 +263,79 @@ describe('RecipeDetailPage', () => {
     )
   })
 
+  it('edits with unscaled amounts even when servings are scaled', async () => {
+    const user = userEvent.setup()
+    mockedRecipes.getRecipe.mockImplementation(async (_id, servings) =>
+      servings
+        ? {
+            ...RECIPE,
+            scaled_servings: servings,
+            ingredients: RECIPE.ingredients.map((ing) => ({
+              ...ing,
+              amount: ing.amount ? (ing.amount * servings) / RECIPE.servings : null,
+            })),
+          }
+        : RECIPE
+    )
+    mockedRecipes.updateRecipe.mockResolvedValue(RECIPE)
+
+    renderDetail()
+    await screen.findByRole('heading', { name: 'Tomaattipasta' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lisää annos' }))
+    expect(await screen.findByText(/500 g/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Muokkaa' }))
+    const dialog = screen.getByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Tallenna resepti' }))
+
+    await waitFor(() => expect(mockedRecipes.updateRecipe).toHaveBeenCalledTimes(1))
+    expect(mockedRecipes.updateRecipe).toHaveBeenCalledWith(
+      'rec-1',
+      expect.objectContaining({
+        servings: 4,
+        ingredients: expect.arrayContaining([
+          expect.objectContaining({ id: 'ing-1', amount: 400 }),
+          expect.objectContaining({ id: 'ing-2', amount: 300 }),
+        ]),
+      })
+    )
+  })
+
+  it('preserves remaining section assignments when an earlier section is removed', async () => {
+    const user = userEvent.setup()
+    const multiSectionRecipe: Recipe = {
+      ...RECIPE,
+      sections: [
+        { id: 'sec-1', order: 0, name: 'Pohja' },
+        { id: 'sec-2', order: 1, name: 'Kastike' },
+      ],
+      ingredients: [
+        { ...RECIPE.ingredients[0], section_id: 'sec-1' },
+        { ...RECIPE.ingredients[1], section_id: 'sec-2' },
+      ],
+      steps: [{ ...RECIPE.steps[0], section_id: 'sec-2' }],
+    }
+    mockedRecipes.getRecipe.mockResolvedValue(multiSectionRecipe)
+    mockedRecipes.updateRecipe.mockResolvedValue(multiSectionRecipe)
+
+    renderDetail()
+    await screen.findByRole('heading', { name: 'Tomaattipasta' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Muokkaa' }))
+    const dialog = screen.getByRole('dialog')
+    const removeSectionButtons = within(dialog).getAllByRole('button', { name: 'Poista osio' })
+    await user.click(removeSectionButtons[0])
+    await user.click(within(dialog).getByRole('button', { name: 'Tallenna resepti' }))
+
+    await waitFor(() => expect(mockedRecipes.updateRecipe).toHaveBeenCalledTimes(1))
+    const [, submitted] = mockedRecipes.updateRecipe.mock.calls[0]
+    expect(submitted.sections).toEqual([{ name: 'Kastike', order: 0 }])
+    expect(submitted.ingredients?.[0].section_index).toBeUndefined()
+    expect(submitted.ingredients?.[1].section_index).toBe(0)
+    expect(submitted.steps?.[0].section_index).toBe(0)
+  })
+
   it('deletes the recipe after confirmation and navigates back to /recipes', async () => {
     const user = userEvent.setup()
     mockedRecipes.getRecipe.mockResolvedValue(RECIPE)

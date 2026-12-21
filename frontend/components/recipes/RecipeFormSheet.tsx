@@ -38,7 +38,7 @@ interface IngredientDraft {
   unit: string
   note: string
   optional: boolean
-  sectionIndex: string
+  sectionKey: string
 }
 
 interface StepDraft {
@@ -47,7 +47,7 @@ interface StepDraft {
   timerMinMinutes: string
   timerMaxMinutes: string
   completionCriterion: string
-  sectionIndex: string
+  sectionKey: string
 }
 
 interface SectionDraft {
@@ -70,7 +70,7 @@ function emptyIngredient(): IngredientDraft {
     unit: 'g',
     note: '',
     optional: false,
-    sectionIndex: '',
+    sectionKey: '',
   }
 }
 
@@ -81,7 +81,7 @@ function emptyStep(): StepDraft {
     timerMinMinutes: '',
     timerMaxMinutes: '',
     completionCriterion: '',
-    sectionIndex: '',
+    sectionKey: '',
   }
 }
 
@@ -144,8 +144,12 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
     if (!open) return
     setFormError(null)
     if (recipe) {
-      const sectionIndexById = new Map(
-        recipe.sections.map((section, idx) => [section.id, String(idx)])
+      const nextSections: SectionDraft[] = recipe.sections.map((section) => ({
+        key: nextKey('sec'),
+        name: section.name,
+      }))
+      const sectionKeyById = new Map(
+        recipe.sections.map((section, idx) => [section.id, nextSections[idx].key])
       )
       setName(recipe.name)
       setDescription(recipe.description ?? '')
@@ -154,9 +158,7 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
       setActiveTime(recipe.active_time_minutes !== null ? String(recipe.active_time_minutes) : '')
       setDifficulty(recipe.difficulty ?? '')
       setTagsText(recipe.tags.join(', '))
-      setSections(
-        recipe.sections.map((section) => ({ key: nextKey('sec'), name: section.name }))
-      )
+      setSections(nextSections)
       setIngredients(
         recipe.ingredients.length > 0
           ? recipe.ingredients.map((ing) => ({
@@ -167,7 +169,7 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
               unit: ing.unit ?? 'g',
               note: ing.note ?? '',
               optional: ing.optional,
-              sectionIndex: ing.section_id ? (sectionIndexById.get(ing.section_id) ?? '') : '',
+              sectionKey: ing.section_id ? (sectionKeyById.get(ing.section_id) ?? '') : '',
             }))
           : [emptyIngredient()]
       )
@@ -179,7 +181,7 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
               timerMinMinutes: secondsToMinutesText(step.timer_min_seconds),
               timerMaxMinutes: secondsToMinutesText(step.timer_max_seconds),
               completionCriterion: step.completion_criterion ?? '',
-              sectionIndex: step.section_id ? (sectionIndexById.get(step.section_id) ?? '') : '',
+              sectionKey: step.section_id ? (sectionKeyById.get(step.section_id) ?? '') : '',
             }))
           : [emptyStep()]
       )
@@ -216,11 +218,11 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
     }
 
     const builtSections: RecipeSectionIn[] = []
-    const sectionRemap = new Map<number, number>()
-    sections.forEach((sec, oldIdx) => {
+    const sectionRemap = new Map<string, number>()
+    sections.forEach((sec) => {
       const clean = sec.name.trim()
       if (clean) {
-        sectionRemap.set(oldIdx, builtSections.length)
+        sectionRemap.set(sec.key, builtSections.length)
         builtSections.push({ name: clean, order: builtSections.length })
       }
     })
@@ -236,7 +238,7 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
         return
       }
       const mappedSection =
-        row.sectionIndex !== '' ? sectionRemap.get(Number(row.sectionIndex)) : undefined
+        row.sectionKey !== '' ? sectionRemap.get(row.sectionKey) : undefined
 
       const item: RecipeIngredientIn = {
         name: cleanName,
@@ -270,7 +272,7 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
         return
       }
       const mappedSection =
-        row.sectionIndex !== '' ? sectionRemap.get(Number(row.sectionIndex)) : undefined
+        row.sectionKey !== '' ? sectionRemap.get(row.sectionKey) : undefined
 
       const step: RecipeStepIn = {
         text: cleanText,
@@ -467,7 +469,20 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
                 variant="ghost"
                 size="sm"
                 aria-label={t('recipes.form.removeSection')}
-                onClick={() => setSections((prev) => prev.filter((_, i) => i !== idx))}
+                onClick={() => {
+                  const removedKey = section.key
+                  setSections((prev) => prev.filter((row) => row.key !== removedKey))
+                  setIngredients((prev) =>
+                    prev.map((item) =>
+                      item.sectionKey === removedKey ? { ...item, sectionKey: '' } : item
+                    )
+                  )
+                  setSteps((prev) =>
+                    prev.map((item) =>
+                      item.sectionKey === removedKey ? { ...item, sectionKey: '' } : item
+                    )
+                  )
+                }}
               >
                 ×
               </Button>
@@ -561,11 +576,11 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
                 {sections.length > 0 && (
                   <select
                     aria-label={t('recipes.form.sectionsHeading')}
-                    value={row.sectionIndex}
+                    value={row.sectionKey}
                     onChange={(event) =>
                       setIngredients((prev) =>
                         prev.map((item, i) =>
-                          i === idx ? { ...item, sectionIndex: event.target.value } : item
+                          i === idx ? { ...item, sectionKey: event.target.value } : item
                         )
                       )
                     }
@@ -573,7 +588,7 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
                   >
                     <option value="">{t('recipes.form.sectionNone')}</option>
                     {sections.map((section, sIdx) => (
-                      <option key={section.key} value={String(sIdx)}>
+                      <option key={section.key} value={section.key}>
                         {section.name || String(sIdx + 1)}
                       </option>
                     ))}
@@ -708,11 +723,11 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
               {sections.length > 0 && (
                 <select
                   aria-label={t('recipes.form.sectionsHeading')}
-                  value={row.sectionIndex}
+                  value={row.sectionKey}
                   onChange={(event) =>
                     setSteps((prev) =>
                       prev.map((item, i) =>
-                        i === idx ? { ...item, sectionIndex: event.target.value } : item
+                        i === idx ? { ...item, sectionKey: event.target.value } : item
                       )
                     )
                   }
@@ -720,7 +735,7 @@ export function RecipeFormSheet({ open, onClose, recipe, onSaved }: RecipeFormSh
                 >
                   <option value="">{t('recipes.form.sectionNone')}</option>
                   {sections.map((section, sIdx) => (
-                    <option key={section.key} value={String(sIdx)}>
+                    <option key={section.key} value={section.key}>
                       {section.name || String(sIdx + 1)}
                     </option>
                   ))}

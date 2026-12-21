@@ -37,10 +37,12 @@ export default function RecipeDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [linkingIngredient, setLinkingIngredient] = useState<RecipeIngredient | null>(null)
 
+  const baseQuery = useRecipe(recipeId)
   const query = useRecipe(recipeId, requestedServings)
   const deleteMutation = useDeleteRecipe()
 
   const recipe = query.data
+  const editableRecipe = baseQuery.data ?? (requestedServings === undefined ? recipe : undefined)
 
   const ingredientGroups = useMemo(
     () => (recipe ? groupBySection(recipe.ingredients, recipe.sections) : []),
@@ -115,7 +117,12 @@ export default function RecipeDetailPage() {
           ← {t('recipes.detail.back')}
         </Link>
         <div className="flex items-center gap-2">
-          <Button type="button" variant="secondary" onClick={() => setEditOpen(true)}>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!editableRecipe}
+            onClick={() => setEditOpen(true)}
+          >
             {t('recipes.detail.edit')}
           </Button>
           <Button type="button" variant="danger" onClick={() => setDeleteOpen(true)}>
@@ -367,7 +374,7 @@ export default function RecipeDetailPage() {
       <RecipeFormSheet
         open={editOpen}
         onClose={() => setEditOpen(false)}
-        recipe={recipe}
+        recipe={editableRecipe}
       />
 
       <BottomSheet
