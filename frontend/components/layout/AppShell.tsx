@@ -30,6 +30,13 @@ export const DESTINATIONS: Destination[] = [
   // The iPad's first view onto the shopping list (frontier item 5); the API and the agent CLI
   // have used it since MVP.
   { href: '/shopping', labelKey: 'shell.nav.shopping', icon: '🛒' },
+  // Native recipes (RC7): list at /recipes and recipe details at /recipes/<id>.
+  {
+    href: '/recipes',
+    labelKey: 'shell.nav.recipes',
+    icon: '📖',
+    owns: (pathname) => pathname.startsWith('/recipes'),
+  },
   // No Scan (Q32): scanning starts from Receipts, which links to /scan
   {
     href: '/receipts',

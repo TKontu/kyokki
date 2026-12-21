@@ -12,6 +12,7 @@ import { receiptKeys } from '../useReceipts'
 import { productKeys } from '../useProducts'
 import { consumptionLogKeys } from '../useConsumptionLog'
 import { shoppingKeys } from '../useShopping'
+import { recipeKeys } from '../useRecipes'
 import { categoryKeys } from '../useCategories'
 import { iconLibraryKeys } from '../useIconLibrary'
 import { getLiveStatus, resetLiveStatusForTests, EVENTS_PATH } from '@/lib/live'
@@ -220,6 +221,20 @@ describe('useLiveUpdates', () => {
     expect(shoppingCalls).toHaveLength(1)
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: inventoryKeys.lists() })
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: consumptionLogKeys.all })
+  })
+
+  it('invalidates recipeKeys.all for recipe_update, and leaves inventory alone', () => {
+    const queryClient = newClient()
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries')
+    renderHook(() => useLiveUpdates(queryClient))
+
+    act(() => {
+      latestSource().emitMessage(message('recipe_update', { action: 'updated' }))
+      jest.advanceTimersByTime(300)
+    })
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.all })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: inventoryKeys.lists() })
   })
 
   describe('what a category or product change refreshes (LU2)', () => {
