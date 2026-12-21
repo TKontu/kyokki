@@ -246,10 +246,26 @@ class RecipeResponse(BaseModel):
 
 IngredientAvailabilityStatus = Literal["available", "partial", "missing", "unlinked"]
 CookableStrategy = Literal["all", "expiring"]
+RecipeSwapSource = Literal["confirmed", "neighbour", "same_category", "model"]
+
+
+class ConfirmedSwapAvailability(BaseModel):
+    """Confirmed swap status reported alongside exact-link availability (RC6)."""
+
+    swap_id: UUID
+    product_id: UUID
+    product_name: str
+    product_name_fi: str | None = None
+    ratio: JsonDecimal = Decimal("1")
+    in_stock: bool = False
+    available_amount: JsonDecimal | None = None
+    unit: str | None = None
+    covers_requirement: bool = False
+    earliest_expiry_date: date | None = None
 
 
 class IngredientAvailabilityResponse(BaseModel):
-    """Availability status for a single recipe ingredient (RC3)."""
+    """Availability status for a single recipe ingredient (RC3, RC6)."""
 
     ingredient_id: UUID
     name: str
@@ -264,10 +280,11 @@ class IngredientAvailabilityResponse(BaseModel):
     product_name: str | None = None
     link_source: LinkSource | None = None
     earliest_expiry: date | None = None
+    confirmed_swaps: list[ConfirmedSwapAvailability] = Field(default_factory=list)
 
 
 class RecipeAvailabilityResponse(BaseModel):
-    """Cookability and per-ingredient stock availability for a recipe (RC3)."""
+    """Cookability and per-ingredient stock availability for a recipe (RC3, RC6)."""
 
     recipe_id: UUID
     recipe_name: str
@@ -281,6 +298,8 @@ class RecipeAvailabilityResponse(BaseModel):
     missing_count: int
     unlinked_count: int
     expiring_score: float = 0.0
+    cookable_with_swaps: bool = False
+    swaps_needed_count: int = 0
     ingredients: list[IngredientAvailabilityResponse] = Field(default_factory=list)
 
 
@@ -358,3 +377,46 @@ class RecipeCookResponse(BaseModel):
     shortages: list[RecipeCookShortage] = Field(default_factory=list)
     swaps: list[RecipeCookSwapIn] = Field(default_factory=list)
     cooked_at: datetime | None = None
+
+
+class RecipeSwapIn(BaseModel):
+    """Request schema for confirming/upserting a recipe ingredient swap (RC6)."""
+
+    product_id: UUID
+    ratio: JsonDecimal = Field(default=Decimal("1"), gt=0)
+
+
+class RecipeSwapOut(BaseModel):
+    """Response schema for a persisted confirmed swap (RC6)."""
+
+    id: UUID
+    recipe_ingredient_id: UUID
+    product_id: UUID
+    product_name: str
+    product_name_fi: str | None = None
+    ratio: JsonDecimal
+    confirmed_at: datetime
+
+
+class RecipeSwapCandidateOut(BaseModel):
+    """One ranked swap candidate for a recipe ingredient (RC6)."""
+
+    product_id: UUID
+    product_name: str
+    product_name_fi: str | None = None
+    category_name: str | None = None
+    source: RecipeSwapSource
+    swap_id: UUID | None = None
+    ratio: JsonDecimal = Decimal("1")
+    in_stock: bool
+    earliest_expiry_date: date | None = None
+    reason: str | None = None
+
+
+class RecipeSwapListResponse(BaseModel):
+    """Response schema for GET /api/recipes/{id}/ingredients/{iid}/swaps (RC6)."""
+
+    recipe_id: UUID
+    ingredient_id: UUID
+    ingredient_name: str
+    candidates: list[RecipeSwapCandidateOut] = Field(default_factory=list)

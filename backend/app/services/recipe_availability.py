@@ -20,8 +20,15 @@ from sqlalchemy.orm import selectinload
 from app.crud.inventory_item import INACTIVE_STATUSES
 from app.domain.units import canonical_factor
 from app.models.inventory_item import InventoryItem
-from app.models.recipe import Ingredient, LinkSource, Recipe, RecipeIngredient
+from app.models.recipe import (
+    Ingredient,
+    LinkSource,
+    Recipe,
+    RecipeIngredient,
+    RecipeSwap,
+)
 from app.schemas.recipe import (
+    ConfirmedSwapAvailability,
     CookableStrategy,
     IngredientAvailabilityResponse,
     IngredientAvailabilityStatus,
@@ -320,6 +327,101 @@ def _fefo_expiring_score(
     return score
 
 
+def _evaluate_confirmed_swaps(
+    ri: Any,
+    *,
+    required_amount: Decimal | None,
+    unit: str | None,
+    active_items_by_product: Mapping[UUID, Sequence[Any]],
+) -> list[ConfirmedSwapAvailability]:
+    """Evaluate confirmed swaps saved on ``ri`` against active stock (RC6).
+
+    Never mutates exact-link status; purely reports swap coverage beside it.
+    """
+    swaps = getattr(ri, "swaps", None) or ()
+    results: list[ConfirmedSwapAvailability] = []
+    for swap in swaps:
+        swap_product_id = cast(UUID, swap.product_master_id)
+        swap_product = getattr(swap, "product_master", None)
+        swap_name = str(swap_product.canonical_name) if swap_product is not None else ""
+        display_names = (
+            getattr(swap_product, "display_names", None)
+            if swap_product is not None
+            else None
+        )
+        swap_name_fi = (
+            str(display_names["fi"])
+            if isinstance(display_names, dict) and display_names.get("fi")
+            else None
+        )
+        ratio = Decimal(str(swap.ratio))
+        items = active_items_by_product.get(swap_product_id, ())
+        positive_items = [
+            item for item in items if Decimal(str(item.current_quantity)) > 0
+        ]
+        in_stock = bool(positive_items)
+        earliest = (
+            min(effective_expiry_date(it, swap_product) for it in positive_items)
+            if positive_items
+            else None
+        )
+
+        available_amount: Decimal | None = None
+        covers_requirement = False
+        if in_stock:
+            if required_amount is None and unit is None:
+                covers_requirement = True
+            else:
+                assert unit is not None
+                avg_piece_grams = (
+                    Decimal(str(swap_product.avg_piece_grams))
+                    if swap_product is not None
+                    and swap_product.avg_piece_grams is not None
+                    else None
+                )
+                total_exact = Decimal(0)
+                for item in positive_items:
+                    converted = _convert_amount(
+                        Decimal(str(item.current_quantity)),
+                        str(item.unit),
+                        unit,
+                        avg_piece_grams=avg_piece_grams,
+                    )
+                    if converted is not None and converted > 0:
+                        total_exact += converted
+                available_amount = _quantise(total_exact)
+                if required_amount is None:
+                    covers_requirement = available_amount > 0
+                else:
+                    needed = _quantise(required_amount * ratio)
+                    covers_requirement = available_amount >= needed
+
+        results.append(
+            ConfirmedSwapAvailability(
+                swap_id=swap.id,
+                product_id=swap_product_id,
+                product_name=swap_name,
+                product_name_fi=swap_name_fi,
+                ratio=ratio,
+                in_stock=in_stock,
+                available_amount=available_amount,
+                unit=unit,
+                covers_requirement=covers_requirement,
+                earliest_expiry_date=earliest,
+            )
+        )
+
+    results.sort(
+        key=lambda s: (
+            not s.covers_requirement,
+            not s.in_stock,
+            s.earliest_expiry_date or date.max,
+            s.product_name.casefold(),
+        )
+    )
+    return results
+
+
 def evaluate_recipe_availability(
     recipe: Any,
     active_items_by_product: Mapping[UUID, Sequence[Any]],
@@ -342,6 +444,7 @@ def evaluate_recipe_availability(
     partial_count = 0
     missing_count = 0
     unlinked_count = 0
+    swaps_covered_count = 0
     expiring_score = 0.0
 
     for ri in recipe.ingredients:
@@ -357,6 +460,14 @@ def evaluate_recipe_availability(
             active_items=stock_items,
             today=eval_today,
         )
+        confirmed_swaps = _evaluate_confirmed_swaps(
+            ri,
+            required_amount=ing_resp.required_amount,
+            unit=ing_resp.unit,
+            active_items_by_product=active_items_by_product,
+        )
+        if confirmed_swaps:
+            ing_resp = ing_resp.model_copy(update={"confirmed_swaps": confirmed_swaps})
         ingredient_responses.append(ing_resp)
         expiring_score += contrib
 
@@ -364,12 +475,15 @@ def evaluate_recipe_availability(
             required_count += 1
             if ing_resp.status == "available":
                 available_count += 1
-            elif ing_resp.status == "partial":
-                partial_count += 1
-            elif ing_resp.status == "missing":
-                missing_count += 1
             else:
-                unlinked_count += 1
+                if ing_resp.status == "partial":
+                    partial_count += 1
+                elif ing_resp.status == "missing":
+                    missing_count += 1
+                else:
+                    unlinked_count += 1
+                if any(s.covers_requirement for s in confirmed_swaps):
+                    swaps_covered_count += 1
 
     if required_count == 0:
         available_ratio = 1.0
@@ -377,6 +491,11 @@ def evaluate_recipe_availability(
     else:
         available_ratio = round(available_count / required_count, 4)
         cookable = available_count == required_count
+
+    cookable_with_swaps = cookable or (
+        available_count + swaps_covered_count == required_count
+    )
+    swaps_needed_count = 0 if cookable else swaps_covered_count
 
     return RecipeAvailabilityResponse(
         recipe_id=recipe.id,
@@ -391,6 +510,8 @@ def evaluate_recipe_availability(
         missing_count=missing_count,
         unlinked_count=unlinked_count,
         expiring_score=round(expiring_score, 4),
+        cookable_with_swaps=cookable_with_swaps,
+        swaps_needed_count=swaps_needed_count,
         ingredients=ingredient_responses,
     )
 
@@ -436,12 +557,15 @@ def rank_recipes_availability(
 
 
 def _availability_load_options() -> tuple[Any, ...]:
-    """Eager-load only what availability evaluation needs (ingredients + effective products)."""
+    """Eager-load only what availability evaluation needs (ingredients, products, swaps)."""
     return (
         selectinload(Recipe.ingredients).selectinload(RecipeIngredient.product_master),
         selectinload(Recipe.ingredients)
         .selectinload(RecipeIngredient.ingredient)
         .selectinload(Ingredient.product_master),
+        selectinload(Recipe.ingredients)
+        .selectinload(RecipeIngredient.swaps)
+        .selectinload(RecipeSwap.product_master),
     )
 
 
@@ -471,6 +595,8 @@ def _collect_product_ids(recipes: Sequence[Recipe]) -> set[UUID]:
             pid, _, _ = _resolve_effective_link(ri)
             if pid is not None:
                 ids.add(pid)
+            for swap in getattr(ri, "swaps", None) or ():
+                ids.add(cast(UUID, swap.product_master_id))
     return ids
 
 

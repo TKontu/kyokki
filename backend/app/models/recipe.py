@@ -16,6 +16,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -331,6 +332,62 @@ class RecipeIngredient(Base):  # type: ignore[misc]
     )
     sub_recipe: Mapped["Recipe | None"] = relationship(
         "Recipe", foreign_keys=[sub_recipe_id]
+    )
+    swaps: Mapped[list["RecipeSwap"]] = relationship(
+        "RecipeSwap",
+        back_populates="recipe_ingredient",
+        cascade="all, delete-orphan",
+    )
+
+
+class RecipeSwap(Base):  # type: ignore[misc]
+    """Cook-confirmed ingredient substitution scoped to one recipe ingredient (RC6).
+
+    Never modifies ``recipe_ingredient.product_master_id`` or product aliases.
+    """
+
+    __tablename__ = "recipe_swap"
+    __table_args__ = (
+        CheckConstraint("ratio > 0", name="ck_recipe_swap_ratio_positive"),
+        UniqueConstraint(
+            "recipe_ingredient_id",
+            "product_master_id",
+            name="uq_recipe_swap_ingredient_product",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True
+    )
+    recipe_ingredient_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("recipe_ingredient.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    product_master_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("product_master.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    ratio: Mapped[Decimal] = mapped_column(
+        Numeric(10, 4),
+        nullable=False,
+        default=Decimal("1"),
+        server_default=text("1"),
+    )
+    confirmed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        nullable=False,
+    )
+
+    recipe_ingredient: Mapped["RecipeIngredient"] = relationship(
+        "RecipeIngredient", back_populates="swaps"
+    )
+    product_master: Mapped[Any] = relationship(
+        "ProductMaster", foreign_keys=[product_master_id]
     )
 
 
