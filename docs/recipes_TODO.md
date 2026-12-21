@@ -71,8 +71,9 @@ From what is in storage, the kitchen can:
   products.
 - URL scraping is later, not here.
 
-### RC3 — Availability: what can be cooked, what is missing (backend)
-- `GET /api/recipes/cookable?servings=&strategy=all|expiring`: per recipe the share of
+### RC3 — Availability: what can be cooked, what is missing (backend) — merged (#248)
+- Merged in #248 (`services/recipe_availability.py`, `schemas/recipe.py`, `api/endpoints/recipes.py`); not yet seen on the homelab.
+- `GET /api/recipes/cookable?servings=&strategy=all|expiring` and `GET /api/recipes/{id}/availability?servings=`: per recipe the share of
   ingredients in stock, and per ingredient `available | partial | missing | unlinked`, with the
   amount short. Optional ingredients do not count against it. `expiring` ranks recipes by how
   much soon-expiring stock they use, weighted by days left (the run-out and expiry data that
@@ -111,18 +112,9 @@ Rules (operator, 2026-10-18):
   It can be forgotten. A cook (RC4) and a dry run deduct the swap's product.
 - **Availability stays honest**: RC3 reports swaps separately.
 
-### RC7 — iPad screens (frontend, owns `lib/i18n`)
-- A Recipes screen in the app shell: list with search and the filters "Can cook now" and "Uses
-  what's expiring"; each card shows its availability.
-- A recipe page: servings stepper, ingredients with their state (in stock / short / missing /
-  unlinked), steps with timers; "Link to a product" on an unlinked ingredient (unticked
-  suggestions + search, CL8); "Swap…" on a short one (RC6); "Add missing to shopping"; "Cook"
-  opens a dry-run sheet, then a toast with Undo.
-- From the fridge: a way into "what can I cook with this" from an area or an item (item 15).
-- Manual create and edit of a recipe; import from a file (RC2).
-- Finnish and English UI text from the start (the display-language pattern); recipe text stays
-  as written.
-- `types/` mirror the RC1-RC6 schemas.
+### RC7 — iPad screens (frontend, owns `lib/i18n`) — initial screens merged (#247); grows with RC2–RC6
+- Initial screens merged in #247 (`/recipes`, `/recipes/[id]`, `Reseptit` tab in `AppShell`, servings stepper, sections/steps/timers, explicit ingredient product linking, manual create/edit/delete, `recipe_update` live invalidation, Finnish/English i18n); not yet seen on the iPad.
+- Remaining increments as RC2–RC6 land: availability badges and "Can cook now" / "Uses what's expiring" filters (RC3), "Add missing to shopping" (RC5), "Cook" dry-run sheet with Undo (RC4), "Swap…" on short ingredients (RC6), import from a file (RC2), and fridge-to-recipes entry (item 15).
 
 ### Agent surface
 The endpoints above are the agent's endpoints: AG1 scopes (`recipes:read`, `recipes:write`),
@@ -151,4 +143,4 @@ Needs **CL8 L1** (exact keys) merged first: RC1's automatic linking uses the sam
   that were edited in Kyokki or removed upstream.
 - RC6: who curates the neighbour groups (shipped defaults vs this household's), and the
   ratio default (1:1 unless stated).
-- RC7: Recipes as its own tab, or entered from the fridge only.
+- ~~RC7: Recipes as its own tab, or entered from the fridge only.~~ — settled in R8 (#247): Recipes has its own top-level navigation tab (`/recipes`, `Reseptit`/`Recipes`) in `AppShell.tsx`; fridge-to-recipes entry stays part of later RC7 increments.
