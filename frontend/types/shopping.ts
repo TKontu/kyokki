@@ -61,11 +61,20 @@ export interface ShoppingListParams {
 }
 
 /**
- * The sources `POST /api/shopping/generate` understands today (`recipe`, `meal_plan` wait):
- * `low_stock` (below `min_stock_quantity`) and `runout` (CL6: the run-out forecast says it
- * runs out within 7 days, or it ran out after regular use).
+ * The sources `POST /api/shopping/generate` understands:
+ * `low_stock` (below `min_stock_quantity`), `runout` (CL6: runs out within 7 days or ran out
+ * after regular use), and structured recipe sources `{ recipe: { id, servings? } }` (RC5).
  */
-export type ShoppingGenerateSource = 'low_stock' | 'runout'
+export type ShoppingGenerateNamedSource = 'low_stock' | 'runout'
+
+export interface ShoppingGenerateRecipeSource {
+  recipe: {
+    id: string
+    servings?: number
+  }
+}
+
+export type ShoppingGenerateSource = ShoppingGenerateNamedSource | ShoppingGenerateRecipeSource
 
 export interface ShoppingGenerateRequest {
   sources: ShoppingGenerateSource[]
@@ -80,7 +89,7 @@ export interface ShoppingGenerateRequest {
  * product's own, or 0 when it has none.
  */
 export interface ShoppingGenerateLine {
-  product_id: string
+  product_id: string | null
   name: string
   // The product's name by language code (FI3); a language with no entry falls back to
   // `name`. Optional, as on `InventoryItem`, so older fixtures still typecheck.

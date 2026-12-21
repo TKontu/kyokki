@@ -13,8 +13,14 @@ import recipesAPI, {
   updateRecipe,
   deleteRecipe,
   linkIngredientProduct,
+  cookRecipe,
 } from '../recipes'
-import type { Recipe, RecipeAvailability, RecipeIngredient } from '@/types/recipe'
+import type {
+  Recipe,
+  RecipeAvailability,
+  RecipeCookResponse,
+  RecipeIngredient,
+} from '@/types/recipe'
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterEach(() => server.resetHandlers())
@@ -273,5 +279,89 @@ describe('recipesAPI', () => {
     expect(result).toEqual(availability)
     expect(seen?.get('servings')).toBe('6')
     expect(recipesAPI.getRecipeAvailability).toBe(getRecipeAvailability)
+  })
+
+  it('dry-runs cooking via POST /recipes/:id/cook without Idempotency-Key', async () => {
+    const cookResponse: RecipeCookResponse = {
+      session_id: null,
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomato Pasta',
+      servings: 4,
+      dry_run: true,
+      batch_id: null,
+      deductions: [
+        {
+          recipe_ingredient_id: 'ing-1',
+          ingredient_name: 'Penne',
+          inventory_item_id: 'inv-1',
+          product_id: 'prod-1',
+          product_name: 'Penne Pasta',
+          amount: 400,
+          unit: 'g',
+          remaining: 100,
+          status: 'partial',
+          swapped: false,
+        },
+      ],
+      shortages: [],
+      swaps: [],
+      cooked_at: null,
+    }
+
+    let body: unknown
+    let header: string | null = 'not-checked'
+    server.use(
+      http.post(`${API_URL}/recipes/rec-1/cook`, async ({ request }) => {
+        body = await request.json()
+        header = request.headers.get('Idempotency-Key')
+        return HttpResponse.json(cookResponse)
+      })
+    )
+
+    const result = await cookRecipe(
+      'rec-1',
+      { servings: 4, dry_run: true },
+      { idempotencyKey: 'ignored-on-dry-run' }
+    )
+
+    expect(body).toEqual({ servings: 4, dry_run: true })
+    expect(header).toBeNull()
+    expect(result).toEqual(cookResponse)
+    expect(recipesAPI.cookRecipe).toBe(cookRecipe)
+  })
+
+  it('cooks a recipe via POST /recipes/:id/cook with Idempotency-Key and allow_partial', async () => {
+    const cookResponse: RecipeCookResponse = {
+      session_id: 'sess-1',
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomato Pasta',
+      servings: 6,
+      dry_run: false,
+      batch_id: 'batch-1',
+      deductions: [],
+      shortages: [],
+      swaps: [],
+      cooked_at: '2026-10-01T12:00:00Z',
+    }
+
+    let body: unknown
+    let header: string | null = null
+    server.use(
+      http.post(`${API_URL}/recipes/rec-1/cook`, async ({ request }) => {
+        body = await request.json()
+        header = request.headers.get('Idempotency-Key')
+        return HttpResponse.json(cookResponse)
+      })
+    )
+
+    const result = await cookRecipe(
+      'rec-1',
+      { servings: 6, dry_run: false, allow_partial: true },
+      { idempotencyKey: 'cook-key-1' }
+    )
+
+    expect(body).toEqual({ servings: 6, dry_run: false, allow_partial: true })
+    expect(header).toBe('cook-key-1')
+    expect(result.batch_id).toBe('batch-1')
   })
 })

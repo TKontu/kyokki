@@ -5,6 +5,8 @@
 import React from 'react'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { consumptionLogKeys } from '@/hooks/useConsumptionLog'
+import { inventoryKeys } from '@/hooks/useInventory'
 import recipesAPI from '@/lib/api/recipes'
 import {
   recipeKeys,
@@ -16,8 +18,9 @@ import {
   useUpdateRecipe,
   useDeleteRecipe,
   useLinkIngredientProduct,
+  useCookRecipe,
 } from '../useRecipes'
-import type { Recipe, RecipeAvailability } from '@/types/recipe'
+import type { Recipe, RecipeAvailability, RecipeCookResponse } from '@/types/recipe'
 
 jest.mock('@/lib/api/recipes', () => ({
   __esModule: true,
@@ -30,6 +33,7 @@ jest.mock('@/lib/api/recipes', () => ({
     updateRecipe: jest.fn(),
     deleteRecipe: jest.fn(),
     linkIngredientProduct: jest.fn(),
+    cookRecipe: jest.fn(),
   },
 }))
 
@@ -206,5 +210,64 @@ describe('useRecipes hooks', () => {
       await del.current.mutateAsync('rec-1')
     })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.all })
+  })
+
+  it('useCookRecipe skips invalidation on dry_run and invalidates recipes, inventory, and undo on real cook', async () => {
+    const dryResponse: RecipeCookResponse = {
+      session_id: null,
+      recipe_id: 'rec-1',
+      recipe_name: 'Makaronilaatikko',
+      servings: 4,
+      dry_run: true,
+      batch_id: null,
+      deductions: [],
+      shortages: [],
+      swaps: [],
+      cooked_at: null,
+    }
+    const realResponse: RecipeCookResponse = {
+      ...dryResponse,
+      session_id: 'sess-1',
+      dry_run: false,
+      batch_id: 'batch-1',
+      cooked_at: '2026-10-01T12:00:00Z',
+    }
+    mockedAPI.cookRecipe
+      .mockResolvedValueOnce(dryResponse)
+      .mockResolvedValueOnce(realResponse)
+
+    const { queryClient, Wrapper } = createWrapper()
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries')
+
+    const { result } = renderHook(() => useCookRecipe(), { wrapper: Wrapper })
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        id: 'rec-1',
+        body: { servings: 4, dry_run: true },
+      })
+    })
+    expect(mockedAPI.cookRecipe).toHaveBeenCalledWith(
+      'rec-1',
+      { servings: 4, dry_run: true },
+      { idempotencyKey: undefined }
+    )
+    expect(invalidate).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        id: 'rec-1',
+        body: { servings: 4, dry_run: false, allow_partial: true },
+        idempotencyKey: 'cook-key-1',
+      })
+    })
+    expect(mockedAPI.cookRecipe).toHaveBeenLastCalledWith(
+      'rec-1',
+      { servings: 4, dry_run: false, allow_partial: true },
+      { idempotencyKey: 'cook-key-1' }
+    )
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.all })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: inventoryKeys.all })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: consumptionLogKeys.all })
   })
 })

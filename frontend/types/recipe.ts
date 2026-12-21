@@ -188,3 +188,57 @@ export interface CookableRecipesParams {
   servings?: number
   strategy?: CookableStrategy
 }
+
+export type CookShortageReason = 'unlinked' | 'missing' | 'partial' | 'unit_mismatch'
+
+export interface RecipeCookSwapIn {
+  recipe_ingredient_id: string
+  product_id: string
+  ratio?: number
+}
+
+export interface RecipeCookRequest {
+  servings?: number | null
+  dry_run?: boolean
+  swaps?: RecipeCookSwapIn[]
+  allow_partial?: boolean
+}
+
+export interface RecipeCookDeduction {
+  recipe_ingredient_id: string
+  ingredient_name: string
+  inventory_item_id: string
+  product_id: string
+  product_name: string
+  amount: number
+  unit: string
+  remaining: number
+  status: string
+  swapped: boolean
+}
+
+export interface RecipeCookShortage {
+  recipe_ingredient_id: string
+  ingredient_name: string
+  optional: boolean
+  reason: CookShortageReason
+  required_amount: number | null
+  available_amount: number | null
+  shortage_amount: number | null
+  unit: string | null
+  product_id: string | null
+  product_name: string | null
+}
+
+export interface RecipeCookResponse {
+  session_id: string | null
+  recipe_id: string
+  recipe_name: string
+  servings: number
+  dry_run: boolean
+  batch_id: string | null
+  deductions: RecipeCookDeduction[]
+  shortages: RecipeCookShortage[]
+  swaps: RecipeCookSwapIn[]
+  cooked_at: string | null
+}

@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { consumptionLogKeys } from '@/hooks/useConsumptionLog'
 import { inventoryKeys } from '@/hooks/useInventory'
 import { useListPollInterval } from '@/hooks/useListPollInterval'
+import { recipeKeys } from '@/hooks/useRecipes'
 import inventoryAPI from '@/lib/api/inventory'
 import type { UndoPreview } from '@/types/consumption'
 
@@ -42,6 +43,7 @@ export function useUndo() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: inventoryKeys.all })
       queryClient.invalidateQueries({ queryKey: consumptionLogKeys.all })
+      queryClient.invalidateQueries({ queryKey: recipeKeys.all })
     },
   })
 }

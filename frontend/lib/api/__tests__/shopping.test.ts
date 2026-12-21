@@ -199,4 +199,44 @@ describe('generate', () => {
 
     expect(header).toBe('key-4')
   })
+
+  it('accepts structured recipe sources and forwards Idempotency-Key (RC5)', async () => {
+    let body: unknown
+    let header: string | null = null
+    server.use(
+      http.post(`${API_URL}/shopping/generate`, async ({ request }) => {
+        body = await request.json()
+        header = request.headers.get('Idempotency-Key')
+        return HttpResponse.json({
+          ...RESPONSE,
+          dry_run: false,
+          added: [
+            {
+              product_id: null,
+              name: 'Basil',
+              need: 1,
+              unit: 'pcs',
+              on_hand: null,
+              min_stock: 0,
+              item_id: 'item-1',
+              reason: 'Tomato Pasta',
+            },
+          ],
+        })
+      })
+    )
+
+    const result = await shoppingAPI.generate(
+      { sources: [{ recipe: { id: 'rec-1', servings: 4 } }], dry_run: false },
+      'key-recipe-1'
+    )
+
+    expect(body).toEqual({
+      sources: [{ recipe: { id: 'rec-1', servings: 4 } }],
+      dry_run: false,
+    })
+    expect(header).toBe('key-recipe-1')
+    expect(result.added).toHaveLength(1)
+    expect(result.added[0].product_id).toBeNull()
+  })
 })

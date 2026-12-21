@@ -9,11 +9,14 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
+import { consumptionLogKeys } from '@/hooks/useConsumptionLog'
+import { inventoryKeys } from '@/hooks/useInventory'
 import { useListPollInterval } from '@/hooks/useListPollInterval'
 import recipesAPI from '@/lib/api/recipes'
 import type {
   CookableRecipesParams,
   IngredientProductLinkRequest,
+  RecipeCookRequest,
   RecipeCreate,
   RecipeListParams,
   RecipeUpdate,
@@ -140,6 +143,34 @@ export function useLinkIngredientProduct() {
     retry: false,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: recipeKeys.all })
+    },
+  })
+}
+
+/**
+ * Mutation: cook a recipe or run a dry-run preview (RC4).
+ * A dry run does not mutate stock, so caches are only invalidated on an applied cook.
+ */
+export function useCookRecipe() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    meta: { label: 'status.action.cook' },
+    mutationFn: ({
+      id,
+      body,
+      idempotencyKey,
+    }: {
+      id: string
+      body: RecipeCookRequest
+      idempotencyKey?: string
+    }) => recipesAPI.cookRecipe(id, body, { idempotencyKey }),
+    retry: false,
+    onSuccess: (result) => {
+      if (result.dry_run) return
+      queryClient.invalidateQueries({ queryKey: recipeKeys.all })
+      queryClient.invalidateQueries({ queryKey: inventoryKeys.all })
+      queryClient.invalidateQueries({ queryKey: consumptionLogKeys.all })
     },
   })
 }
