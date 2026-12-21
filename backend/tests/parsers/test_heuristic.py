@@ -342,6 +342,22 @@ class TestH27SaastoIsAnchoredToTheLoyaltyForms:
         ]
 
 
+class TestRv6HtmlTableFallback:
+    """RV6: heuristic fallback also unpacks HTML table rows from OCR text."""
+
+    def test_html_table_receipt_extracts_products(self):
+        text = (
+            "S-MARKET\n"
+            "<table>"
+            "<tr><td>KAURAMAITO 1L</td><td>2,45</td></tr>"
+            "<tr><td>RUISLEIPÄ</td><td>3,20</td></tr>"
+            "<tr><td>YHTEENSÄ</td><td>5,65</td></tr>"
+            "</table>"
+        )
+        result = parse_receipt_text(text)
+        assert [line.name for line in result.lines] == ["KAURAMAITO 1L", "RUISLEIPÄ"]
+
+
 class TestBlocksCiteTheirLines:
     """Q27: the `fi` profile reports which numbered lines each product came from."""
 

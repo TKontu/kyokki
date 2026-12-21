@@ -3559,3 +3559,180 @@ class TestAConfigurationErrorStillFallsBack:
         await db_session.refresh(pdf_receipt)
         assert pdf_receipt.ocr_structured["method"] == "heuristic"
         assert "LLM_API_KEY" in pdf_receipt.ocr_structured["fallback_reason"]
+
+
+class TestRv6HtmlTableReceiptReconciliation:
+    """RV6: synthetic HTML-table receipt with a shop header containing street-address
+    and business-ID-like numbers, priced product rows, and a total with cents."""
+
+    TABLE_RECEIPT = (
+        "NORTHERN GROCER\n"
+        "PINE AVENUE 42\n"
+        "REG 9876543\n"
+        "CODE 1234 A\n"
+        "<table>"
+        "<tr><td>OAT MILK 1L</td><td>2,45</td></tr>"
+        "<tr><td>SOURDOUGH BREAD</td><td>4,90</td></tr>"
+        "<tr><td>CHERRY TOMATOES 250G</td><td>3,50</td></tr>"
+        "<tr><td>TOTAL</td><td>10,85</td></tr>"
+        "</table>\n"
+        "THANK YOU"
+    )
+
+    async def test_every_priced_row_is_accounted_for_and_headers_are_not_products(
+        self, no_unplanned_re_read
+    ):
+        # Line numbers after table unpacking:
+        # 1: NORTHERN GROCER
+        # 2: PINE AVENUE 42
+        # 3: REG 9876543
+        # 4: CODE 1234 A
+        # 5: OAT MILK 1L 2,45
+        # 6: SOURDOUGH BREAD 4,90
+        # 7: CHERRY TOMATOES 250G 3,50
+        # 8: TOTAL 10,85
+        # 9: THANK YOU
+        first_answer = ReceiptExtraction(
+            method="text",
+            store_chain="NORTHERN GROCER",
+            purchase_date=date(2026, 5, 10),
+            receipt_total=10.85,
+            lines=[
+                ExtractedLine(
+                    name="OAT MILK 1L",
+                    generic_name="Oat milk",
+                    quantity=1,
+                    price=2.45,
+                    category="dairy",
+                    source_lines=[5],
+                ),
+                ExtractedLine(
+                    name="SOURDOUGH BREAD",
+                    generic_name="Bread",
+                    quantity=1,
+                    price=4.90,
+                    category="bakery",
+                    source_lines=[6],
+                ),
+            ],
+            other_lines=[OtherLine(line=8, kind="total", amount=10.85)],
+        )
+        retry_answer = ReceiptExtraction(
+            method="text",
+            lines=[
+                ExtractedLine(
+                    name="CHERRY TOMATOES 250G",
+                    generic_name="Cherry tomato",
+                    quantity=1,
+                    price=3.50,
+                    category="produce",
+                    source_lines=[7],
+                )
+            ],
+        )
+        no_unplanned_re_read.side_effect = None
+        no_unplanned_re_read.return_value = retry_answer
+
+        outcome = await reconcile_text_read(
+            self.TABLE_RECEIPT,
+            first_answer,
+            [
+                CategoryOption(id="dairy", name="Dairy"),
+                CategoryOption(id="bakery", name="Bakery"),
+                CategoryOption(id="produce", name="Produce"),
+            ],
+        )
+
+        # Raw OCR text is preserved unchanged for storage on ocr_raw_text
+        assert outcome.ocr_text == self.TABLE_RECEIPT
+        names = [line.name for line in outcome.extraction.lines]
+        assert names == ["OAT MILK 1L", "SOURDOUGH BREAD", "CHERRY TOMATOES 250G"]
+        assert outcome.completeness["recovered_by_retry"] == 1
+        assert outcome.completeness["recovered_raw_lines"] == 0
+        assert outcome.completeness["unaccounted_lines"] == 0
+        assert outcome.completeness["items_sum"] == 10.85
+        assert outcome.completeness["receipt_total"] == 10.85
+        # Re-read was asked about the missed row, never about the header lines
+        asked_line_numbers = [n for n, _ in no_unplanned_re_read.call_args.args[0]]
+        assert 7 in asked_line_numbers
+        assert 2 not in asked_line_numbers
+        assert 3 not in asked_line_numbers
+        assert 4 not in asked_line_numbers
+
+    async def test_header_numbers_never_become_products_when_total_has_cents(
+        self, no_unplanned_re_read
+    ):
+        # Even if no line in the receipt ends in two decimals, a total with cents
+        # keeps header numbers (street address, business ID, short trailing marker)
+        # from being treated as prices.
+        raw = "NORTHERN GROCER\nPINE AVENUE 42\nREG 9876543\nCODE 1234 A\nOAT MILK 1L\n"
+        answer = ReceiptExtraction(
+            method="text",
+            store_chain="NORTHERN GROCER",
+            receipt_total=10.85,
+            lines=[
+                ExtractedLine(
+                    name="OAT MILK 1L",
+                    generic_name="Oat milk",
+                    quantity=1,
+                    price=10.85,
+                    source_lines=[5],
+                )
+            ],
+        )
+
+        outcome = await reconcile_text_read(
+            raw,
+            answer,
+            [CategoryOption(id="dairy", name="Dairy")],
+        )
+
+        assert [line.name for line in outcome.extraction.lines] == ["OAT MILK 1L"]
+        assert outcome.completeness["recovered_raw_lines"] == 0
+        assert outcome.completeness["unaccounted_lines"] == 0
+        no_unplanned_re_read.assert_not_called()
+
+    async def test_stored_ocr_raw_text_is_unchanged_for_table_receipt(
+        self, service, pdf_receipt, sample_category, db_session
+    ):
+        answer = ReceiptExtraction(
+            method="text",
+            store_chain="NORTHERN GROCER",
+            purchase_date=date(2026, 5, 10),
+            receipt_total=10.85,
+            lines=[
+                ExtractedLine(
+                    name="OAT MILK 1L",
+                    generic_name="Oat milk",
+                    quantity=1,
+                    price=2.45,
+                    category="dairy",
+                    source_lines=[5],
+                ),
+                ExtractedLine(
+                    name="SOURDOUGH BREAD",
+                    generic_name="Bread",
+                    quantity=1,
+                    price=4.90,
+                    source_lines=[6],
+                ),
+                ExtractedLine(
+                    name="CHERRY TOMATOES 250G",
+                    generic_name="Cherry tomato",
+                    quantity=1,
+                    price=3.50,
+                    source_lines=[7],
+                ),
+            ],
+            other_lines=[OtherLine(line=8, kind="total", amount=10.85)],
+        )
+        with (
+            patch(OCR, new_callable=AsyncMock, return_value=self.TABLE_RECEIPT),
+            patch(TEXT, new_callable=AsyncMock, return_value=answer),
+        ):
+            result = await service.process_receipt(pdf_receipt)
+
+        assert result.success is True, result.error
+        await db_session.refresh(pdf_receipt)
+        assert pdf_receipt.ocr_raw_text == self.TABLE_RECEIPT
+        assert pdf_receipt.items_extracted == 3

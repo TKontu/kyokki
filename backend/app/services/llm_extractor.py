@@ -37,6 +37,7 @@ from app.parsers.base import (
     ReceiptExtraction,
 )
 from app.parsers.locale_codes import country_code, language_code
+from app.parsers.text_lines import split_receipt_lines
 from app.services.llm_http import LLMAuthError, post_chat
 
 logger = get_logger(__name__)
@@ -177,11 +178,11 @@ def number_receipt_lines(text: str) -> list[tuple[int | None, str]]:
     The prompt shows the numbers and the model cites them (Q27). Nothing but blank lines is
     left out: the Finnish skip patterns used to drop totals, VAT and discount lines here for
     every receipt, which hid the printed total from the arithmetic check and applied one
-    country's format to all of them. The type keeps None for a line a caller leaves out
-    (a receipt profile may be handed such lines).
+    country's format to all of them. HTML ``<table>`` blocks returned by OCR are expanded
+    into one line per non-empty row before numbering (RV6). The type keeps None for a line
+    a caller leaves out (a receipt profile may be handed such lines).
     """
-    lines = (raw.strip() for raw in text.splitlines())
-    return [(n, line) for n, line in enumerate(filter(None, lines), start=1)]
+    return [(n, line) for n, line in enumerate(split_receipt_lines(text), start=1)]
 
 
 def prompt_lines(text: str) -> list[str]:

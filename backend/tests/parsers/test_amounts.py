@@ -148,6 +148,34 @@ class TestThreeDecimalCurrencies:
         assert line_amount("MILK 1.250", "whole") == 1250
 
 
+class TestCentsTotalDecidesStyle:
+    """RV6: a fractional model total means the receipt uses cents, even if no line ends in
+    two decimals (e.g. header lines with street numbers or business IDs)."""
+
+    HEADER_LINES = [
+        "NORTHERN GROCER",
+        "PINE AVENUE 42",
+        "REG 9876543",
+        "CODE 1234 A",
+        "REF 500 EUR",
+    ]
+
+    @pytest.mark.parametrize("total", [37.45, 12.5, 0.99, 100.01])
+    def test_fractional_total_picks_cents_without_two_decimal_lines(self, total):
+        style = amount_style(self.HEADER_LINES, total=total)
+        assert style == "cents"
+        for line in self.HEADER_LINES:
+            assert line_amount(line, style) is None
+
+    @pytest.mark.parametrize("total", [None, 37.0, 2777.0, 0.0])
+    def test_whole_or_missing_total_stays_whole_without_two_decimal_lines(self, total):
+        assert amount_style(self.HEADER_LINES, total=total) == "whole"
+
+    def test_three_decimal_total_still_picks_mills_before_cents(self):
+        lines = ["SHOP", "MILK 1.250", "TOTAL 3.150"]
+        assert amount_style(lines, total=3.15) == "mills"
+
+
 class TestUnitsAreNotCurrencies:
     """PR #131 F4: `2,49 KPL` is a count unit, not a currency code."""
 

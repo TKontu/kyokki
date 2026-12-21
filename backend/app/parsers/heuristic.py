@@ -26,6 +26,7 @@ from datetime import date
 
 from app.parsers.base import ExtractedLine, ReceiptExtraction
 from app.parsers.receipt_lines import is_skip_line
+from app.parsers.text_lines import split_receipt_lines
 from app.services.store_chain import normalize_store_chain
 
 _QUANTITY = re.compile(r"^(\d+)\s*(?:KPL|x)\s+\d+[,.]\d{2}", re.IGNORECASE)
@@ -139,7 +140,7 @@ def parse_receipt_blocks(
 
 
 def parse_receipt_text(text: str) -> ReceiptExtraction:
-    lines = [_normalise(raw) for raw in text.splitlines()]
+    lines = [_normalise(raw) for raw in split_receipt_lines(text)]
     lines = [line for line in lines if line]
     blocks = parse_receipt_blocks([(None, line) for line in lines])
 
