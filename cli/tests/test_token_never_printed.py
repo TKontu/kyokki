@@ -2,7 +2,7 @@
 
 import httpx
 import pytest
-from conftest import ITEM_ID, PRODUCT_ID, RECEIPT_ID, TOKEN, FakeApi, Runner
+from conftest import ITEM_ID, PRODUCT_ID, RECEIPT_ID, RECIPE_ID, TOKEN, FakeApi, Runner
 from help_pages import HELP_PAGES
 
 # A file guaranteed to exist and be readable, for `receipt upload`.
@@ -30,6 +30,11 @@ COMMANDS = [
     ["receipt", "status", RECEIPT_ID],
     ["receipt", "confirm", RECEIPT_ID, "--all-matched"],
     ["receipt", "confirm", RECEIPT_ID, "--all-matched", "--dry-run"],
+    ["recipe", "search", "tomato"],
+    ["recipe", "show", RECIPE_ID],
+    ["recipe", "can-cook", "--expiring"],
+    ["recipe", "cook", RECIPE_ID, "--dry-run"],
+    ["recipe", "cook", RECIPE_ID],
 ]
 
 ANSWERS = [
@@ -89,6 +94,29 @@ def ok(request: httpx.Request) -> httpx.Response:
                 "products_created": 0,
                 "aliases_learned": 0,
                 "error": None,
+            },
+        )
+    if request.url.path == f"/api/recipes/{RECIPE_ID}":
+        return httpx.Response(
+            200,
+            json={
+                "id": RECIPE_ID,
+                "name": "Tomato Egg Stir-Fry",
+                "servings": 2,
+                "ingredients": [],
+                "steps": [],
+            },
+        )
+    if request.url.path == f"/api/recipes/{RECIPE_ID}/cook":
+        return httpx.Response(
+            200,
+            json={
+                "recipe_id": RECIPE_ID,
+                "recipe_name": "Tomato Egg Stir-Fry",
+                "servings": 2,
+                "dry_run": False,
+                "deductions": [],
+                "shortages": [],
             },
         )
     if request.method == "DELETE":

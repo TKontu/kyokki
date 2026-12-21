@@ -132,7 +132,7 @@ def test_shopping_exit_codes_speak_of_shopping(name: str) -> None:
     [
         ("shopping-list", [3, 4, 5, 6]),
         ("shopping-export", [3, 4, 5, 6]),
-        ("shopping-generate", [3, 4, 5]),
+        ("shopping-generate", [5]),
         ("shopping-done", [4, 5]),
         ("shopping-remove", [4, 5]),
         ("shopping-add", [4, 5]),

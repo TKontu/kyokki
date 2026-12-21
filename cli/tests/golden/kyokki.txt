@@ -25,6 +25,7 @@ commands:
     shopping     read, add to, tick off and generate the shopping list
     receipt      upload a receipt, watch it process, and confirm its matched
                  lines
+    recipe       search, inspect, check cookability and cook recipes
 
 examples:
   kyokki doctor

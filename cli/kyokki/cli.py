@@ -60,6 +60,7 @@ def shopping_exit_codes(
     changes: bool = True,
     usage: str = "the API rejected the request (400 invalid, 422)",
     not_found: str = "",
+    ambiguous: str = "",
     conflict: str = "",
 ) -> str:
     """The exit table in shopping terms: the same eight codes, each said as it
@@ -72,7 +73,7 @@ def shopping_exit_codes(
         one,
         f"usage: bad arguments, or {usage}",
         f"not found: {not_found or NOT_HERE}",
-        f"ambiguous name: {NOT_HERE}",
+        f"ambiguous name: {ambiguous or NOT_HERE}",
         f"insufficient stock: {NOT_HERE}",
         f"conflict: {conflict or NOT_HERE}",
         "auth: missing or unknown token (401), or a read token on a write (403)",
@@ -179,6 +180,38 @@ def idempotency_key(text: str) -> str:
             f"an idempotency key is 1 to {MAX_KEY_LENGTH} characters"
         )
     return text
+
+
+def generate_source(text: str) -> str | commands.RecipeSourceSpec:
+    """Parse ``--from`` for ``shopping generate``: low-stock, low_stock, runout,
+    recipe:<id-or-name>, or recipe:<id-or-name>:<servings>."""
+    if text in commands.GENERATE_SOURCES:
+        return commands.GENERATE_SOURCES[text]
+    if text.startswith("recipe:"):
+        rest = text[len("recipe:") :]
+        if not rest.strip():
+            raise argparse.ArgumentTypeError(
+                f"expected recipe:<id-or-name>[:servings], got {text!r}"
+            )
+        head, sep, tail = rest.rpartition(":")
+        if sep:
+            recipe_ref = head.strip()
+            if not recipe_ref:
+                raise argparse.ArgumentTypeError(
+                    f"missing recipe name or id in {text!r}"
+                )
+            try:
+                servings = positive_number(tail)
+            except argparse.ArgumentTypeError as exc:
+                raise argparse.ArgumentTypeError(
+                    f"invalid servings in {text!r}: {exc}"
+                ) from None
+            return commands.RecipeSourceSpec(recipe=recipe_ref, servings=servings)
+        return commands.RecipeSourceSpec(recipe=rest.strip())
+    raise argparse.ArgumentTypeError(
+        f"unknown source {text!r}; use low-stock, runout, or "
+        "recipe:<id-or-name>[:servings]"
+    )
 
 
 # --- the parser ---------------------------------------------------------------
@@ -635,6 +668,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_shopping_commands(top)
     add_receipt_commands(top)
+    add_recipe_commands(top)
 
     return parser
 
@@ -794,27 +828,34 @@ def add_shopping_commands(top: "argparse._SubParsersAction[Parser]") -> None:
         summary="put what the kitchen is short of on the list",
         description="Fill the list from the kitchen. low-stock: every product with a\n"
         "minimum stock whose stock is below it needs its reorder amount, or the\n"
-        "shortfall when it has no reorder amount, in the product's own unit. An\n"
-        "open item for the product is raised to the need rather than joined by\n"
-        "a second one. The answer groups the products into added, updated,\n"
+        "shortfall when it has no reorder amount, in the product's own unit.\n"
+        "runout: products forecast to run out soon. recipe:<id-or-name>[:servings]:\n"
+        "net missing ingredients for a recipe. Repeat --from to combine sources.\n"
+        "An open item for a product is raised to the need rather than joined by\n"
+        "a second one. The answer groups the lines into added, updated,\n"
         "unchanged and skipped (with the reason).",
         examples=[
             "kyokki shopping generate --dry-run",
-            "kyokki shopping generate",
-            "kyokki shopping generate --from low-stock --json",
+            "kyokki shopping generate --from low-stock --from runout",
+            "kyokki shopping generate --from 'recipe:Tomato Egg Stir-Fry:2' --from low-stock",
         ],
         handler=commands.shopping_generate,
         exit_codes=shopping_exit_codes(
             usage="the API rejected the request (400 invalid or any other 400, 422)",
+            not_found="no recipe matches the --from recipe name or id",
+            ambiguous="a --from recipe name matched more than one recipe (candidates "
+            "printed on stdout)",
             conflict=reused_key,
         ),
     )
     generate.add_argument(
         "--from",
-        dest="source",
-        choices=list(commands.GENERATE_SOURCES),
-        default="low-stock",
-        help="what to generate from; default: low-stock",
+        dest="sources",
+        action="append",
+        type=generate_source,
+        metavar="SOURCE",
+        help="low-stock, runout, or recipe:<id-or-name>[:servings]; repeatable "
+        "(default: low-stock)",
     )
     generate.add_argument(
         "--dry-run",
@@ -1024,6 +1065,129 @@ def add_receipt_commands(top: "argparse._SubParsersAction[Parser]") -> None:
     add_connection_options(confirm, top=False)
 
 
+def add_recipe_commands(top: "argparse._SubParsersAction[Parser]") -> None:
+    recipe = group(
+        top,
+        "recipe",
+        summary="search, inspect, check cookability and cook recipes",
+        description="Recipes in Kyokki: search, inspect ingredients and steps, see what\n"
+        "you can cook from current stock, and cook a recipe (deducting stock).",
+        examples=[
+            "kyokki recipe search pasta",
+            "kyokki recipe can-cook --expiring",
+            "kyokki recipe cook 'Tomato Egg Stir-Fry' --servings 2 --dry-run",
+        ],
+    )
+
+    search = leaf(
+        recipe,
+        "search",
+        summary="search recipes by name or linked product",
+        description="List recipes, optionally filtered by a search query and/or a\n"
+        "linked product (by product id or name).",
+        examples=[
+            "kyokki recipe search",
+            "kyokki recipe search tomato",
+            "kyokki recipe search --product eggs --json",
+        ],
+        handler=commands.recipe_search,
+    )
+    search.add_argument(
+        "query",
+        nargs="?",
+        metavar="QUERY",
+        help="part of a recipe name, any case",
+    )
+    search.add_argument(
+        "--product",
+        metavar="PRODUCT",
+        help="only recipes linked to this product (name or UUID)",
+    )
+    add_connection_options(search, top=False)
+
+    show = leaf(
+        recipe,
+        "show",
+        summary="show a recipe's ingredients and steps",
+        description="Show a recipe by UUID or unique name, optionally scaled to\n"
+        "--servings N. Exits 3 when nothing matches and 4 when a name matches\n"
+        "more than one recipe.",
+        examples=[
+            "kyokki recipe show 'Tomato Egg Stir-Fry'",
+            "kyokki recipe show 'Tomato Egg Stir-Fry' --servings 2",
+        ],
+        handler=commands.recipe_show,
+    )
+    show.add_argument("recipe", metavar="RECIPE", help="recipe name or id (UUID)")
+    show.add_argument(
+        "--servings",
+        type=positive_number,
+        metavar="N",
+        help="scale ingredient amounts to N servings",
+    )
+    add_connection_options(show, top=False)
+
+    can_cook = leaf(
+        recipe,
+        "can-cook",
+        summary="rank recipes by what you have in stock",
+        description="Rank recipes by current stock availability. With --expiring,\n"
+        "prioritise recipes that use stock expiring soon.",
+        examples=[
+            "kyokki recipe can-cook",
+            "kyokki recipe can-cook --expiring --servings 2",
+        ],
+        handler=commands.recipe_can_cook,
+    )
+    can_cook.add_argument(
+        "--expiring",
+        action="store_true",
+        help="rank by soon-expiring stock usage first",
+    )
+    can_cook.add_argument(
+        "--servings",
+        type=positive_number,
+        metavar="N",
+        help="check availability for N servings",
+    )
+    add_connection_options(can_cook, top=False)
+
+    cook = leaf(
+        recipe,
+        "cook",
+        summary="cook a recipe and deduct its ingredients from stock",
+        description="Cook a recipe by UUID or unique name, deducting linked ingredients\n"
+        "FEFO. Use --dry-run first to preview deductions and shortages without\n"
+        "changing stock. Without --allow-partial, any required shortage returns\n"
+        "exit 6 (conflict) with the shortages listed.",
+        examples=[
+            "kyokki recipe cook 'Tomato Egg Stir-Fry' --servings 2 --dry-run",
+            "kyokki recipe cook 'Tomato Egg Stir-Fry' --servings 2",
+            "kyokki recipe cook 'Tomato Egg Stir-Fry' --allow-partial",
+        ],
+        handler=commands.recipe_cook,
+    )
+    cook.add_argument("recipe", metavar="RECIPE", help="recipe name or id (UUID)")
+    cook.add_argument(
+        "--servings",
+        type=positive_number,
+        metavar="N",
+        help="cook N servings instead of the recipe's default",
+    )
+    cook.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="preview deductions and shortages; change nothing (no Idempotency-Key)",
+    )
+    cook.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="deduct available stock even when some ingredients are short",
+    )
+    add_idempotency_option(cook)
+    add_connection_options(cook, top=False)
+
+
 # --- running ------------------------------------------------------------------
 
 
@@ -1045,7 +1209,11 @@ def report(error: CliError, as_json: bool) -> None:
         output.print_json(detail)
         return
     if isinstance(detail, dict) and detail.get("candidates"):
-        print(commands.candidates_table(detail["candidates"]))
+        candidates = detail["candidates"]
+        if candidates and "recipe_id" in candidates[0]:
+            print(commands.recipe_candidates_table(candidates))
+        else:
+            print(commands.candidates_table(candidates))
     message = f"error: {error}"
     if isinstance(detail, dict):
         if detail.get("code") == "insufficient_stock":
@@ -1057,6 +1225,8 @@ def report(error: CliError, as_json: bool) -> None:
             message += (
                 f" (it names {detail['product_name']}, {detail.get('product_id')})"
             )
+        if detail.get("shortages"):
+            message += f"\n{commands.shortages_lines(detail['shortages'])}"
         if detail.get("hint"):
             message += f"\nhint: {detail['hint']}"
     output.note(message)

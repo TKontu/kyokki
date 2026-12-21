@@ -283,3 +283,81 @@ class Api:
             )
         message = f"no answer from {self.url} ({kind})"
         return CliError(ERROR, {"code": "connection", "message": message})
+
+    def list_recipes(
+        self,
+        *,
+        q: str | None = None,
+        product_id: str | None = None,
+        tag: str | None = None,
+    ) -> Answer:
+        return self.request(
+            "GET",
+            "/api/recipes",
+            params={"q": q, "product_id": product_id, "tag": tag},
+            expect=list,
+        )
+
+    def get_recipe(
+        self,
+        recipe_id: str,
+        *,
+        servings: int | float | None = None,
+    ) -> Answer:
+        return self.request(
+            "GET",
+            f"/api/recipes/{recipe_id}",
+            params={"servings": servings},
+            expect=dict,
+        )
+
+    def list_cookable_recipes(
+        self,
+        *,
+        servings: int | float | None = None,
+        strategy: str = "all",
+    ) -> Answer:
+        return self.request(
+            "GET",
+            "/api/recipes/cookable",
+            params={"servings": servings, "strategy": strategy},
+            expect=list,
+        )
+
+    def cook_recipe(
+        self,
+        recipe_id: str,
+        *,
+        servings: int | float | None = None,
+        dry_run: bool = False,
+        allow_partial: bool = False,
+        idempotency_key: str | None = None,
+    ) -> Answer:
+        body: dict[str, Any] = {
+            "dry_run": dry_run,
+            "allow_partial": allow_partial,
+        }
+        if servings is not None:
+            body["servings"] = servings
+        return self.request(
+            "POST",
+            f"/api/recipes/{recipe_id}/cook",
+            body=body,
+            idempotency_key=None if dry_run else idempotency_key,
+            expect=dict,
+        )
+
+    def shopping_generate(
+        self,
+        sources: list[str | dict[str, Any]],
+        *,
+        dry_run: bool = False,
+        idempotency_key: str | None = None,
+    ) -> Answer:
+        return self.request(
+            "POST",
+            "/api/shopping/generate",
+            body={"sources": sources, "dry_run": dry_run},
+            idempotency_key=None if dry_run else idempotency_key,
+            expect=dict,
+        )

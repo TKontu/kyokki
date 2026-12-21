@@ -1,6 +1,6 @@
 ---
 name: kyokki
-description: Manage the Kyokki kitchen inventory (stock, products, receipts, shopping list) over HTTP through the kyokki CLI, on the local network. Use whenever asked to check, add, consume or shop for kitchen stock, or to process a receipt.
+description: Manage the Kyokki kitchen inventory (stock, products, receipts, recipes, shopping list) over HTTP through the kyokki CLI, on the local network. Use whenever asked to check, add, consume, cook or shop for kitchen stock, or to process a receipt.
 ---
 
 # Kyokki
@@ -147,7 +147,15 @@ kyokki shopping generate --dry-run
 kyokki shopping generate
 ```
 
-Fills the list from what the kitchen is short of. Add a one-off item freely:
+Fills the list from what the kitchen is short of. Repeat `--from` to combine
+`low-stock`, `runout`, and `recipe:<name-or-id>[:servings]`, dry-running first:
+
+```
+kyokki shopping generate --from "recipe:Tomato Egg Stir-Fry:2" --from low-stock --dry-run
+kyokki shopping generate --from "recipe:Tomato Egg Stir-Fry:2" --from low-stock
+```
+
+Add a one-off item freely:
 
 ```
 kyokki shopping add "dish soap"
@@ -161,8 +169,29 @@ kyokki shopping export --format markdown
 
 ### Recipes
 
-Not available yet (waits for AG5) — the CLI has no recipe command. Say so rather than
-improvising one.
+Search, inspect, and check what you can cook (add `--expiring` to prioritise stock
+expiring soon):
+
+```
+kyokki recipe search tomato
+kyokki recipe show "Tomato Egg Stir-Fry" --servings 2
+kyokki recipe can-cook --expiring
+```
+
+Always dry-run before cooking so the user sees planned deductions and any shortages,
+then cook for real once they confirm:
+
+```
+kyokki recipe cook "Tomato Egg Stir-Fry" --servings 2 --dry-run
+kyokki recipe cook "Tomato Egg Stir-Fry" --servings 2
+```
+
+- Exit 4 means the recipe name matched more than one recipe — show the candidates and
+  ask, or pass the recipe UUID.
+- Exit 6 on `recipe cook` means required ingredients are short (unless `--allow-partial`
+  is explicitly requested).
+- **Swaps only when the user asks.** Do not suggest or apply ingredient substitutions
+  unless the user explicitly asks for swaps.
 
 ## Units and conversions
 

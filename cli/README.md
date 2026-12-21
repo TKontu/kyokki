@@ -35,11 +35,15 @@ character is refused with exit 2 before anything is sent, without repeating it.
 | `kyokki shopping add NAME [AMOUNT UNIT] [--priority P] [--product-id UUID]` | Put an item on the list; a free-text item without AMOUNT UNIT is 1 pcs, `--product-id` needs AMOUNT UNIT |
 | `kyokki shopping done ID [--undo]` | Tick an item off as bought, or put it back with `--undo` |
 | `kyokki shopping remove ID` | Delete an item from the list |
-| `kyokki shopping generate [--from low-stock] [--dry-run]` | Put what the kitchen is short of on the list |
+| `kyokki shopping generate [--from SOURCE]... [--dry-run]` | Put what the kitchen is short of on the list (`low-stock`, `runout`, `recipe:RECIPE[:N]`) |
 | `kyokki shopping export [--format text\|markdown]` | The open list as plain text or a Markdown checklist |
 | `kyokki receipt upload FILE [--wait] [--timeout SECONDS]` | Upload a receipt image or PDF; `--wait` polls until it is read |
 | `kyokki receipt status ID` | A receipt's status, and once read, its lines |
 | `kyokki receipt confirm ID --all-matched [--assign LINE=PRODUCT_ID] [--new LINE=CATEGORY] [--skip-unmatched] [--purchase-date DATE] [--dry-run]` | Confirm the receipt's matched lines into stock |
+| `kyokki recipe search [QUERY] [--product PRODUCT]` | Search recipes by name or linked product |
+| `kyokki recipe show RECIPE [--servings N]` | Show a recipe's ingredients and steps (by UUID or unique name) |
+| `kyokki recipe can-cook [--expiring] [--servings N]` | Rank recipes by stock availability or soon-expiring stock usage |
+| `kyokki recipe cook RECIPE [--servings N] [--dry-run] [--allow-partial]` | Cook a recipe and deduct its ingredients FEFO |
 
 A NAME that looks like a UUID is sent as a product id (`stock` commands). Units are `dl`,
 `tsp`, `tbsp`, `g` and `pcs`; the server converts `l`, `kg` and the like on write.
@@ -54,7 +58,7 @@ The shopping commands call `/api/shopping/`:
 | `shopping add` | `POST /api/shopping/` `{name, quantity, unit, priority?, product_master_id?}` | 3 (unknown `--product-id`), 6 (reused key) |
 | `shopping done` | `POST /api/shopping/{ID}/purchase?purchased=true\|false` | 3 (no such item), 6 (reused key) |
 | `shopping remove` | `DELETE /api/shopping/{ID}` | 3 (no such item, also one already removed), 6 (reused key) |
-| `shopping generate` | `POST /api/shopping/generate` `{sources: ["low_stock"], dry_run}` | 6; any 400 or 422 is 2 |
+| `shopping generate` | `POST /api/shopping/generate` `{sources: [...], dry_run}` (`low_stock`, `runout`, `{"recipe": {"id", "servings"?}}`) | 3 (unknown recipe), 4 (ambiguous recipe name), 6; any 400 or 422 is 2 |
 | `shopping export` | `GET /api/shopping/export?format=text\|markdown` | |
 
 - `list` shows every item: the server answers at most 500 rows a request, so the CLI
@@ -107,6 +111,15 @@ The receipt commands call `/api/receipts`:
 - `upload` also has no Idempotency-Key (the server already deduplicates by content
   hash): a retried upload of the same bytes answers the same 409 duplicate, exit 6.
 
+The recipe commands call `/api/recipes`:
+
+| Command | Request | Exit codes beyond 0, 1, 2 and 7 |
+| ------- | ------- | ------------------------------- |
+| `recipe search` | `GET /api/recipes?q=&product_id=` (resolving `--product` by name if not a UUID) | 3 (unknown `--product`), 4 (ambiguous `--product`) |
+| `recipe show` | `GET /api/recipes/{ID}?servings=` (resolving `RECIPE` via `GET /api/recipes?q=` if not a UUID) | 3 (no matching recipe), 4 (ambiguous recipe name) |
+| `recipe can-cook` | `GET /api/recipes/cookable?strategy=all\|expiring&servings=` | |
+| `recipe cook` | `POST /api/recipes/{ID}/cook` `{servings?, dry_run, allow_partial}` | 3 (no matching recipe), 4 (ambiguous recipe name), 6 (shortages without `--allow-partial`, or reused key) |
+
 ## Output
 
 With `--json`, or whenever stdout is not a terminal, the CLI prints one JSON document on
@@ -117,9 +130,9 @@ When a name is ambiguous the candidates are printed in both modes.
 Where the CLI adds to or builds the document itself:
 
 - `stock add`, `stock consume`, `stock discard`, `product name add`, `shopping add`,
-  `shopping done`, `shopping remove` and `shopping generate` add `"replayed":
-  true|false`: true when the server replayed the answer to an earlier request with the
-  same Idempotency-Key instead of applying the change again.
+  `shopping done`, `shopping remove`, `shopping generate` and `recipe cook` add
+  `"replayed": true|false`: true when the server replayed the answer to an earlier
+  request with the same Idempotency-Key instead of applying the change again.
 - `shopping remove` answers 204 with no body; the JSON is `{"id": ..., "removed":
   true, "replayed": ...}`.
 - `shopping export` is the exception to "JSON whenever stdout is not a terminal": it
@@ -155,8 +168,8 @@ the current UTC minute, so re-running the same command within the minute, with o
 without those flags, does not add or consume twice. `--idempotency-key KEY` sets one
 explicitly. A dry run sends none. The keyed mutations are `stock add`, `stock
 consume`, `stock discard`, `product name add`, `shopping add`, `shopping done`,
-`shopping remove` and `shopping generate`; `shopping done ID` and `shopping done ID
---undo` are different command lines, so they get different keys. Neither `receipt
+`shopping remove`, `shopping generate` and `recipe cook`; `shopping done ID` and
+`shopping done ID --undo` are different command lines, so they get different keys. Neither `receipt
 upload` nor `receipt confirm` sends one (see above): upload is deduplicated by the
 server's own content hash instead, and confirm has no Idempotency-Key support at all.
 
