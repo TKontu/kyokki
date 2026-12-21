@@ -640,7 +640,11 @@ async def consume_inventory_item(
 
 
 def apply_consumption(
-    db: AsyncSession, db_item: InventoryItem, amount: Decimal
+    db: AsyncSession,
+    db_item: InventoryItem,
+    amount: Decimal,
+    *,
+    batch_id: UUID | None = None,
 ) -> None:
     """Take ``amount`` (already in the item's unit) off a locked item; does not commit.
 
@@ -680,6 +684,7 @@ def apply_consumption(
         quantity=amount,
         quantity_after=new_quantity,
         previous=previous,
+        batch_id=batch_id,
     )
 
 

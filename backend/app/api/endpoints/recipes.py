@@ -1,26 +1,39 @@
-"""API endpoints for native recipes (RC1)."""
+"""API endpoints for native recipes (RC1, RC3, RC4)."""
 
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.endpoints.stock import IdempotencyKeyHeader, claim_request, replayed
+from app.api.errors import AgentError
 from app.api.exceptions import handle_integrity_errors
 from app.db.session import get_db
 from app.schemas.recipe import (
     CookableStrategy,
     IngredientProductLinkRequest,
     RecipeAvailabilityResponse,
+    RecipeCookRequest,
+    RecipeCookResponse,
     RecipeCreate,
     RecipeIngredientResponse,
     RecipeResponse,
     RecipeUpdate,
 )
+from app.services import min_stock
 from app.services import recipe_availability as availability_service
+from app.services import recipe_cook as cook_service
 from app.services import recipes as recipe_service
+from app.services.broadcast_helpers import (
+    broadcast_inventory_update,
+    broadcast_recipe_update,
+)
 
 router = APIRouter()
+
+COOK_ROUTE = "POST /api/recipes/{recipe_id}/cook"
 
 
 def _raise_http(exc: recipe_service.RecipeError) -> None:
@@ -139,6 +152,53 @@ async def delete_recipe(
     except recipe_service.RecipeError as exc:
         _raise_http(exc)
         raise
+
+
+@router.post("/{recipe_id}/cook", response_model=RecipeCookResponse)
+async def cook_recipe(
+    recipe_id: UUID,
+    body: RecipeCookRequest,
+    idempotency_key: str | None = IdempotencyKeyHeader,
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Cook a recipe (or dry-run it) with FEFO deduction, undo batching, and idempotency."""
+    claim = (
+        None
+        if body.dry_run
+        else claim_request(body, idempotency_key, COOK_ROUTE, recipe_id=recipe_id)
+    )
+    if (stored := await replayed(db, claim)) is not None:
+        return stored
+    try:
+        async with handle_integrity_errors():
+            result = await cook_service.cook_recipe(db, recipe_id, body, claim=claim)
+    except cook_service.RecipeShortageError as exc:
+        raise AgentError(
+            "conflict",
+            str(exc),
+            shortages=[s.model_dump(mode="json") for s in exc.shortages],
+        ) from exc
+    except recipe_service.RecipeError as exc:
+        _raise_http(exc)
+        raise
+
+    if not result.response.dry_run:
+        for item in result.touched_items:
+            await broadcast_inventory_update(
+                inventory_item_id=item.item_id,
+                action="consumed",
+                current_quantity=item.current_quantity,
+                status=item.status,
+                product_name=item.product_name,
+            )
+        for product_id in result.touched_product_ids:
+            await min_stock.after_stock_decrease(db, product_id)
+        await broadcast_recipe_update(
+            recipe_id=result.response.recipe_id,
+            action="updated",
+            recipe_name=result.response.recipe_name,
+        )
+    return result.response
 
 
 @router.put(
