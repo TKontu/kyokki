@@ -11,6 +11,7 @@ from .endpoints import (
     product_audit,
     products,
     receipts,
+    recipes,
     scanner,
     shopping,
     stock,
@@ -29,6 +30,7 @@ api_router.include_router(
 api_router.include_router(inventory.router, prefix="/inventory", tags=["inventory"])
 api_router.include_router(stock.router, prefix="/stock", tags=["stock"])
 api_router.include_router(receipts.router, prefix="/receipts", tags=["receipts"])
+api_router.include_router(recipes.router, prefix="/recipes", tags=["recipes"])
 api_router.include_router(shopping.router, prefix="/shopping", tags=["shopping"])
 api_router.include_router(
     consumption_log.router, prefix="/consumption-log", tags=["consumption-log"]

@@ -11,6 +11,14 @@ from app.models.product_master import ProductMaster
 from app.models.product_name import ProductName
 from app.models.product_reassignment import ProductReassignment
 from app.models.receipt import Receipt
+from app.models.recipe import (
+    Ingredient,
+    IngredientName,
+    Recipe,
+    RecipeIngredient,
+    RecipeSection,
+    RecipeStep,
+)
 from app.models.shopping_list_item import ShoppingListItem
 from app.models.store_product_alias import StoreProductAlias
 from app.models.telegram_receipt_message import TelegramReceiptMessage
@@ -30,4 +38,10 @@ __all__ = [
     "ProductEmojiLearned",
     "TelegramReceiptMessage",
     "ProductReassignment",
+    "Recipe",
+    "RecipeSection",
+    "RecipeStep",
+    "Ingredient",
+    "IngredientName",
+    "RecipeIngredient",
 ]

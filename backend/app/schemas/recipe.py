@@ -1,0 +1,244 @@
+"""Pydantic schemas for Recipe API (RC1)."""
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.domain.units import canonical_factor, to_canonical_decimal
+from app.models.recipe import LinkSource, RecipeSource
+from app.schemas.types import JsonDecimal
+
+
+class RecipeSectionIn(BaseModel):
+    """Input schema for a recipe section."""
+
+    name: str = Field(..., min_length=1)
+    order: int | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Section name must not be empty")
+        return stripped
+
+
+class RecipeStepIn(BaseModel):
+    """Input schema for a recipe step."""
+
+    text: str = Field(..., min_length=1)
+    order: int | None = None
+    section_index: int | None = Field(default=None, ge=0)
+    section_order: int | None = None
+    section_id: UUID | None = None
+    timer_min_seconds: int | None = Field(default=None, ge=0)
+    timer_max_seconds: int | None = Field(default=None, ge=0)
+    completion_criterion: str | None = None
+
+    @field_validator("text")
+    @classmethod
+    def _strip_text(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Step text must not be empty")
+        return stripped
+
+    @model_validator(mode="after")
+    def _validate_timer_range(self) -> "RecipeStepIn":
+        if (
+            self.timer_min_seconds is not None
+            and self.timer_max_seconds is not None
+            and self.timer_max_seconds < self.timer_min_seconds
+        ):
+            raise ValueError("timer_max_seconds must be >= timer_min_seconds")
+        return self
+
+
+class RecipeIngredientIn(BaseModel):
+    """Input schema for a recipe ingredient line with DEC-1 unit canonicalization."""
+
+    id: UUID | None = None
+    name: str = Field(..., min_length=1)
+    order: int | None = None
+    amount: JsonDecimal | None = None
+    unit: str | None = None
+    note: str | None = None
+    optional: bool = False
+    section_index: int | None = Field(default=None, ge=0)
+    section_order: int | None = None
+    section_id: UUID | None = None
+    step_index: int | None = Field(default=None, ge=0)
+    step_order: int | None = None
+    step_id: UUID | None = None
+    ingredient_id: UUID | None = None
+    product_id: UUID | None = None
+    sub_recipe_id: UUID | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Ingredient name must not be empty")
+        return stripped
+
+    @model_validator(mode="after")
+    def _validate_and_canonicalize_unit(self) -> "RecipeIngredientIn":
+        if self.amount is not None:
+            if self.amount <= 0:
+                raise ValueError("amount must be greater than 0")
+            if self.unit is None or not self.unit.strip():
+                raise ValueError("unit is required when amount is set")
+
+        if self.unit is not None:
+            unit_text = self.unit.strip()
+            if not unit_text:
+                self.unit = None
+            else:
+                _, canonical = canonical_factor(unit_text)
+                if self.amount is not None:
+                    converted = to_canonical_decimal(self.amount, unit_text)
+                    if converted is None or converted <= 0:
+                        raise ValueError(
+                            "amount must be greater than 0 after unit conversion"
+                        )
+                    self.amount = converted
+                self.unit = canonical
+
+        return self
+
+
+class RecipeCreate(BaseModel):
+    """Request schema for creating a recipe."""
+
+    name: str = Field(..., min_length=1)
+    description: str | None = None
+    servings: JsonDecimal = Field(default=Decimal("1"), gt=0)
+    total_time_minutes: int | None = Field(default=None, ge=0)
+    active_time_minutes: int | None = Field(default=None, ge=0)
+    difficulty: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    source: RecipeSource = RecipeSource.MANUAL
+    source_url: str | None = None
+    source_id: str | None = None
+    source_hash: str | None = None
+    language: str = Field(default="en", min_length=1)
+    sections: list[RecipeSectionIn] = Field(default_factory=list)
+    steps: list[RecipeStepIn] = Field(default_factory=list)
+    ingredients: list[RecipeIngredientIn] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Recipe name must not be empty")
+        return stripped
+
+
+class RecipeUpdate(BaseModel):
+    """Request schema for updating a recipe (metadata and/or nested children)."""
+
+    name: str | None = None
+    description: str | None = None
+    servings: JsonDecimal | None = Field(default=None, gt=0)
+    total_time_minutes: int | None = Field(default=None, ge=0)
+    active_time_minutes: int | None = Field(default=None, ge=0)
+    difficulty: str | None = None
+    tags: list[str] | None = None
+    source: RecipeSource | None = None
+    source_url: str | None = None
+    source_id: str | None = None
+    source_hash: str | None = None
+    language: str | None = None
+    sections: list[RecipeSectionIn] | None = None
+    steps: list[RecipeStepIn] | None = None
+    ingredients: list[RecipeIngredientIn] | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Recipe name must not be empty")
+        return stripped
+
+
+class IngredientProductLinkRequest(BaseModel):
+    """Request body for PUT /api/recipes/{id}/ingredients/{iid}/product."""
+
+    product_id: UUID | None = None
+    scope: Literal["recipe_ingredient", "ingredient"] = "recipe_ingredient"
+
+
+class RecipeSectionResponse(BaseModel):
+    """Response schema for a recipe section."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    order: int
+    name: str
+
+
+class RecipeStepResponse(BaseModel):
+    """Response schema for a recipe step."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    section_id: UUID | None = None
+    order: int
+    text: str
+    timer_min_seconds: int | None = None
+    timer_max_seconds: int | None = None
+    completion_criterion: str | None = None
+
+
+class RecipeIngredientResponse(BaseModel):
+    """Response schema for a recipe ingredient including effective product link."""
+
+    id: UUID
+    section_id: UUID | None = None
+    step_id: UUID | None = None
+    order: int
+    name: str
+    amount: JsonDecimal | None = None
+    unit: str | None = None
+    note: str | None = None
+    optional: bool = False
+    ingredient_id: UUID | None = None
+    product_id: UUID | None = None
+    product_name: str | None = None
+    link_source: LinkSource | None = None
+    sub_recipe_id: UUID | None = None
+
+
+class RecipeResponse(BaseModel):
+    """Response schema for a recipe with sections, steps, and ingredients."""
+
+    id: UUID
+    name: str
+    description: str | None = None
+    servings: JsonDecimal
+    scaled_servings: JsonDecimal | None = None
+    total_time_minutes: int | None = None
+    active_time_minutes: int | None = None
+    difficulty: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    source: RecipeSource
+    source_url: str | None = None
+    source_id: str | None = None
+    source_hash: str | None = None
+    language: str
+    created_at: datetime
+    updated_at: datetime
+    sections: list[RecipeSectionResponse] = Field(default_factory=list)
+    steps: list[RecipeStepResponse] = Field(default_factory=list)
+    ingredients: list[RecipeIngredientResponse] = Field(default_factory=list)
