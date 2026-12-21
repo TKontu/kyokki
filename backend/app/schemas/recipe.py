@@ -1,6 +1,6 @@
 """Pydantic schemas for Recipe API (RC1)."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -242,3 +242,43 @@ class RecipeResponse(BaseModel):
     sections: list[RecipeSectionResponse] = Field(default_factory=list)
     steps: list[RecipeStepResponse] = Field(default_factory=list)
     ingredients: list[RecipeIngredientResponse] = Field(default_factory=list)
+
+
+IngredientAvailabilityStatus = Literal["available", "partial", "missing", "unlinked"]
+CookableStrategy = Literal["all", "expiring"]
+
+
+class IngredientAvailabilityResponse(BaseModel):
+    """Availability status for a single recipe ingredient (RC3)."""
+
+    ingredient_id: UUID
+    name: str
+    optional: bool = False
+    status: IngredientAvailabilityStatus
+    required_amount: JsonDecimal | None = None
+    unit: str | None = None
+    available_amount: JsonDecimal | None = None
+    shortage_amount: JsonDecimal | None = None
+    unit_mismatch: bool = False
+    product_id: UUID | None = None
+    product_name: str | None = None
+    link_source: LinkSource | None = None
+    earliest_expiry: date | None = None
+
+
+class RecipeAvailabilityResponse(BaseModel):
+    """Cookability and per-ingredient stock availability for a recipe (RC3)."""
+
+    recipe_id: UUID
+    recipe_name: str
+    servings: JsonDecimal
+    scaled_servings: JsonDecimal | None = None
+    cookable: bool
+    available_ratio: float
+    required_count: int
+    available_count: int
+    partial_count: int
+    missing_count: int
+    unlinked_count: int
+    expiring_score: float = 0.0
+    ingredients: list[IngredientAvailabilityResponse] = Field(default_factory=list)

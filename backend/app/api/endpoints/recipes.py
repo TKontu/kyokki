@@ -9,12 +9,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.exceptions import handle_integrity_errors
 from app.db.session import get_db
 from app.schemas.recipe import (
+    CookableStrategy,
     IngredientProductLinkRequest,
+    RecipeAvailabilityResponse,
     RecipeCreate,
     RecipeIngredientResponse,
     RecipeResponse,
     RecipeUpdate,
 )
+from app.services import recipe_availability as availability_service
 from app.services import recipes as recipe_service
 
 router = APIRouter()
@@ -67,6 +70,18 @@ async def create_recipe(
         raise
 
 
+@router.get("/cookable", response_model=list[RecipeAvailabilityResponse])
+async def list_cookable_recipes(
+    servings: Decimal | None = Query(default=None, gt=0),
+    strategy: CookableStrategy = Query(default="all"),
+    db: AsyncSession = Depends(get_db),
+) -> list[RecipeAvailabilityResponse]:
+    """Rank recipes by stock availability or soon-expiring stock usage."""
+    return await availability_service.list_cookable_recipes(
+        db, servings=servings, strategy=strategy
+    )
+
+
 @router.get("/{recipe_id}", response_model=RecipeResponse)
 async def get_recipe(
     recipe_id: UUID,
@@ -76,6 +91,22 @@ async def get_recipe(
     """Get a recipe by ID, optionally scaling ingredient amounts to ``servings``."""
     try:
         return await recipe_service.get_recipe(db, recipe_id, servings=servings)
+    except recipe_service.RecipeError as exc:
+        _raise_http(exc)
+        raise
+
+
+@router.get("/{recipe_id}/availability", response_model=RecipeAvailabilityResponse)
+async def get_recipe_availability(
+    recipe_id: UUID,
+    servings: Decimal | None = Query(default=None, gt=0),
+    db: AsyncSession = Depends(get_db),
+) -> RecipeAvailabilityResponse:
+    """Get per-ingredient stock availability and shortage details for a single recipe."""
+    try:
+        return await availability_service.get_recipe_availability(
+            db, recipe_id, servings=servings
+        )
     except recipe_service.RecipeError as exc:
         _raise_http(exc)
         raise
