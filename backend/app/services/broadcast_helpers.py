@@ -58,6 +58,7 @@ def _build_message(
         "shopping_list_update",
         "product_update",
         "category_update",
+        "recipe_update",
     ],
     entity_id: UUID | str,
     data: dict[str, Any],
@@ -293,5 +294,29 @@ async def broadcast_category_update(
         message_type="category_update",
         entity_id=category_id,
         data={"category_id": category_id, "action": action},
+    )
+    await publish_message(message)
+
+
+async def broadcast_recipe_update(
+    recipe_id: UUID,
+    action: Literal["created", "updated", "deleted"],
+    recipe_name: str | None = None,
+) -> None:
+    """Broadcast a change to a recipe (RC1).
+
+    Args:
+        recipe_id: Recipe UUID.
+        action: Type of action performed.
+        recipe_name: Recipe name for display purposes.
+    """
+    message = _build_message(
+        message_type="recipe_update",
+        entity_id=recipe_id,
+        data={
+            "recipe_id": recipe_id,
+            "action": action,
+            "recipe_name": recipe_name,
+        },
     )
     await publish_message(message)

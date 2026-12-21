@@ -42,9 +42,14 @@ class TestTheRevision:
     def test_it_follows_the_product_reassignment(self) -> None:
         assert _load_migration().down_revision == "e2a9c4f71b38"
 
-    def test_it_is_the_only_head(self) -> None:
-        (head,) = _script().get_heads()
-        assert head == _load_migration().revision
+    # Was "the only head" until RC1's c1a9f3e82b47 followed it (`test_recipes_migration.py`);
+    # that test owns the head now.
+
+    def test_history_stays_one_line_through_it(self) -> None:
+        script = _script()
+        (head,) = script.get_heads()
+        ancestors = {rev.revision for rev in script.walk_revisions("base", head)}
+        assert _load_migration().revision in ancestors
 
     def test_its_vocabulary_is_the_services(self) -> None:
         assert tuple(_load_migration().JOIN_SOURCES) == tuple(JOIN_SOURCES)
