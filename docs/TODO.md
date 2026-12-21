@@ -64,10 +64,10 @@ Starts when Phase 1 is done. The three tracks touch mostly separate code, so the
 | ID | What | Size | Status |
 | --- | --- | --- | --- |
 | RC1 | Recipe model and API (`recipes_TODO.md`; holds the round's migration lane) | L | merged (#245); not yet seen on the homelab |
-| RC2-RC4 | Recipe import, what can be cooked now, cook with undo | L | next (RC1 merged) |
-| RC7 | Recipes on the iPad, in Finnish from the start | L | ready (RC1 contract merged) |
+| RC2-RC4 | Recipe import, what can be cooked now, cook with undo | L | RC3 merged (#248, not yet seen on the homelab); RC2 and RC4 next |
+| RC7 | Recipes on the iPad, in Finnish from the start | L | initial UI merged (#247, not yet seen on the iPad); availability/cook/swaps/import follow |
 | SH1 | Ticking an item bought offers to add it to stock | M | ruling D3 |
-| RC5 | Missing recipe ingredients to the shopping list | M | after RC3 |
+| RC5 | Missing recipe ingredients to the shopping list | M | ready (RC3 merged) |
 | MS1 | Telegram bot replies and commands in Finnish (all replies are English today) | S | merged (#244); not yet seen on the homelab |
 | MS2 | Plain messages about shopping: "lisää maitoa ja leipää", "mitä kauppalistalla on?", "ostin maidon" | M | ruling D4; after MS1 |
 | MS3 | Plain questions about stock: "onko meillä maitoa?", "mikä vanhenee?" | M | after MS2 |
@@ -3172,3 +3172,7 @@ takes precedence over the shared link); exact-key auto-linking checks all candid
 `product_identity.decide_name` and links neither when two names hit different products; `recipe`
 carries `source_url`, `source_id`, and `source_hash` so RC2 re-import needs no extra migration;
 `product_master.avg_piece_grams` covers `pcs`-vs-weight conversions.
+
+**Recipes gets its own navigation tab in the app shell (planner, 2026-12-21, RC7, #247)** — `/recipes`
+(`Reseptit` / `Recipes`) sits in `AppShell.tsx` alongside the main areas rather than being reachable
+only from the fridge view; fridge-to-recipes entry stays part of later RC7 increments.
