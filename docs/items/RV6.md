@@ -27,4 +27,15 @@ Status and dependencies live in `docs/TODO.md`, "Current frontier".
     header line becomes a product. Never commit the sample's own text or numbers: it names a person.
   - The sample photo (`/work/kyokki_2/samples/kesko_receipt.jpg` on the dev server, not in the repo) read again live under a
     lease: the items add up to the printed total, or the receipt names what is missing.
+- **Outcome (2026-12-21, round 6, PR #242, merge `1a49363d`):**
+  - Added locale-neutral HTML table unpacking (`backend/app/parsers/text_lines.py`) before line numbering in
+    `services/llm_extractor.py` and heuristic fallback (`parsers/heuristic.py`), leaving stored `ocr_raw_text` untouched.
+  - Updated `amount_style` (`parsers/amounts.py`) to choose `cents` when the receipt total has a non-integer fractional part
+    (while keeping `whole` for integer-valued totals when lines have no cents, and `mills` for three-decimal currencies).
+  - Verified with synthetic table-receipt unit/integration tests and a live run of `/work/kyokki_2/samples/kesko_receipt.jpg`
+    at reviewed head `7b351018` under `gpuqueue` lease `ed15a5b92c` (`mineru` + `llm=muse-glimmer`, 104 s total, 3.9 s wait,
+    0 leases left): raw `<table>` preserved in `ocr_raw_text`, unpacked from 19 raw lines to 45 numbered lines,
+    `amount_style` = `cents`, 0 header lines became products, 11 products extracted with line citations, completeness retry ran
+    on unaccounted priced lines, and `fallback_reason` cleanly reported the real sum gap (`28.33` vs `37.04`) instead of
+    millions.
 - **Seen (owed):** the same on the homelab, with a receipt photo from the iPad or Telegram.
