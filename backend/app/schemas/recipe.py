@@ -282,3 +282,79 @@ class RecipeAvailabilityResponse(BaseModel):
     unlinked_count: int
     expiring_score: float = 0.0
     ingredients: list[IngredientAvailabilityResponse] = Field(default_factory=list)
+
+
+CookShortageReason = Literal["unlinked", "missing", "partial", "unit_mismatch"]
+
+
+class RecipeCookSwapIn(BaseModel):
+    """Per-ingredient product swap for a single cook (never modifies the recipe link)."""
+
+    recipe_ingredient_id: UUID
+    product_id: UUID
+    ratio: JsonDecimal = Field(default=Decimal("1"), gt=0)
+
+
+class RecipeCookRequest(BaseModel):
+    """Request schema for POST /api/recipes/{recipe_id}/cook (RC4)."""
+
+    servings: JsonDecimal | None = Field(default=None, gt=0)
+    dry_run: bool = False
+    swaps: list[RecipeCookSwapIn] = Field(default_factory=list)
+    allow_partial: bool = False
+
+    @model_validator(mode="after")
+    def _validate_unique_swap_ingredients(self) -> "RecipeCookRequest":
+        seen: set[UUID] = set()
+        for swap in self.swaps:
+            if swap.recipe_ingredient_id in seen:
+                raise ValueError(
+                    f"Duplicate swap for recipe_ingredient_id '{swap.recipe_ingredient_id}'"
+                )
+            seen.add(swap.recipe_ingredient_id)
+        return self
+
+
+class RecipeCookDeduction(BaseModel):
+    """One planned or executed inventory deduction from cooking a recipe."""
+
+    recipe_ingredient_id: UUID
+    ingredient_name: str
+    inventory_item_id: UUID
+    product_id: UUID
+    product_name: str
+    amount: JsonDecimal
+    unit: str
+    remaining: JsonDecimal
+    status: str
+    swapped: bool = False
+
+
+class RecipeCookShortage(BaseModel):
+    """One ingredient shortage found while planning or executing a cook."""
+
+    recipe_ingredient_id: UUID
+    ingredient_name: str
+    optional: bool = False
+    reason: CookShortageReason
+    required_amount: JsonDecimal | None = None
+    available_amount: JsonDecimal | None = None
+    shortage_amount: JsonDecimal | None = None
+    unit: str | None = None
+    product_id: UUID | None = None
+    product_name: str | None = None
+
+
+class RecipeCookResponse(BaseModel):
+    """Response schema for POST /api/recipes/{recipe_id}/cook (RC4)."""
+
+    session_id: UUID | None = None
+    recipe_id: UUID
+    recipe_name: str
+    servings: JsonDecimal
+    dry_run: bool
+    batch_id: UUID | None = None
+    deductions: list[RecipeCookDeduction] = Field(default_factory=list)
+    shortages: list[RecipeCookShortage] = Field(default_factory=list)
+    swaps: list[RecipeCookSwapIn] = Field(default_factory=list)
+    cooked_at: datetime | None = None

@@ -29,6 +29,7 @@ def test_base_metadata_registers_every_model_table() -> None:
         "ingredient",
         "ingredient_name",
         "recipe_ingredient",
+        "cooking_session",
     }
     assert expected <= tables, f"missing tables: {expected - tables}"
     assert len(model_names) == len(expected)

@@ -12,6 +12,7 @@ from app.models.product_name import ProductName
 from app.models.product_reassignment import ProductReassignment
 from app.models.receipt import Receipt
 from app.models.recipe import (
+    CookingSession,
     Ingredient,
     IngredientName,
     Recipe,
@@ -44,4 +45,5 @@ __all__ = [
     "Ingredient",
     "IngredientName",
     "RecipeIngredient",
+    "CookingSession",
 ]

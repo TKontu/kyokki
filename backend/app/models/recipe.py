@@ -332,3 +332,51 @@ class RecipeIngredient(Base):  # type: ignore[misc]
     sub_recipe: Mapped["Recipe | None"] = relationship(
         "Recipe", foreign_keys=[sub_recipe_id]
     )
+
+
+class CookingSession(Base):  # type: ignore[misc]
+    """Record of one recipe cook: servings, undo batch, deductions, and swaps (RC4)."""
+
+    __tablename__ = "cooking_session"
+    __table_args__ = (
+        CheckConstraint("servings > 0", name="ck_cooking_session_servings_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True
+    )
+    recipe_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("recipe.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    servings: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        nullable=False,
+    )
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+        index=True,
+    )
+    deductions: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    swaps: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    cooked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        nullable=False,
+        index=True,
+    )
+
+    recipe: Mapped["Recipe | None"] = relationship("Recipe", foreign_keys=[recipe_id])

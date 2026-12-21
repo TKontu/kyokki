@@ -42,9 +42,8 @@ class TestTheRevision:
     def test_it_follows_join_source_check(self) -> None:
         assert _load_migration().down_revision == "b7d4e2a91c58"
 
-    def test_it_is_the_only_head(self) -> None:
-        (head,) = _script().get_heads()
-        assert head == _load_migration().revision
+    # Was "the only head" until RC4's d4f8a2c91e63 followed it
+    # (`test_cooking_session_migration.py`); that test owns the head now.
 
     def test_history_stays_one_line_through_it(self) -> None:
         script = _script()
@@ -53,10 +52,25 @@ class TestTheRevision:
         assert _load_migration().revision in ancestors
 
 
+def _load_cooking_session_migration():
+    (path,) = VERSIONS.glob("*_cooking_session.py")
+    spec = importlib.util.spec_from_file_location("cooking_session_dep", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _run(sync_conn, step: str) -> None:
     context = MigrationContext.configure(sync_conn)
     with Operations.context(context):
         getattr(_load_migration(), step)()
+
+
+def _run_cooking_session(sync_conn, step: str) -> None:
+    context = MigrationContext.configure(sync_conn)
+    with Operations.context(context):
+        getattr(_load_cooking_session_migration(), step)()
 
 
 def _table_names(sync_conn) -> set[str]:
@@ -69,9 +83,14 @@ class TestUpgradeDowngrade:
     ) -> None:
         conn = await db_session.connection()
 
-        # The test database starts with Base.metadata.create_all, so the 6 tables exist.
+        # The test database starts with Base.metadata.create_all, so the 6 tables exist
+        # along with `cooking_session` (which holds a FK to `recipe.id`).
         before = await conn.run_sync(_table_names)
         assert before >= RECIPE_TABLES
+
+        had_cooking_session = "cooking_session" in before
+        if had_cooking_session:
+            await conn.run_sync(_run_cooking_session, "downgrade")
 
         await conn.run_sync(_run, "downgrade")
         after_down = await conn.run_sync(_table_names)
@@ -80,3 +99,6 @@ class TestUpgradeDowngrade:
         await conn.run_sync(_run, "upgrade")
         after_up = await conn.run_sync(_table_names)
         assert after_up >= RECIPE_TABLES
+
+        if had_cooking_session:
+            await conn.run_sync(_run_cooking_session, "upgrade")
