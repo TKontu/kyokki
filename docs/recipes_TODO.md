@@ -95,7 +95,8 @@ From what is in storage, the kitchen can:
 - `POST /api/shopping/generate` accepts `{"recipe": {"id", "servings"}}` objects alongside `"low_stock"` and `"runout"` strings (several allowed; 400 `invalid` on malformed shapes, 404 `not_found` on unknown recipe IDs). Need per product minus stock on hand, merged into open rows with a source note, alongside `low_stock` and `runout`. Unlinked ingredients go on as free text.
 - Meal plans (`meal_plan:{from,to}`) stay post-MVP backlog.
 
-### RC6 — Substitutions (backend)
+### RC6 — Substitutions (backend) — merged (#256)
+- Merged in #256 (`e7b2c4d89a15_recipe_swap.py`, `models/recipe.py`, `schemas/recipe.py`, `services/recipe_swaps.py`, `services/recipe_availability.py`, `api/endpoints/recipes.py`); not yet seen on the homelab.
 Rules (operator, 2026-10-18):
 - **Never a product link.** A swap is "for this recipe's ingredient, use that product". It does
   not join products, does not create an alias or a learned name, and never touches
@@ -111,9 +112,9 @@ Rules (operator, 2026-10-18):
   It can be forgotten. A cook (RC4) and a dry run deduct the swap's product.
 - **Availability stays honest**: RC3 reports swaps separately.
 
-### RC7 — iPad screens (frontend, owns `lib/i18n`) — initial screens (#247) and availability UI (#250) merged; grows with RC2–RC6
-- Initial screens merged in #247 (`/recipes`, `/recipes/[id]`, `Reseptit` tab in `AppShell`, servings stepper, sections/steps/timers, explicit ingredient product linking, manual create/edit/delete, `recipe_update` live invalidation, Finnish/English i18n); availability badges and "Can cook now" / "Uses what's expiring" filters merged in #250; not yet seen on the iPad.
-- Remaining increments as RC2–RC6 land: "Add missing to shopping" (RC5), "Cook" dry-run sheet with Undo (RC4), "Swap…" on short ingredients (RC6), import from a file (RC2), and fridge-to-recipes entry (item 15).
+### RC7 — iPad screens (frontend, owns `lib/i18n`) — initial screens (#247), availability UI (#250), and cook/shopping UI (#255) merged; grows with RC2 and RC6
+- Initial screens merged in #247 (`/recipes`, `/recipes/[id]`, `Reseptit` tab in `AppShell`, servings stepper, sections/steps/timers, explicit ingredient product linking, manual create/edit/delete, `recipe_update` live invalidation, Finnish/English i18n); availability badges and "Can cook now" / "Uses what's expiring" filters merged in #250; Cook dry-run sheet with Undo (`RC4`) and "Add missing to shopping" (`RC5`) merged in #255; not yet seen on the iPad.
+- Remaining increments as RC2 and RC6 land: "Swap…" on short ingredients (RC6), import from a file (RC2), and fridge-to-recipes entry (item 15).
 
 ### Agent surface
 The endpoints above are the agent's endpoints: AG1 scopes (`recipes:read`, `recipes:write`),
@@ -140,6 +141,5 @@ Needs **CL8 L1** (exact keys) merged first: RC1's automatic linking uses the sam
   with a permanent id, an `index.json` with a hash per recipe, and `ingredients.json`. Re-import
   compares hashes, so RC1 also needs the source id and hash on `recipe`, and a rule for recipes
   that were edited in Kyokki or removed upstream.
-- RC6: who curates the neighbour groups (shipped defaults vs this household's), and the
-  ratio default (1:1 unless stated).
+- ~~RC6: who curates the neighbour groups (shipped defaults vs this household's), and the ratio default (1:1 unless stated).~~ — settled in R10 (#256): curated Finnish/English kitchen neighbour groups ship as code defaults (`services/recipe_swaps.py`) with default `ratio = 1.0` unless stated; swaps never touch `recipe_ingredient.product_master_id`.
 - ~~RC7: Recipes as its own tab, or entered from the fridge only.~~ — settled in R8 (#247): Recipes has its own top-level navigation tab (`/recipes`, `Reseptit`/`Recipes`) in `AppShell.tsx`; fridge-to-recipes entry stays part of later RC7 increments.
