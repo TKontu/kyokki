@@ -1,21 +1,29 @@
-"""A shopping list from what the kitchen is short of (AG6), and the open list as text.
+"""A shopping list from what the kitchen is short of (AG6, CL6, RC5), and the open list as text.
 
-Two sources. ``low_stock``: every product with a ``min_stock_quantity`` whose active
+Three source kinds. ``low_stock``: every product with a ``min_stock_quantity`` whose active
 stock is below it needs ``reorder_quantity``, or the shortfall when that is not set.
 ``runout`` (CL6): every product the run-out forecast (``services.runout``) says runs out
 within ``RUNOUT_WITHIN_DAYS``, or that ran out after regular use, needs
-``reorder_quantity``, or a week at its daily rate rounded up to whole units. Needs merge into the open list: an open item for the product is raised to the
-need rather than joined by a second one. Everything is written in one commit, together
-with the remembered ``Idempotency-Key`` response; a dry run writes nothing. A real run
-holds a transaction-scoped advisory lock from before it reads the open list until that
-commit, so two at once serialise and the second merges into the first's items.
+``reorder_quantity``, or a week at its daily rate rounded up to whole units.
+``{"recipe": {"id": "<uuid>", "servings"?: <number>}}`` (RC5, several allowed): computes
+net ingredient shortages across all requested recipes minus active stock on hand, taking
+``max(restock_need, recipe_shortage)`` when a product is also picked by ``low_stock`` or
+``runout``, and adding unlinked ingredients as deduplicated free-text rows.
+
+Needs merge into the open list: an open item for the product is raised to the need rather
+than joined by a second one. Everything is written in one commit, together with the
+remembered ``Idempotency-Key`` response; a dry run writes nothing. A real run holds a
+transaction-scoped advisory lock from before it reads the open list until that commit, so
+two at once serialise and the second merges into the first's items.
 
 Also the single-item writes (create, purchase) with their ``Idempotency-Key`` response
 stored straight after, and the open list as text.
 """
 
+import math
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, Decimal
 from typing import Any, Literal
@@ -28,6 +36,7 @@ from app.core.logging import get_logger
 from app.crud.shopping_list_item import shopping_list_item as crud_shopping
 from app.domain.units import canonical_factor, quantise
 from app.models.product_master import ProductMaster
+from app.models.recipe import Recipe
 from app.models.shopping_list_item import ShoppingListItem
 from app.schemas.runout import RunoutProduct
 from app.schemas.shopping_list_item import (
@@ -42,14 +51,16 @@ from app.schemas.shopping_list_item import (
 from app.schemas.stock import StockRow
 from app.services import idempotency
 from app.services.idempotency import IdempotencyClaim
+from app.services.recipes import _scale_amount
 from app.services.stock import stock_summary
 
 logger = get_logger(__name__)
 
 LOW_STOCK = "low_stock"
 RUNOUT = "runout"
-#: The sources `generate` understands, as the request schema publishes them.
-#: ``recipe`` and ``meal_plan`` wait for AG5.
+#: The named sources `generate` understands, as the request schema publishes them.
+#: Structured recipe sources ``{"recipe": {"id": uuid, "servings"?: number}}`` are also
+#: accepted; ``meal_plan`` remains post-MVP backlog.
 SOURCES = GENERATE_SOURCES
 
 #: ``runout`` picks a product forecast to run out within this many days of today, and
@@ -66,7 +77,37 @@ GenerateResult = ShoppingGenerateResponse
 
 
 class InvalidGenerate(ValueError):
-    """``sources`` is not a non-empty list of known source names."""
+    """``sources`` is not a non-empty list of known source names or recipe objects."""
+
+
+class RecipeSourceNotFound(LookupError):
+    """One or more requested recipe IDs do not exist."""
+
+
+@dataclass(frozen=True)
+class RecipeSourceSpec:
+    """One validated ``{"recipe": {"id": ..., "servings": ...}}`` source entry."""
+
+    recipe_id: UUID
+    servings: Decimal | None = None
+
+
+@dataclass
+class _LinkedNeed:
+    product: Any
+    target_unit: str | None = None
+    total_required: Decimal = Decimal("0")
+    unquantified: bool = False
+    recipe_names: list[str] = field(default_factory=list)
+    incompatible_reason: str | None = None
+
+
+@dataclass
+class _UnlinkedNeed:
+    name: str
+    quantity: Decimal
+    unit: str
+    recipe_names: list[str] = field(default_factory=list)
 
 
 class _Incompatible(Exception):
@@ -94,26 +135,74 @@ def _amount(value: Decimal) -> Decimal:
     return quantise(value).normalize() + Decimal(0)
 
 
-def _check_sources(sources: object) -> list[str]:
-    """The sources, when ``sources`` is a non-empty list of known source names.
+def _parse_recipe_source(entry: dict[str, Any], known: str) -> RecipeSourceSpec:
+    """Validate one ``{"recipe": {"id": "<uuid>", "servings"?: <positive number>}}`` entry."""
+    hint = (
+        f"sources must be names ({known}) or "
+        "{'recipe': {'id': '<uuid>', 'servings'?: <positive number>}}"
+    )
+    if set(entry.keys()) != {"recipe"}:
+        raise InvalidGenerate(hint)
+    spec = entry["recipe"]
+    if not isinstance(spec, dict):
+        raise InvalidGenerate(hint)
+    if "id" not in spec or not set(spec.keys()).issubset({"id", "servings"}):
+        raise InvalidGenerate(hint)
+    raw_id = spec["id"]
+    if not isinstance(raw_id, str):
+        raise InvalidGenerate(f"recipe.id must be a UUID string; {hint}")
+    try:
+        recipe_id = UUID(raw_id)
+    except ValueError as exc:
+        raise InvalidGenerate(f"recipe.id must be a valid UUID; {hint}") from exc
 
-    Takes any JSON value, so a bare string or an object is refused here with the stable
-    error rather than by request validation.
+    servings: Decimal | None = None
+    raw_servings = spec.get("servings")
+    if raw_servings is not None:
+        if (
+            isinstance(raw_servings, bool)
+            or not isinstance(raw_servings, int | float)
+            or not math.isfinite(raw_servings)
+            or raw_servings <= 0
+        ):
+            raise InvalidGenerate(f"recipe.servings must be a positive number; {hint}")
+        servings = Decimal(str(raw_servings))
+
+    return RecipeSourceSpec(recipe_id=recipe_id, servings=servings)
+
+
+def _check_sources(sources: object) -> tuple[list[str], list[RecipeSourceSpec]]:
+    """Parse ``sources`` into ``(named_sources, recipe_specs)``.
+
+    Takes any JSON value, so a bare string, invalid dict or unknown name is refused here
+    with the stable 400 ``invalid`` error rather than by request validation.
 
     Raises:
-        InvalidGenerate: Not a list, an empty one, or one holding anything but known names.
+        InvalidGenerate: Not a non-empty list of known source names and/or valid recipe objects.
     """
     known = ", ".join(SOURCES)
     if not isinstance(sources, list) or not sources:
-        raise InvalidGenerate(f"sources must be a list naming at least one of: {known}")
-    if not all(isinstance(source, str) for source in sources):
-        raise InvalidGenerate(f"sources must be names; the sources are {known}")
-    unknown = sorted({source for source in sources if source not in SOURCES})
+        raise InvalidGenerate(
+            f"sources must be a list naming at least one of: {known}, or a recipe object"
+        )
+    names: list[str] = []
+    recipes: list[RecipeSourceSpec] = []
+    unknown: set[str] = set()
+    for entry in sources:
+        if isinstance(entry, str):
+            if entry not in SOURCES:
+                unknown.add(entry)
+            else:
+                names.append(entry)
+        elif isinstance(entry, dict):
+            recipes.append(_parse_recipe_source(entry, known))
+        else:
+            raise InvalidGenerate(f"sources must be names ({known}) or recipe objects")
     if unknown:
         raise InvalidGenerate(
-            f"Unknown source {', '.join(unknown)}; the sources are {known}"
+            f"Unknown source {', '.join(sorted(unknown))}; the sources are {known}"
         )
-    return list(sources)
+    return names, recipes
 
 
 async def _restock_products(db: AsyncSession) -> list[Any]:
@@ -195,20 +284,22 @@ async def _merge(
     need: Decimal,
     *,
     dry_run: bool,
+    unit: str | None = None,
+    source: ShoppingSource = ShoppingSource.AUTO_RESTOCK,
 ) -> None:
-    """Merge ``need`` (in the product's unit) into the open list, and file the line.
+    """Merge ``need`` (in ``unit``, defaulting to the product's unit) into the open list.
 
     An open item of the product is raised to the need (``updated``) or left alone when it
     already holds it (``unchanged``); without one a new item is added. An open item in a
     unit that cannot hold the need is left as it is and the product ``skipped``.
     """
-    unit = str(product.default_unit)
+    target_unit = unit if unit is not None else str(product.default_unit)
     open_items: list[Any] = await crud_shopping.get_by_product(
         db, product_master_id=product.id
     )
-    existing = _open_item_for(open_items, unit)
+    existing = _open_item_for(open_items, target_unit)
     if existing is None and open_items:
-        # This reason replaces a runout line's own: the item is why nothing happened.
+        # This reason replaces a runout/recipe line's own: the item is why nothing happened.
         response.skipped.append(
             ShoppingGenerateLine(
                 **{
@@ -216,7 +307,7 @@ async def _merge(
                     "item_id": open_items[0].id,
                     "reason": (
                         f"the open list item is in {open_items[0].unit}, "
-                        f"which cannot hold a need in {unit}"
+                        f"which cannot hold a need in {target_unit}"
                     ),
                 }
             )
@@ -232,9 +323,9 @@ async def _merge(
                     product_master_id=product.id,
                     name=str(product.canonical_name),
                     quantity=need,
-                    unit=unit,
+                    unit=target_unit,
                     priority=ShoppingPriority.NORMAL,
-                    source=ShoppingSource.AUTO_RESTOCK,
+                    source=source,
                 ),
             )
             item_id = item.id
@@ -260,7 +351,7 @@ def _week_at(rate: Decimal) -> Decimal:
 
 def _picked(response: ShoppingGenerateResponse) -> set[UUID]:
     lines = response.added + response.updated + response.unchanged + response.skipped
-    return {line.product_id for line in lines}
+    return {line.product_id for line in lines if line.product_id is not None}
 
 
 async def _runout(
@@ -341,6 +432,433 @@ async def _runout(
         await _merge(db, response, product, line, need, dry_run=dry_run)
 
 
+def _recipe_note(recipe_names: Sequence[str]) -> str:
+    unique = list(dict.fromkeys(recipe_names))
+    if len(unique) == 1:
+        return f"for recipe: {unique[0]}"
+    return f"for recipes: {', '.join(unique)}"
+
+
+def _append_recipe_note(existing: str | None, note: str) -> str:
+    return f"{existing}; {note}" if existing else note
+
+
+async def _load_recipes(
+    db: AsyncSession, recipe_specs: Sequence[RecipeSourceSpec]
+) -> dict[UUID, Recipe]:
+    """Bulk-load all requested recipes with their ingredients and linked products."""
+    # Imported here: services.recipe_availability imports this module's unit helpers at its top.
+    from app.services.recipe_availability import _availability_load_options
+
+    unique_ids = list(dict.fromkeys(spec.recipe_id for spec in recipe_specs))
+    result = await db.execute(
+        select(Recipe)
+        .options(*_availability_load_options())
+        .where(Recipe.id.in_(unique_ids))
+    )
+    by_id: dict[UUID, Recipe] = {r.id: r for r in result.scalars().all()}
+    missing = [str(rid) for rid in unique_ids if rid not in by_id]
+    if missing:
+        raise RecipeSourceNotFound(f"Recipe not found: {', '.join(missing)}")
+    return by_id
+
+
+def _find_existing_product_line(
+    response: ShoppingGenerateResponse, product_id: UUID
+) -> tuple[str, ShoppingGenerateLine] | None:
+    for bucket_name, bucket in (
+        ("added", response.added),
+        ("updated", response.updated),
+        ("unchanged", response.unchanged),
+        ("skipped", response.skipped),
+    ):
+        for line in bucket:
+            if line.product_id == product_id:
+                return bucket_name, line
+    return None
+
+
+async def _merge_into_existing_line(
+    db: AsyncSession,
+    response: ShoppingGenerateResponse,
+    bucket_name: str,
+    existing_line: ShoppingGenerateLine,
+    shortage: Decimal,
+    target_unit: str,
+    note: str,
+    *,
+    avg_piece_grams: Decimal | None,
+    dry_run: bool,
+) -> None:
+    """Combine a recipe shortage into a line already filed by ``low_stock`` or ``runout``.
+
+    Takes ``max(restock_need, recipe_shortage)`` so one product never gets two lines and
+    the open list quantity is always at least the larger of the two needs.
+    """
+    from app.services.recipe_availability import _convert_amount
+
+    if bucket_name == "skipped":
+        return
+
+    existing_line.reason = _append_recipe_note(existing_line.reason, note)
+    converted = _convert_amount(
+        shortage, target_unit, existing_line.unit, avg_piece_grams=avg_piece_grams
+    )
+    if converted is None or existing_line.need is None:
+        return
+
+    shortage_in_line_unit = _amount(converted)
+    combined = max(Decimal(existing_line.need), shortage_in_line_unit)
+    if combined <= Decimal(existing_line.need):
+        return
+
+    existing_line.need = combined
+    if bucket_name == "added":
+        if not dry_run and existing_line.item_id is not None:
+            item: Any = await crud_shopping.get(db, id=existing_line.item_id)
+            if item is not None:
+                item.quantity = quantise(combined)
+        return
+
+    if existing_line.item_id is None:
+        return
+    item = await crud_shopping.get(db, id=existing_line.item_id)
+    if item is None:
+        return
+    try:
+        factor = _factor(existing_line.unit, str(item.unit))
+    except _Incompatible:
+        return
+    wanted = quantise(combined * factor)
+    if Decimal(item.quantity) < wanted:
+        if not dry_run:
+            item.quantity = wanted
+        if bucket_name == "unchanged":
+            response.unchanged.remove(existing_line)
+            response.updated.append(existing_line)
+
+
+async def _merge_free_text(
+    db: AsyncSession,
+    response: ShoppingGenerateResponse,
+    open_free_text: list[Any],
+    *,
+    name: str,
+    need: Decimal,
+    unit: str,
+    reason: str,
+    dry_run: bool,
+) -> None:
+    """Merge an unlinked recipe ingredient into open free-text shopping list rows."""
+    key = name.strip().casefold()
+    matching = [
+        item for item in open_free_text if str(item.name).strip().casefold() == key
+    ]
+    existing = _open_item_for(matching, unit)
+    line: dict[str, Any] = {
+        "product_id": None,
+        "name": name,
+        "product_display_names": {},
+        "need": need,
+        "unit": unit,
+        "on_hand": None,
+        "min_stock": Decimal("0"),
+        "reason": reason,
+    }
+    if existing is None and matching:
+        response.skipped.append(
+            ShoppingGenerateLine(
+                **{
+                    **line,
+                    "item_id": matching[0].id,
+                    "reason": (
+                        f"the open list item is in {matching[0].unit}, "
+                        f"which cannot hold a need in {unit}"
+                    ),
+                }
+            )
+        )
+        return
+
+    if existing is None:
+        item_id = None
+        if not dry_run:
+            item: Any = await crud_shopping.stage(
+                db,
+                obj_in=ShoppingListItemCreate(
+                    product_master_id=None,
+                    name=name,
+                    quantity=need,
+                    unit=unit,
+                    priority=ShoppingPriority.NORMAL,
+                    source=ShoppingSource.RECIPE,
+                ),
+            )
+            open_free_text.append(item)
+            item_id = item.id
+        response.added.append(ShoppingGenerateLine(**line, item_id=item_id))
+        return
+
+    item, factor = existing
+    wanted = quantise(need * factor)
+    if Decimal(item.quantity) >= wanted:
+        response.unchanged.append(ShoppingGenerateLine(**line, item_id=item.id))
+        return
+    if not dry_run:
+        item.quantity = wanted
+    response.updated.append(ShoppingGenerateLine(**line, item_id=item.id))
+
+
+async def _recipes(
+    db: AsyncSession,
+    response: ShoppingGenerateResponse,
+    recipe_specs: Sequence[RecipeSourceSpec],
+    recipes_by_id: dict[UUID, Recipe],
+    *,
+    dry_run: bool,
+) -> None:
+    """Compute net shortages across all requested recipes and merge into the open list."""
+    # Imported here: services.recipe_availability imports this module's unit helpers at its top.
+    from app.services.recipe_availability import (
+        _convert_amount,
+        _load_active_items_by_product,
+        _resolve_effective_link,
+    )
+
+    linked_needs: dict[UUID, _LinkedNeed] = {}
+    unlinked_buckets: dict[str, list[_UnlinkedNeed]] = {}
+
+    for spec in recipe_specs:
+        recipe = recipes_by_id[spec.recipe_id]
+        base_servings = Decimal(str(recipe.servings))
+        factor: Decimal | None = (
+            spec.servings / base_servings if spec.servings is not None else None
+        )
+        recipe_name = str(recipe.name)
+
+        for ri in recipe.ingredients:
+            if ri.optional:
+                continue
+            required_amount = _scale_amount(ri.amount, factor)
+            ing_unit = str(ri.unit) if ri.unit is not None else None
+            product_id, product, _ = _resolve_effective_link(ri)
+
+            if product_id is not None and product is not None:
+                entry = linked_needs.get(product_id)
+                if entry is None:
+                    entry = _LinkedNeed(product=product)
+                    linked_needs[product_id] = entry
+                entry.recipe_names.append(recipe_name)
+                if entry.incompatible_reason is not None:
+                    continue
+
+                prod_unit = str(product.default_unit)
+                avg_piece_grams = (
+                    Decimal(str(product.avg_piece_grams))
+                    if product.avg_piece_grams is not None
+                    else None
+                )
+                if required_amount is None:
+                    entry.unquantified = True
+                    if entry.target_unit is None:
+                        entry.target_unit = prod_unit
+                    continue
+
+                source_unit = ing_unit if ing_unit is not None else prod_unit
+                if entry.target_unit is None:
+                    converted_to_prod = _convert_amount(
+                        required_amount,
+                        source_unit,
+                        prod_unit,
+                        avg_piece_grams=avg_piece_grams,
+                    )
+                    if converted_to_prod is not None:
+                        entry.target_unit = prod_unit
+                        entry.total_required += converted_to_prod
+                    else:
+                        try:
+                            c_factor, c_unit = canonical_factor(source_unit)
+                        except ValueError:
+                            entry.incompatible_reason = (
+                                f"{source_unit} is not a unit a need can be written in"
+                            )
+                            continue
+                        entry.target_unit = c_unit
+                        entry.total_required += required_amount * c_factor
+                else:
+                    converted = _convert_amount(
+                        required_amount,
+                        source_unit,
+                        entry.target_unit,
+                        avg_piece_grams=avg_piece_grams,
+                    )
+                    if converted is not None:
+                        entry.total_required += converted
+                    else:
+                        entry.incompatible_reason = (
+                            f"recipe needs in {entry.target_unit} and {source_unit} "
+                            "cannot be combined"
+                        )
+            else:
+                raw_name = str(ri.name).strip()
+                if not raw_name:
+                    continue
+                qty = (
+                    required_amount
+                    if required_amount is not None and required_amount > 0
+                    else Decimal("1")
+                )
+                if ing_unit is not None:
+                    try:
+                        c_factor, c_unit = canonical_factor(ing_unit)
+                        qty = _amount(qty * c_factor)
+                        unit = c_unit
+                    except ValueError:
+                        qty = _amount(qty)
+                        unit = "pcs"
+                else:
+                    qty = _amount(qty)
+                    unit = "pcs"
+
+                key = raw_name.casefold()
+                buckets = unlinked_buckets.setdefault(key, [])
+                merged = False
+                for bucket in buckets:
+                    converted = _convert_amount(qty, unit, bucket.unit)
+                    if converted is not None:
+                        bucket.quantity = _amount(bucket.quantity + converted)
+                        bucket.recipe_names.append(recipe_name)
+                        merged = True
+                        break
+                if not merged:
+                    buckets.append(
+                        _UnlinkedNeed(
+                            name=raw_name,
+                            quantity=qty,
+                            unit=unit,
+                            recipe_names=[recipe_name],
+                        )
+                    )
+
+    active_by_product = await _load_active_items_by_product(
+        db, set(linked_needs.keys())
+    )
+
+    for product_id, entry in linked_needs.items():
+        product = entry.product
+        note = _recipe_note(entry.recipe_names)
+        target_unit = entry.target_unit or str(product.default_unit)
+        min_stock = product.min_stock_quantity
+        avg_piece_grams = (
+            Decimal(str(product.avg_piece_grams))
+            if product.avg_piece_grams is not None
+            else None
+        )
+        base_line: dict[str, Any] = {
+            "product_id": product.id,
+            "name": product.canonical_name,
+            "product_display_names": product.display_names,
+            "unit": target_unit,
+            "min_stock": _amount(Decimal(min_stock if min_stock is not None else 0)),
+        }
+        if entry.incompatible_reason is not None:
+            if _find_existing_product_line(response, product_id) is None:
+                response.skipped.append(
+                    ShoppingGenerateLine(**base_line, reason=entry.incompatible_reason)
+                )
+            continue
+
+        active_items = active_by_product.get(product_id, [])
+        on_hand = Decimal("0")
+        incompatible_stock_unit: str | None = None
+        for item in active_items:
+            converted = _convert_amount(
+                Decimal(str(item.current_quantity)),
+                str(item.unit),
+                target_unit,
+                avg_piece_grams=avg_piece_grams,
+            )
+            if converted is None:
+                incompatible_stock_unit = str(item.unit)
+                break
+            on_hand += converted
+
+        if incompatible_stock_unit is not None:
+            if _find_existing_product_line(response, product_id) is None:
+                response.skipped.append(
+                    ShoppingGenerateLine(
+                        **base_line,
+                        reason=(
+                            f"stock in {incompatible_stock_unit} cannot be counted "
+                            f"against recipe need in {target_unit}"
+                        ),
+                    )
+                )
+            continue
+
+        if entry.total_required > 0:
+            shortage = _amount(entry.total_required - on_hand)
+        elif entry.unquantified and on_hand <= 0:
+            shortage = Decimal("1")
+        else:
+            shortage = Decimal("0")
+
+        if shortage <= 0:
+            continue
+
+        existing = _find_existing_product_line(response, product_id)
+        if existing is not None:
+            bucket_name, existing_line = existing
+            await _merge_into_existing_line(
+                db,
+                response,
+                bucket_name,
+                existing_line,
+                shortage,
+                target_unit,
+                note,
+                avg_piece_grams=avg_piece_grams,
+                dry_run=dry_run,
+            )
+            continue
+
+        line = {
+            **base_line,
+            "need": shortage,
+            "on_hand": _amount(on_hand),
+            "reason": note,
+        }
+        await _merge(
+            db,
+            response,
+            product,
+            line,
+            shortage,
+            dry_run=dry_run,
+            unit=target_unit,
+            source=ShoppingSource.RECIPE,
+        )
+
+    if unlinked_buckets:
+        open_free_text = [
+            item
+            for item in await crud_shopping.get_open(db)
+            if item.product_master_id is None
+        ]
+        for buckets in unlinked_buckets.values():
+            for unlinked in buckets:
+                await _merge_free_text(
+                    db,
+                    response,
+                    open_free_text,
+                    name=unlinked.name,
+                    need=unlinked.quantity,
+                    unit=unlinked.unit,
+                    reason=_recipe_note(unlinked.recipe_names),
+                    dry_run=dry_run,
+                )
+
+
 async def generate(
     db: AsyncSession,
     sources: object,
@@ -356,9 +874,11 @@ async def generate(
     the same result without the lock and rolls back.
 
     Raises:
-        InvalidGenerate: ``sources`` is not a non-empty list of known source names.
+        InvalidGenerate: ``sources`` is not a non-empty list of known source names or
+            valid recipe source objects.
+        RecipeSourceNotFound: One or more requested recipe UUIDs do not exist.
     """
-    names = _check_sources(sources)
+    names, recipe_specs = _check_sources(sources)
     response = ShoppingGenerateResponse(dry_run=dry_run)
     try:
         if not dry_run:
@@ -367,11 +887,17 @@ async def generate(
                     func.pg_advisory_xact_lock(func.hashtextextended(GENERATE_LOCK, 0))
                 )
             )
+        recipes_by_id: dict[UUID, Recipe] = {}
+        if recipe_specs:
+            # Verify all requested recipe IDs exist before staging any writes.
+            recipes_by_id = await _load_recipes(db, recipe_specs)
         if LOW_STOCK in names:
             await _low_stock(db, response, dry_run=dry_run)
         if RUNOUT in names:
             # After low stock, which wins a product both pick (see `_runout`).
             await _runout(db, response, dry_run=dry_run)
+        if recipe_specs:
+            await _recipes(db, response, recipe_specs, recipes_by_id, dry_run=dry_run)
         if dry_run:
             await db.rollback()
         else:
@@ -388,6 +914,7 @@ async def generate(
         "Shopping list generated",
         extra={
             "sources": names,
+            "recipe_count": len(recipe_specs),
             "dry_run": dry_run,
             "added": len(response.added),
             "updated": len(response.updated),
