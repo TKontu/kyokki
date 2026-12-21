@@ -1,0 +1,69 @@
+/**
+ * Recipes API (RC7)
+ * CRUD and ingredient product linking over /api/recipes, mirroring
+ * backend/app/api/endpoints/recipes.py (RC1).
+ */
+
+import apiClient from './client'
+import type {
+  IngredientProductLinkRequest,
+  Recipe,
+  RecipeCreate,
+  RecipeIngredient,
+  RecipeListParams,
+  RecipeUpdate,
+} from '@/types/recipe'
+
+/** List recipes with optional search (`q`), product link (`product_id`), and `tag` filters. */
+export async function listRecipes(params?: RecipeListParams): Promise<Recipe[]> {
+  return apiClient.get<Recipe[]>(
+    '/recipes',
+    params as Record<string, string | number | boolean | undefined>
+  )
+}
+
+/** Get one recipe by ID, optionally scaling ingredient amounts to `servings`. */
+export async function getRecipe(id: string, servings?: number): Promise<Recipe> {
+  return apiClient.get<Recipe>(
+    `/recipes/${id}`,
+    servings !== undefined ? { servings } : undefined
+  )
+}
+
+/** Create a new recipe with sections, steps, and auto-linked ingredients. */
+export async function createRecipe(data: RecipeCreate): Promise<Recipe> {
+  return apiClient.post<Recipe>('/recipes', data)
+}
+
+/** Update recipe metadata and optionally replace sections, steps, or ingredients. */
+export async function updateRecipe(id: string, data: RecipeUpdate): Promise<Recipe> {
+  return apiClient.patch<Recipe>(`/recipes/${id}`, data)
+}
+
+/** Delete a recipe. */
+export async function deleteRecipe(id: string): Promise<void> {
+  return apiClient.delete<void>(`/recipes/${id}`)
+}
+
+/** Explicitly link or unlink a recipe ingredient to a generic product (CL8). */
+export async function linkIngredientProduct(
+  recipeId: string,
+  ingredientId: string,
+  body: IngredientProductLinkRequest
+): Promise<RecipeIngredient> {
+  return apiClient.put<RecipeIngredient>(
+    `/recipes/${recipeId}/ingredients/${ingredientId}/product`,
+    body
+  )
+}
+
+const recipesAPI = {
+  listRecipes,
+  getRecipe,
+  createRecipe,
+  updateRecipe,
+  deleteRecipe,
+  linkIngredientProduct,
+}
+
+export default recipesAPI

@@ -39,6 +39,7 @@ import { receiptKeys } from '@/hooks/useReceipts'
 import { productKeys } from '@/hooks/useProducts'
 import { consumptionLogKeys } from '@/hooks/useConsumptionLog'
 import { shoppingKeys } from '@/hooks/useShopping'
+import { recipeKeys } from '@/hooks/useRecipes'
 import { categoryKeys } from '@/hooks/useCategories'
 import { iconLibraryKeys } from '@/hooks/useIconLibrary'
 import {
@@ -74,6 +75,8 @@ function keysForMessage(message: LiveMessage): QueryKey[] {
       return [inventoryKeys.lists(), consumptionLogKeys.all]
     case 'shopping_list_update':
       return [shoppingKeys.all]
+    case 'recipe_update':
+      return [recipeKeys.all]
     case 'receipt_status': {
       const keys: QueryKey[] = [receiptKeys.all]
       // Only a confirm actually moves stock or can create a product; every other status

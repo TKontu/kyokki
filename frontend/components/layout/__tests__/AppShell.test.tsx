@@ -55,7 +55,18 @@ describe('AppShell', () => {
       'href',
       '/shopping'
     )
-    expect(DESTINATIONS.map((d) => d.href)).toEqual(['/', '/shopping', '/receipts', '/products', '/gone'])
+    expect(within(nav).getByRole('link', { name: /recipes/i })).toHaveAttribute(
+      'href',
+      '/recipes'
+    )
+    expect(DESTINATIONS.map((d) => d.href)).toEqual([
+      '/',
+      '/shopping',
+      '/recipes',
+      '/receipts',
+      '/products',
+      '/gone',
+    ])
   })
 
   it('pins the rail to the viewport on the wide layout, so "..." is reachable without scrolling', () => {
@@ -111,6 +122,7 @@ describe('AppShell', () => {
   it.each([
     ['/', /stock/i],
     ['/shopping', /shopping/i],
+    ['/recipes', /recipes/i],
     ['/receipts', /receipts/i],
     ['/gone', /gone/i],
   ])('marks %s as the current page', (path, name) => {
@@ -118,6 +130,17 @@ describe('AppShell', () => {
     renderShell()
 
     expect(screen.getByRole('link', { name })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('keeps Recipes current while a recipe detail page is open', () => {
+    pathname = '/recipes/3c28b17b-0000-0000-0000-000000000000'
+    renderShell()
+
+    expect(screen.getByRole('link', { name: /recipes/i })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+    expect(screen.getByRole('link', { name: /stock/i })).not.toHaveAttribute('aria-current')
   })
 
   it('keeps Receipts current while a receipt is open', () => {
@@ -154,6 +177,10 @@ describe('AppShell', () => {
       expect(within(nav).getByRole('link', { name: 'Ostoslista' })).toHaveAttribute(
         'href',
         '/shopping'
+      )
+      expect(within(nav).getByRole('link', { name: 'Reseptit' })).toHaveAttribute(
+        'href',
+        '/recipes'
       )
       expect(within(nav).getByRole('link', { name: 'Käytetty' })).toHaveAttribute(
         'href',

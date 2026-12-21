@@ -1,0 +1,116 @@
+/**
+ * useRecipes Hook (RC7)
+ * TanStack Query hooks for native recipes backed by the RC1 `/api/recipes` API.
+ */
+
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { useListPollInterval } from '@/hooks/useListPollInterval'
+import recipesAPI from '@/lib/api/recipes'
+import type {
+  IngredientProductLinkRequest,
+  RecipeCreate,
+  RecipeListParams,
+  RecipeUpdate,
+} from '@/types/recipe'
+
+export const recipeKeys = {
+  all: ['recipes'] as const,
+  lists: () => [...recipeKeys.all, 'list'] as const,
+  list: (params?: RecipeListParams) => [...recipeKeys.lists(), params] as const,
+  details: () => [...recipeKeys.all, 'detail'] as const,
+  detail: (id: string, servings?: number) =>
+    [...recipeKeys.details(), id, servings ?? null] as const,
+}
+
+/** Query: list recipes with optional search (`q`), `tag`, and `product_id` filters. */
+export function useRecipeList(params?: RecipeListParams) {
+  const refetchInterval = useListPollInterval()
+  return useQuery({
+    queryKey: recipeKeys.list(params),
+    queryFn: () => recipesAPI.listRecipes(params),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    refetchInterval,
+  })
+}
+
+/** Query: single recipe detail, optionally scaled to `servings`. */
+export function useRecipe(id: string | null, servings?: number) {
+  return useQuery({
+    queryKey: recipeKeys.detail(id ?? '', servings),
+    queryFn: () => recipesAPI.getRecipe(id as string, servings),
+    enabled: Boolean(id),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  })
+}
+
+/** Mutation: create a new recipe. */
+export function useCreateRecipe() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    meta: { label: 'status.action.save' },
+    mutationFn: (data: RecipeCreate) => recipesAPI.createRecipe(data),
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: recipeKeys.all })
+    },
+  })
+}
+
+/** Mutation: update an existing recipe. */
+export function useUpdateRecipe() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    meta: { label: 'status.action.save' },
+    mutationFn: ({ id, data }: { id: string; data: RecipeUpdate }) =>
+      recipesAPI.updateRecipe(id, data),
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: recipeKeys.all })
+    },
+  })
+}
+
+/** Mutation: delete a recipe. */
+export function useDeleteRecipe() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    meta: { label: 'status.action.delete' },
+    mutationFn: (id: string) => recipesAPI.deleteRecipe(id),
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: recipeKeys.all })
+    },
+  })
+}
+
+/** Mutation: link or unlink an ingredient to a generic product (CL8). */
+export function useLinkIngredientProduct() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    meta: { label: 'status.action.save' },
+    mutationFn: ({
+      recipeId,
+      ingredientId,
+      body,
+    }: {
+      recipeId: string
+      ingredientId: string
+      body: IngredientProductLinkRequest
+    }) => recipesAPI.linkIngredientProduct(recipeId, ingredientId, body),
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: recipeKeys.all })
+    },
+  })
+}
