@@ -14,7 +14,16 @@ from pathlib import Path
 from typing import Any
 
 from kyokki import output
-from kyokki.api import CONFLICT, ERROR, NOT_FOUND, USAGE, Api, CliError, usage_error
+from kyokki.api import (
+    AMBIGUOUS,
+    CONFLICT,
+    ERROR,
+    NOT_FOUND,
+    USAGE,
+    Api,
+    CliError,
+    usage_error,
+)
 
 UUID_PATTERN = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
@@ -410,7 +419,21 @@ SHOPPING_PATH = "/api/shopping/"
 # What `shopping add NAME` with no AMOUNT UNIT asks for: the API needs both.
 DEFAULT_SHOPPING_AMOUNT = 1
 DEFAULT_SHOPPING_UNIT = "pcs"
-GENERATE_SOURCES = {"low-stock": "low_stock"}
+GENERATE_SOURCES = {
+    "low-stock": "low_stock",
+    "low_stock": "low_stock",
+    "runout": "runout",
+}
+
+
+@dataclass(frozen=True)
+class RecipeSourceSpec:
+    """A parsed ``recipe:<id-or-name>[:servings]`` value for ``shopping generate --from``."""
+
+    recipe: str
+    servings: int | float | None = None
+
+
 # The API's largest page; list asks for pages of this size until one comes back short.
 SHOPPING_PAGE_SIZE = 500
 # The server now codes every shopping 404 as `not_found` itself (an unknown item, or an
@@ -555,14 +578,22 @@ def shopping_remove(ctx: Context) -> Outcome:
 
 def shopping_generate(ctx: Context) -> Outcome:
     a = ctx.args
-    body = {"sources": [GENERATE_SOURCES[a.source]], "dry_run": a.dry_run}
+    raw_sources = a.sources if a.sources else ["low_stock"]
+    resolved_sources: list[str | dict[str, Any]] = []
+    for item in raw_sources:
+        if isinstance(item, RecipeSourceSpec):
+            recipe_id = resolve_recipe_id(ctx.api, item.recipe)
+            recipe_payload: dict[str, Any] = {"id": recipe_id}
+            if item.servings is not None:
+                recipe_payload["servings"] = item.servings
+            resolved_sources.append({"recipe": recipe_payload})
+        else:
+            resolved_sources.append(item)
     try:
-        answer = ctx.api.request(
-            "POST",
-            f"{SHOPPING_PATH}generate",
-            body=body,
+        answer = ctx.api.shopping_generate(
+            resolved_sources,
+            dry_run=a.dry_run,
             idempotency_key=None if a.dry_run else ctx.idempotency_key,
-            expect=dict,
         )
     except CliError as exc:
         # A bad sources shape is 400 or 422 depending on the server's version: usage.
@@ -596,11 +627,12 @@ def _generate_line(line: dict[str, Any]) -> str:
     unit = line.get("unit", "")
     text = str(line.get("name", ""))
     if line.get("need") is not None:
-        text += (
-            f" {output.number(line['need'])} {unit}"
-            f" (on hand {output.number(line.get('on_hand'))},"
-            f" min {output.number(line.get('min_stock'))} {unit})"
-        )
+        text += f" {output.number(line['need'])} {unit}"
+        if line.get("on_hand") is not None:
+            text += (
+                f" (on hand {output.number(line.get('on_hand'))},"
+                f" min {output.number(line.get('min_stock'))} {unit})"
+            )
     if line.get("reason"):
         text += f": {line['reason']}"
     return text
@@ -971,3 +1003,265 @@ def receipt_confirm(ctx: Context) -> Outcome:
         return "\n".join(lines)
 
     return Outcome(result, human)
+
+
+# --- recipe -------------------------------------------------------------------
+
+
+def recipe_candidates_table(candidates: list[dict[str, Any]]) -> str:
+    return output.table(
+        ["RECIPE_ID", "NAME"],
+        [[c.get("recipe_id", ""), c.get("name", "")] for c in candidates],
+    )
+
+
+def resolve_recipe_id(api: Api, recipe: str) -> str:
+    """Resolve a recipe UUID or unique/exact name via ``GET /api/recipes?q=...``."""
+    query = recipe.strip()
+    if not query:
+        raise usage_error("RECIPE is empty; give a recipe name or id")
+    if looks_like_uuid(query):
+        return query
+    matches = api.list_recipes(q=query).body
+    if not matches:
+        raise CliError(
+            NOT_FOUND, {"code": "not_found", "message": f"no recipe matches {query!r}"}
+        )
+    if len(matches) == 1:
+        return str(matches[0]["id"])
+    exact = [
+        r
+        for r in matches
+        if str(r.get("name", "")).strip().casefold() == query.casefold()
+    ]
+    if len(exact) == 1:
+        return str(exact[0]["id"])
+    candidates = [
+        {"recipe_id": str(r.get("id", "")), "name": str(r.get("name", ""))}
+        for r in matches
+    ]
+    raise CliError(
+        AMBIGUOUS,
+        {
+            "code": "ambiguous",
+            "message": f"multiple recipes match {query!r}",
+            "candidates": candidates,
+        },
+    )
+
+
+def _resolve_product_id(api: Api, product: str) -> str:
+    query = product.strip()
+    if not query:
+        raise usage_error("--product is empty; give a product name or id")
+    if looks_like_uuid(query):
+        return query
+    result = api.request(
+        "GET", "/api/products/resolve", params={"name": query}, expect=dict
+    ).body
+    match = result.get("match")
+    if match:
+        return str(match["product_id"])
+    if result.get("candidates"):
+        raise CliError(
+            AMBIGUOUS,
+            {
+                "code": "ambiguous",
+                "message": f"multiple products match {query!r}",
+                "candidates": result["candidates"],
+            },
+        )
+    raise CliError(
+        NOT_FOUND, {"code": "not_found", "message": f"no product matches {query!r}"}
+    )
+
+
+def recipe_search(ctx: Context) -> Outcome:
+    a = ctx.args
+    product_id = _resolve_product_id(ctx.api, a.product) if a.product else None
+    rows = ctx.api.list_recipes(q=a.query, product_id=product_id).body
+
+    def human() -> str:
+        if not rows:
+            return "No recipes found."
+        return output.table(
+            ["NAME", "SERVINGS", "TIME", "TAGS", "ID"],
+            [
+                [
+                    row.get("name", ""),
+                    output.number(row.get("servings")),
+                    (
+                        f"{row['total_time_minutes']}m"
+                        if row.get("total_time_minutes") is not None
+                        else ""
+                    ),
+                    ", ".join(row.get("tags") or []),
+                    row.get("id", ""),
+                ]
+                for row in rows
+            ],
+        )
+
+    return Outcome(rows, human)
+
+
+def _format_ingredient(ing: dict[str, Any]) -> str:
+    parts: list[str] = []
+    if ing.get("amount") is not None:
+        parts.append(output.number(ing["amount"]))
+    if ing.get("unit"):
+        parts.append(str(ing["unit"]))
+    parts.append(str(ing.get("name", "")))
+    text = " ".join(parts)
+    if ing.get("note"):
+        text += f" ({ing['note']})"
+    if ing.get("optional"):
+        text += " [optional]"
+    if ing.get("product_name"):
+        text += f" -> {ing['product_name']}"
+    elif ing.get("product_id") is None:
+        text += " (unlinked)"
+    return text
+
+
+def _format_shortage(shortage: dict[str, Any]) -> str:
+    name = shortage.get("ingredient_name", "")
+    reason = shortage.get("reason", "")
+    parts = [f"{name}: {reason}"]
+    unit = shortage.get("unit") or ""
+    if shortage.get("required_amount") is not None:
+        req = f"{output.number(shortage['required_amount'])} {unit}".strip()
+        avail = (
+            f"{output.number(shortage['available_amount'])} {unit}".strip()
+            if shortage.get("available_amount") is not None
+            else "0"
+        )
+        parts.append(f"(need {req}, have {avail})")
+    if shortage.get("optional"):
+        parts.append("[optional]")
+    return " ".join(parts)
+
+
+def shortages_lines(shortages: list[dict[str, Any]]) -> str:
+    return "\n".join(f"  {_format_shortage(s)}" for s in shortages)
+
+
+def recipe_show(ctx: Context) -> Outcome:
+    a = ctx.args
+    recipe_id = resolve_recipe_id(ctx.api, a.recipe)
+    recipe = ctx.api.get_recipe(recipe_id, servings=a.servings).body
+
+    def human() -> str:
+        meta: list[str] = []
+        if recipe.get("scaled_servings") is not None:
+            meta.append(
+                f"{output.number(recipe['scaled_servings'])} servings "
+                f"(base {output.number(recipe.get('servings'))})"
+            )
+        elif recipe.get("servings") is not None:
+            meta.append(f"{output.number(recipe['servings'])} servings")
+        if recipe.get("total_time_minutes") is not None:
+            meta.append(f"{recipe['total_time_minutes']}m")
+        if recipe.get("difficulty"):
+            meta.append(str(recipe["difficulty"]))
+        header = str(recipe.get("name", ""))
+        if meta:
+            header += f" ({', '.join(meta)})"
+        lines = [header, f"id: {recipe.get('id', '')}"]
+        if recipe.get("description"):
+            lines.append(str(recipe["description"]))
+        if recipe.get("tags"):
+            lines.append(f"tags: {', '.join(recipe['tags'])}")
+        ingredients = recipe.get("ingredients") or []
+        if ingredients:
+            lines.append("")
+            lines.append("Ingredients:")
+            for ing in ingredients:
+                lines.append(f"  - {_format_ingredient(ing)}")
+        steps = recipe.get("steps") or []
+        if steps:
+            lines.append("")
+            lines.append("Steps:")
+            for idx, step in enumerate(steps, start=1):
+                lines.append(f"  {idx}. {step.get('text', '')}")
+        return "\n".join(lines)
+
+    return Outcome(recipe, human)
+
+
+def recipe_can_cook(ctx: Context) -> Outcome:
+    a = ctx.args
+    strategy = "expiring" if a.expiring else "all"
+    rows = ctx.api.list_cookable_recipes(servings=a.servings, strategy=strategy).body
+
+    def human() -> str:
+        if not rows:
+            return "No recipes found."
+        headers = ["RECIPE", "COOKABLE", "READY", "MISSING", "UNLINKED", "ID"]
+        if a.expiring:
+            headers.insert(5, "EXPIRING")
+        table_rows = []
+        for row in rows:
+            missing = int(row.get("missing_count", 0)) + int(
+                row.get("partial_count", 0)
+            )
+            entry = [
+                row.get("recipe_name", ""),
+                "yes" if row.get("cookable") else "no",
+                f"{row.get('available_count', 0)}/{row.get('required_count', 0)}",
+                str(missing),
+                str(row.get("unlinked_count", 0)),
+                row.get("recipe_id", ""),
+            ]
+            if a.expiring:
+                entry.insert(5, f"{float(row.get('expiring_score', 0)):.1f}")
+            table_rows.append(entry)
+        return output.table(headers, table_rows)
+
+    return Outcome(rows, human)
+
+
+def recipe_cook(ctx: Context) -> Outcome:
+    a = ctx.args
+    recipe_id = resolve_recipe_id(ctx.api, a.recipe)
+    answer = ctx.api.cook_recipe(
+        recipe_id,
+        servings=a.servings,
+        dry_run=a.dry_run,
+        allow_partial=a.allow_partial,
+        idempotency_key=None if a.dry_run else ctx.idempotency_key,
+    )
+    result = answer.body
+
+    def human() -> str:
+        verb = "Would cook" if result.get("dry_run") else "Cooked"
+        lines = [
+            f"{verb} {result.get('recipe_name', a.recipe)} "
+            f"({output.number(result.get('servings'))} servings)"
+        ]
+        deductions = result.get("deductions") or []
+        if deductions:
+            lines.append(
+                output.table(
+                    ["PRODUCT", "AMOUNT", "UNIT", "REMAINING", "STATUS"],
+                    [
+                        [
+                            d.get("product_name", ""),
+                            output.number(d.get("amount")),
+                            d.get("unit", ""),
+                            output.number(d.get("remaining")),
+                            d.get("status", ""),
+                        ]
+                        for d in deductions
+                    ],
+                )
+            )
+        else:
+            lines.append("No stock deductions.")
+        shortages = result.get("shortages") or []
+        if shortages:
+            lines.append("Shortages:")
+            lines.append(shortages_lines(shortages))
+        return "\n".join(lines)
+
+    return Outcome(result, human, answer.replayed)

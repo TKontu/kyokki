@@ -87,23 +87,47 @@ all the user asked about.
 
 ## 7. "What can I cook tonight with what's in the fridge?"
 
-Needs recipes (AG5), not available yet.
+Rank recipes by stock availability, prioritising ingredients that expire soon:
+
+```
+kyokki recipe can-cook --expiring
+```
+
+To inspect a candidate's ingredients and steps:
+
+```
+kyokki recipe show "Tomato Egg Stir-Fry"
+```
 
 ## 8. "Cook the tomato egg stir-fry for 2" (dry run, confirm).
 
-Needs recipes (AG5), not available yet.
+Dry-run first so the user sees the exact FEFO deductions and any shortages:
+
+```
+kyokki recipe cook "Tomato Egg Stir-Fry" --servings 2 --dry-run
+```
+
+If anything is short, report the shortages plainly (only suggest ingredient swaps if
+the user asks). Once they confirm, cook it for real:
+
+```
+kyokki recipe cook "Tomato Egg Stir-Fry" --servings 2
+```
 
 ## 9. "Make a shopping list for the tomato egg stir-fry and low stock."
 
-The recipe half needs recipes (AG5), not available yet. The low-stock half works today:
+Combine recipe shortages with low-stock restocking and dry-run first:
 
 ```
-kyokki shopping generate --from low-stock --dry-run
-kyokki shopping generate --from low-stock
+kyokki shopping generate --from "recipe:Tomato Egg Stir-Fry:2" --from low-stock --dry-run
 ```
 
-Show the dry run's `added`/`updated`/`skipped` groups to the user before running it for
-real, then confirm what actually changed.
+Show the dry run's `added`/`updated`/`unchanged`/`skipped` groups to the user, then
+run it for real once they confirm:
+
+```
+kyokki shopping generate --from "recipe:Tomato Egg Stir-Fry:2" --from low-stock
+```
 
 ## 10. "Process this receipt" (file path), then confirm the matched lines.
 

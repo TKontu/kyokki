@@ -1,17 +1,20 @@
-usage: kyokki shopping generate [-h] [--from {low-stock}] [--dry-run]
+usage: kyokki shopping generate [-h] [--from SOURCE] [--dry-run]
                                 [--idempotency-key KEY] [--url URL]
                                 [--token TOKEN] [--json] [--verbose]
 
 Fill the list from the kitchen. low-stock: every product with a
 minimum stock whose stock is below it needs its reorder amount, or the
-shortfall when it has no reorder amount, in the product's own unit. An
-open item for the product is raised to the need rather than joined by
-a second one. The answer groups the products into added, updated,
+shortfall when it has no reorder amount, in the product's own unit.
+runout: products forecast to run out soon. recipe:<id-or-name>[:servings]:
+net missing ingredients for a recipe. Repeat --from to combine sources.
+An open item for a product is raised to the need rather than joined by
+a second one. The answer groups the lines into added, updated,
 unchanged and skipped (with the reason).
 
 options:
   -h, --help            show this help message and exit
-  --from {low-stock}    what to generate from; default: low-stock
+  --from SOURCE         low-stock, runout, or recipe:<id-or-name>[:servings];
+                        repeatable (default: low-stock)
   --dry-run             show what would change; change nothing (no
                         Idempotency-Key)
   --idempotency-key KEY
@@ -30,8 +33,8 @@ connection and output:
 
 examples:
   kyokki shopping generate --dry-run
-  kyokki shopping generate
-  kyokki shopping generate --from low-stock --json
+  kyokki shopping generate --from low-stock --from runout
+  kyokki shopping generate --from 'recipe:Tomato Egg Stir-Fry:2' --from low-stock
 
 exit codes:
   0 ok
@@ -39,8 +42,9 @@ exit codes:
     change sent that got no answer (it may have been applied)
   2 usage: bad arguments, or the API rejected the request (400 invalid or any
     other 400, 422)
-  3 not found: does not occur for this command
-  4 ambiguous name: does not occur for this command
+  3 not found: no recipe matches the --from recipe name or id
+  4 ambiguous name: a --from recipe name matched more than one recipe
+    (candidates printed on stdout)
   5 insufficient stock: does not occur for this command
   6 conflict: a reused Idempotency-Key (409)
   7 auth: missing or unknown token (401), or a read token on a write (403)

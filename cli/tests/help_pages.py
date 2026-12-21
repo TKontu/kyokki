@@ -38,6 +38,11 @@ HELP_PAGES: dict[str, list[str]] = {
     "receipt-upload": ["receipt", "upload", "-h"],
     "receipt-status": ["receipt", "status", "-h"],
     "receipt-confirm": ["receipt", "confirm", "-h"],
+    "recipe": ["recipe", "-h"],
+    "recipe-search": ["recipe", "search", "-h"],
+    "recipe-show": ["recipe", "show", "-h"],
+    "recipe-can-cook": ["recipe", "can-cook", "-h"],
+    "recipe-cook": ["recipe", "cook", "-h"],
 }
 
 
