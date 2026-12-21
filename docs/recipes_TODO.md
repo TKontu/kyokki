@@ -81,7 +81,8 @@ From what is in storage, the kitchen can:
 - "Cookable" counts **exact links only**. A swap (RC6) is reported beside it, never folded in:
   "90 %, or 100 % with one swap".
 
-### RC4 — Cook (backend)
+### RC4 — Cook (backend) — merged (#252)
+- Merged in #252 (`d4f8a2c91e63_cooking_session.py`, `models/recipe.py`, `schemas/recipe.py`, `services/recipe_cook.py`, `api/endpoints/recipes.py`, `crud/inventory_item.py`); not yet seen on the homelab.
 - `POST /api/recipes/{id}/cook {servings, dry_run, swaps, allow_partial}`: a dry run lists the
   deductions per inventory item (earliest expiry first) and the shortages; a real cook needs no
   shortage or `allow_partial`, runs in one transaction through the consume service, writes a
@@ -89,11 +90,9 @@ From what is in storage, the kitchen can:
   one step through the general undo.
 - `Idempotency-Key` honoured (agent retries).
 
-### RC5 — Gaps to the shopping list (backend)
-- `POST /api/shopping/generate` gains the source `recipe:{id, servings}` (several allowed).
-  Settle the source shape first: today `sources: list[str]` answers 422 to an object
-  (`agent_TODO.md`, AG6 note). Need per product minus stock on hand, merged into open rows with
-  a source note, alongside `low_stock` and `runout`. Unlinked ingredients go on as free text.
+### RC5 — Gaps to the shopping list (backend) — merged (#251)
+- Merged in #251 (`services/shopping_generate.py`, `schemas/shopping_list_item.py`, `api/endpoints/shopping.py`); not yet seen on the homelab.
+- `POST /api/shopping/generate` accepts `{"recipe": {"id", "servings"}}` objects alongside `"low_stock"` and `"runout"` strings (several allowed; 400 `invalid` on malformed shapes, 404 `not_found` on unknown recipe IDs). Need per product minus stock on hand, merged into open rows with a source note, alongside `low_stock` and `runout`. Unlinked ingredients go on as free text.
 - Meal plans (`meal_plan:{from,to}`) stay post-MVP backlog.
 
 ### RC6 — Substitutions (backend)
@@ -112,9 +111,9 @@ Rules (operator, 2026-10-18):
   It can be forgotten. A cook (RC4) and a dry run deduct the swap's product.
 - **Availability stays honest**: RC3 reports swaps separately.
 
-### RC7 — iPad screens (frontend, owns `lib/i18n`) — initial screens merged (#247); grows with RC2–RC6
-- Initial screens merged in #247 (`/recipes`, `/recipes/[id]`, `Reseptit` tab in `AppShell`, servings stepper, sections/steps/timers, explicit ingredient product linking, manual create/edit/delete, `recipe_update` live invalidation, Finnish/English i18n); not yet seen on the iPad.
-- Remaining increments as RC2–RC6 land: availability badges and "Can cook now" / "Uses what's expiring" filters (RC3), "Add missing to shopping" (RC5), "Cook" dry-run sheet with Undo (RC4), "Swap…" on short ingredients (RC6), import from a file (RC2), and fridge-to-recipes entry (item 15).
+### RC7 — iPad screens (frontend, owns `lib/i18n`) — initial screens (#247) and availability UI (#250) merged; grows with RC2–RC6
+- Initial screens merged in #247 (`/recipes`, `/recipes/[id]`, `Reseptit` tab in `AppShell`, servings stepper, sections/steps/timers, explicit ingredient product linking, manual create/edit/delete, `recipe_update` live invalidation, Finnish/English i18n); availability badges and "Can cook now" / "Uses what's expiring" filters merged in #250; not yet seen on the iPad.
+- Remaining increments as RC2–RC6 land: "Add missing to shopping" (RC5), "Cook" dry-run sheet with Undo (RC4), "Swap…" on short ingredients (RC6), import from a file (RC2), and fridge-to-recipes entry (item 15).
 
 ### Agent surface
 The endpoints above are the agent's endpoints: AG1 scopes (`recipes:read`, `recipes:write`),
