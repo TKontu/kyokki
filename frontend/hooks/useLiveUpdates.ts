@@ -72,7 +72,12 @@ const NO_STOCK_CHANGE: readonly unknown[] = ['created', 'deleted', 'icon_marked'
 function keysForMessage(message: LiveMessage): QueryKey[] {
   switch (message.type) {
     case 'inventory_update':
-      return [inventoryKeys.lists(), consumptionLogKeys.all]
+      return [
+        inventoryKeys.lists(),
+        consumptionLogKeys.all,
+        recipeKeys.cookables(),
+        recipeKeys.availabilities(),
+      ]
     case 'shopping_list_update':
       return [shoppingKeys.all]
     case 'recipe_update':
@@ -82,7 +87,12 @@ function keysForMessage(message: LiveMessage): QueryKey[] {
       // Only a confirm actually moves stock or can create a product; every other status
       // (uploaded/queued/processing/failed) only changes the receipt itself.
       if (message.data.status === 'confirmed') {
-        keys.push(inventoryKeys.lists(), productKeys.all)
+        keys.push(
+          inventoryKeys.lists(),
+          productKeys.all,
+          recipeKeys.cookables(),
+          recipeKeys.availabilities()
+        )
       }
       return keys
     }
@@ -103,7 +113,7 @@ function keysForMessage(message: LiveMessage): QueryKey[] {
     case 'scanner_action': {
       const keys: QueryKey[] = []
       if (message.data.mode === 'add' || message.data.mode === 'consume') {
-        keys.push(inventoryKeys.lists())
+        keys.push(inventoryKeys.lists(), recipeKeys.cookables(), recipeKeys.availabilities())
       }
       if (message.data.action === 'product_created_and_added') {
         keys.push(productKeys.all)

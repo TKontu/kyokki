@@ -12,7 +12,7 @@ import { LANGUAGE_KEY } from '@/lib/language'
 import recipesAPI from '@/lib/api/recipes'
 import productsAPI from '@/lib/api/products'
 import RecipeDetailPage from '@/app/recipes/[id]/page'
-import type { Recipe } from '@/types/recipe'
+import type { Recipe, RecipeAvailability } from '@/types/recipe'
 import type { ProductMaster } from '@/types/product'
 
 const mockPush = jest.fn()
@@ -25,7 +25,9 @@ jest.mock('@/lib/api/recipes', () => ({
   __esModule: true,
   default: {
     listRecipes: jest.fn(),
+    listCookableRecipes: jest.fn(),
     getRecipe: jest.fn(),
+    getRecipeAvailability: jest.fn(),
     createRecipe: jest.fn(),
     updateRecipe: jest.fn(),
     deleteRecipe: jest.fn(),
@@ -146,6 +148,21 @@ function renderDetail() {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockedRecipes.getRecipeAvailability.mockResolvedValue({
+    recipe_id: 'rec-1',
+    recipe_name: 'Tomaattipasta',
+    servings: 4,
+    scaled_servings: null,
+    cookable: false,
+    available_ratio: 0.5,
+    required_count: 2,
+    available_count: 1,
+    partial_count: 0,
+    missing_count: 0,
+    unlinked_count: 1,
+    expiring_score: 0,
+    ingredients: [],
+  })
   window.localStorage.setItem(LANGUAGE_KEY, 'fi')
 })
 
@@ -351,5 +368,145 @@ describe('RecipeDetailPage', () => {
 
     await waitFor(() => expect(mockedRecipes.deleteRecipe).toHaveBeenCalledWith('rec-1'))
     expect(mockPush).toHaveBeenCalledWith('/recipes')
+  })
+
+  it('shows availability summary and per-ingredient stock status synced with servings stepper', async () => {
+    const fourIngredientRecipe: Recipe = {
+      ...RECIPE,
+      ingredients: [
+        ...RECIPE.ingredients,
+        {
+          id: 'ing-3',
+          section_id: null,
+          step_id: null,
+          order: 2,
+          name: 'Parmesaani',
+          amount: 100,
+          unit: 'g',
+          note: null,
+          optional: false,
+          ingredient_id: null,
+          product_id: 'prod-3',
+          product_name: 'Parmesan',
+          link_source: 'cook',
+          sub_recipe_id: null,
+        },
+        {
+          id: 'ing-4',
+          section_id: null,
+          step_id: null,
+          order: 3,
+          name: 'Valkosipuli',
+          amount: 2,
+          unit: 'pcs',
+          note: null,
+          optional: false,
+          ingredient_id: null,
+          product_id: 'prod-4',
+          product_name: 'Garlic',
+          link_source: 'exact_key',
+          sub_recipe_id: null,
+        },
+      ],
+    }
+
+    const baseAvailability: RecipeAvailability = {
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      scaled_servings: null,
+      cookable: false,
+      available_ratio: 0.25,
+      required_count: 4,
+      available_count: 1,
+      partial_count: 1,
+      missing_count: 1,
+      unlinked_count: 1,
+      expiring_score: 0.5,
+      ingredients: [
+        {
+          ingredient_id: 'ing-1',
+          name: 'Tomaattimurska',
+          optional: false,
+          status: 'unlinked',
+          required_amount: 400,
+          unit: 'g',
+          available_amount: null,
+          shortage_amount: null,
+          unit_mismatch: false,
+          product_id: null,
+          product_name: null,
+          link_source: null,
+          earliest_expiry: null,
+        },
+        {
+          ingredient_id: 'ing-2',
+          name: 'Penne',
+          optional: false,
+          status: 'available',
+          required_amount: 300,
+          unit: 'g',
+          available_amount: 500,
+          shortage_amount: null,
+          unit_mismatch: false,
+          product_id: 'prod-2',
+          product_name: 'Penne',
+          link_source: 'exact_key',
+          earliest_expiry: '2026-10-03',
+        },
+        {
+          ingredient_id: 'ing-3',
+          name: 'Parmesaani',
+          optional: false,
+          status: 'partial',
+          required_amount: 100,
+          unit: 'g',
+          available_amount: 40,
+          shortage_amount: 60,
+          unit_mismatch: false,
+          product_id: 'prod-3',
+          product_name: 'Parmesan',
+          link_source: 'cook',
+          earliest_expiry: null,
+        },
+        {
+          ingredient_id: 'ing-4',
+          name: 'Valkosipuli',
+          optional: false,
+          status: 'missing',
+          required_amount: 2,
+          unit: 'pcs',
+          available_amount: 0,
+          shortage_amount: 2,
+          unit_mismatch: true,
+          product_id: 'prod-4',
+          product_name: 'Garlic',
+          link_source: 'exact_key',
+          earliest_expiry: null,
+        },
+      ],
+    }
+
+    mockedRecipes.getRecipe.mockResolvedValue(fourIngredientRecipe)
+    mockedRecipes.getRecipeAvailability.mockResolvedValue(baseAvailability)
+
+    renderDetail()
+
+    expect(await screen.findByText('1/4 saatavilla')).toBeInTheDocument()
+    expect(screen.getByText('1 puuttuu')).toBeInTheDocument()
+    expect(screen.getByText('1 osittain')).toBeInTheDocument()
+    expect(screen.getByText('1 linkittämätön')).toBeInTheDocument()
+
+    expect(screen.getByText('Saatavilla')).toBeInTheDocument()
+    expect(screen.getByText('Osittain (puuttuu 60 g)')).toBeInTheDocument()
+    expect(screen.getByText('Puuttuu')).toBeInTheDocument()
+    expect(screen.getByText('Ei linkitetty')).toBeInTheDocument()
+    expect(screen.getByText('Yksikköristiriita')).toBeInTheDocument()
+
+    // Stepping servings re-queries availability with the new servings count
+    fireEvent.click(screen.getByRole('button', { name: 'Lisää annos' }))
+    await waitFor(() =>
+      expect(mockedRecipes.getRecipeAvailability).toHaveBeenCalledWith('rec-1', 5)
+    )
   })
 })
