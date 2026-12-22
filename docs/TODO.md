@@ -33,7 +33,7 @@ one tap on Confirm, with a tap on a line only to correct it, and no English text
 | RV3 | One way to add an item, the same on Quick Add and for a missed receipt line. [`items/RV3.md`](items/RV3.md) | M | merged (#225); not yet seen on the iPad |
 | UI1 | A tap just after a sheet closes reaches nothing behind it, on every screen. [`items/UI1.md`](items/UI1.md) | S | merged (#230); not yet seen on the iPad |
 | SL1 | An item added straight to the freezer gets a freezer date, and the add sheet shows it. [`items/SL1.md`](items/SL1.md) | S | merged (#229); not yet seen on the iPad |
-| SL2 | Taking an item out of the freezer keeps its freezer date, so food thawed, or put in the freezer by mistake and corrected, can claim months in the fridge. DEC-10 settled that this stays manual, so a change needs a ruling. Proposed: the date it had before when moved back the same day, else at most 3 days. Since SL1 a direct add can reach this too | S | waits for the operator (asked 2026-12-20); until then it stays manual |
+| SL2 | Taking an item out of the freezer keeps its freezer date, so food thawed, or put in the freezer by mistake and corrected, can claim months in the fridge. Ruled (2026-12-22): restore the date it had before when moved back the same day, else cap at 3 days (including SL1 direct freezer adds). | S | merged (#266); not yet seen on the iPad |
 | RV4 | Tune matching from RV0's numbers (shortlist, selection prompt, catalog hint) | M | after RV0 has run on the homelab |
 | RV5 | The matching report knows the new outcomes: a same-name join, a match left untouched (not a tap), and the cook's own pick | S | merged (#219); not yet seen on the homelab |
 | FI2 | Errors, toasts and status messages in Finnish. [`items/FI2.md`](items/FI2.md) | M | merged (#231); not yet seen on the iPad |
@@ -49,7 +49,6 @@ one tap on Confirm, with a tap on a line only to correct it, and no English text
 - **Finnish (FI4).** Known English left: the crash screen's one technical line, the browser tab's title, the
   install prompt, and any product that has no Finnish name yet. 14 Finnish texts are marked as doubtful in the
   wording list and wait for the operator.
-- **Freezer (SL2).** Food taken out of the freezer keeps its freezer date, as DEC-10 settled; asked again.
 
 **Ruled (operator, 2026-12-14)**, recorded in `PRODUCT_IDENTITY_SPEC.md`, "Rulings (2026-12-14)":
 - **D1:** the system pre-selects its best match for every line and highlights the uncertain ones. The
@@ -66,24 +65,23 @@ Starts when Phase 1 is done. The three tracks touch mostly separate code, so the
 | RC1 | Recipe model and API (`recipes_TODO.md`; holds the round's migration lane) | L | merged (#245); not yet seen on the homelab |
 | RC2-RC4 | Recipe import, what can be cooked now, cook with undo | L | RC2 (#260), RC3 (#248), and RC4 (#252) merged (not yet seen on the homelab) |
 | RC7 | Recipes on the iPad, in Finnish from the start | L | merged (#247 initial UI, #250 availability/filters, #255 cook/undo/shopping, #259 swaps/fridge entry, #263 file import); not yet seen on the iPad |
-| SH1 | Ticking an item bought offers to add it to stock | M | ruling D3 |
+| SH1 | Ticking an item bought offers to add it to stock | M | merged (#265); not yet seen on the iPad |
 | RC5 | Missing recipe ingredients to the shopping list | M | merged (#251); not yet seen on the homelab |
 | MS1 | Telegram bot replies and commands in Finnish (all replies are English today) | S | merged (#244); not yet seen on the homelab |
-| MS2 | Plain messages about shopping: "lisää maitoa ja leipää", "mitä kauppalistalla on?", "ostin maidon" | M | ruling D4; after MS1 |
-| MS3 | Plain questions about stock: "onko meillä maitoa?", "mikä vanhenee?" | M | after MS2 |
+| MS2 | Plain messages about shopping: "lisää maitoa ja leipää", "mitä kauppalistalla on?", "ostin maidon" | M | merged (#267); not yet seen on the homelab |
+| MS3 | Plain questions about stock: "onko meillä maitoa?", "mikä vanhenee?" | M | ready (after MS2 #267) |
 | CL1 | Confirm a fully matched receipt from Telegram | M | after RV1, ruling D5 |
 | RC6, AG8 | Substitutions; recipe commands for the agent | M | merged (#256 RC6; #254 AG8, #258 AG8b swaps CLI/skill, #262 AG8c import CLI/skill); not yet seen on the homelab |
 
 **Already there:** the shopping screen, generate from low stock and run-out, restock ticks items bought,
 and the bot's `/list`, `/add`, `/bought` and `/used`.
 
+**Ruled (operator, 2026-12-22)**, recorded in Decisions Log:
+- **D3 (`SH1`):** offer to add a bought shopping item to stock, never automatically (a receipt would add the same food again).
+- **D4 (`MS2`–`MS3`):** Telegram bot may use the local model to understand plain Finnish messages for choosing existing commands only; repeats what it understood, applies with undo, asks when unclear, product names resolve by exact key.
+- **SL2:** when food is taken out of the freezer, restore the date it had before if moved back the same day, else cap expiry at most 3 days.
+
 **Rulings needed (operator)**
-- **D3** Does ticking "bought" add stock, or does the receipt cover it? Recommended: offer it, never
-  automatically, because the receipt would add the same food again.
-- **D4** May the bot use the local model to understand plain messages? Recommended: yes, for choosing
-  one of the existing commands only. It repeats what it understood, changes the list at once with an
-  undo, and asks when a name is unclear. Product names still resolve by exact key. Telegram is assumed
-  to be the channel.
 - **D5** May the bot confirm a receipt where every line matched by an exact key, without the iPad?
 
 ### Not now
@@ -3178,3 +3176,9 @@ carries `source_url`, `source_id`, and `source_hash` so RC2 re-import needs no e
 only from the fridge view; fridge-to-recipes entry stays part of later RC7 increments.
 
 **Shopping list recipe sources accept `{recipe: {id, servings}}` objects alongside string sources (planner, 2026-12-21, RC5, #251)** — `POST /api/shopping/generate` `sources` accepts `{"recipe": {"id", "servings"}}` objects alongside `"low_stock"` and `"runout"` strings, returning 400 `invalid` on malformed shapes and 404 `not_found` on unknown recipe IDs before any writes.
+
+**Re-date food taken out of the freezer (operator, 2026-12-22, SL2, #266)** — Supersedes the "taking it back out stays manual" clause of DEC-10: moving an item out of the freezer on the same day it was frozen (including SL1 direct freezer adds) restores its pre-freeze `expiry_date` and `expiry_source`; moving it out on a later day (or a legacy frozen item without `frozen_at`) caps `expiry_date` at `today + 3 days` without extending shorter dates and keeps `expiry_source = "frozen"`. An explicit `expiry_date` in the same PATCH still wins.
+
+**Ticking a shopping item bought offers to add it to stock, never automatically (operator, 2026-12-22, D3 / SH1, #265)** — Ticking an item bought on `/shopping` never auto-adds to stock (a receipt would add the same food again). Instead it shows a dismissible inline offer while keeping the Undo toast, and bought rows expose an add-to-stock action opening the shared `AddItemSheet` pre-filled.
+
+**Telegram bot may use the local model for plain Finnish messages onto existing commands (operator, 2026-12-22, D4 / MS2–MS3, #267)** — Plain Finnish messages are classified via the local model into existing commands only (no arbitrary writes or product creation). The bot repeats what it understood in Finnish, applies changes with `/peru` undo, asks when unclear, and still resolves product names by exact key.
