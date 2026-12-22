@@ -52,6 +52,10 @@ export interface AddItemSheetProps {
   expiryFrom?: string
   /** The caller is sending the item. */
   pending?: boolean
+  /** Pre-filled search text when opening on the search step (e.g. a free-text shopping item). */
+  initialTerm?: string
+  /** Pre-selected product: skips the search step straight to location/expiry confirmation. */
+  initialProduct?: ProductMaster
 }
 
 type Selection = { kind: 'existing'; product: ProductMaster } | { kind: 'new'; name: string }
@@ -92,17 +96,23 @@ export function AddItemSheet({
   title,
   expiryFrom,
   pending = false,
+  initialTerm = '',
+  initialProduct,
 }: AddItemSheetProps) {
   const categories = useCategories()
   const [language] = useLanguage()
   const { t } = useT()
 
-  const [term, setTerm] = useState('')
-  const [selection, setSelection] = useState<Selection | null>(null)
+  const [term, setTerm] = useState(initialTerm)
+  const [selection, setSelection] = useState<Selection | null>(
+    initialProduct ? { kind: 'existing', product: initialProduct } : null
+  )
   const [categoryId, setCategoryId] = useState<string | null>(null)
   const [locationChosen, setLocationChosen] = useState(false)
   // A plain string: a product may name a storage type this build does not know (H04)
-  const [location, setLocation] = useState<string>('main_fridge')
+  const [location, setLocation] = useState<string>(
+    initialProduct ? locationFor(initialProduct.storage_type) : 'main_fridge'
+  )
   // The date the cook set; null while the sheet shows the server's own
   const [typedExpiry, setTypedExpiry] = useState<string | null>(null)
 

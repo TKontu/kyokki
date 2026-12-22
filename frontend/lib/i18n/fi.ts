@@ -253,6 +253,17 @@ export const fi: Messages = {
       auto: 'Autom.',
       urgent: 'Kiireellinen',
       remove: 'Poista {name}',
+      addToStockButton: '+ Varastoon',
+      addToStock: 'Lisää {name} varastoon',
+    },
+    offer: {
+      prompt: '{name} merkitty ostetuksi — lisätäänkö varastoon?',
+      addToStock: 'Lisää varastoon',
+      dismiss: 'Sulje',
+    },
+    addToStock: {
+      title: 'Lisää varastoon',
+      loading: 'Ladataan tuotetta…',
     },
     generate: {
       title: 'Luo ostoslista',

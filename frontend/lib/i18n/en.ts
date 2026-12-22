@@ -247,6 +247,17 @@ export const en = {
       auto: 'Auto',
       urgent: 'Urgent',
       remove: 'Remove {name}',
+      addToStockButton: '+ To stock',
+      addToStock: 'Add {name} to stock',
+    },
+    offer: {
+      prompt: '{name} marked bought — add to stock?',
+      addToStock: 'Add to stock',
+      dismiss: 'Dismiss',
+    },
+    addToStock: {
+      title: 'Add to stock',
+      loading: 'Loading product…',
     },
     generate: {
       title: 'Generate shopping list',

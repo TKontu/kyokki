@@ -19,6 +19,8 @@ export interface ShoppingItemRowProps {
   item: ShoppingListItem
   onToggle: () => void
   onRemove: () => void
+  /** Shown on bought rows only (SH1): opens the add-to-stock sheet for this item. */
+  onAddToStock?: () => void
 }
 
 const touchButtonClass =
@@ -27,7 +29,7 @@ const touchButtonClass =
   'dark:hover:bg-ui-dark-bg-secondary focus:outline-none focus-visible:ring-2 ' +
   'focus-visible:ring-primary-500'
 
-export function ShoppingItemRow({ item, onToggle, onRemove }: ShoppingItemRowProps) {
+export function ShoppingItemRow({ item, onToggle, onRemove, onAddToStock }: ShoppingItemRowProps) {
   const [language] = useLanguage()
   const { t } = useT()
   // Post-MVP frontier item 13, phase 2: `product_display_names` is empty for a free-text
@@ -70,6 +72,16 @@ export function ShoppingItemRow({ item, onToggle, onRemove }: ShoppingItemRowPro
         <Badge variant="error" size="sm">
           {t('shopping.itemRow.urgent')}
         </Badge>
+      )}
+      {item.is_purchased && onAddToStock && (
+        <button
+          type="button"
+          onClick={onAddToStock}
+          aria-label={t('shopping.itemRow.addToStock', { name })}
+          className="min-h-touch shrink-0 rounded-ui border border-ui-border px-3 text-sm font-medium text-ui-text no-select hover:bg-ui-bg-secondary dark:border-ui-dark-border dark:text-ui-dark-text dark:hover:bg-ui-dark-bg-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+        >
+          {t('shopping.itemRow.addToStockButton')}
+        </button>
       )}
       <button
         type="button"

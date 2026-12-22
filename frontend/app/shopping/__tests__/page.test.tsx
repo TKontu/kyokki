@@ -67,8 +67,33 @@ function api(rows: ShoppingListItem[]) {
     removeKeys: [] as Array<string | null>,
     cleared: 0,
     listCalls: 0,
+    quickAdded: [] as unknown[],
   }
   server.use(
+    http.post(`${API_URL}/inventory/quick-add`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>
+      asked.quickAdded.push(body)
+      return HttpResponse.json({
+        id: 'inv-new',
+        product_name: String(body.name ?? 'Oat Milk'),
+      })
+    }),
+    http.get(`${API_URL}/categories`, () =>
+      HttpResponse.json([
+        {
+          id: 'produce',
+          display_name: 'Fresh Produce',
+          icon: null,
+          default_shelf_life_days: 6,
+          frozen_shelf_life_days: 240,
+          sort_order: 1,
+          default_storage: 'refrigerator',
+          shelf_life_min_days: 1,
+          shelf_life_max_days: 365,
+        },
+      ])
+    ),
+    http.get(`${API_URL}/products`, () => HttpResponse.json([])),
     http.get(`${API_URL}/shopping/`, () => {
       asked.listCalls += 1
       return HttpResponse.json(list)
@@ -339,6 +364,115 @@ describe('The Shopping screen', () => {
       renderShopping()
 
       expect(await screen.findByText('Listalla ei ole mitään.')).toBeInTheDocument()
+    })
+  })
+
+  describe('bought add-to-stock offer (SH1, D3)', () => {
+    afterEach(() => window.localStorage.clear())
+
+    it('never auto-adds to stock on tick, shows an inline offer while keeping Undo, and clears on Undo', async () => {
+      const asked = api([BANANAS])
+
+      renderShopping()
+      await screen.findByText('Bananas')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark Bananas bought' }))
+
+      await waitFor(() => expect(asked.purchased).toEqual([{ id: 'i-bananas', purchased: true }]))
+      expect(await screen.findByText('Bought · Bananas')).toBeInTheDocument()
+      expect(
+        await screen.findByText('Bananas marked bought — add to stock?')
+      ).toBeInTheDocument()
+      // D3 invariant: ticking bought NEVER auto-adds to stock.
+      expect(asked.quickAdded).toEqual([])
+
+      // Undoing clears the inline offer.
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+      await waitFor(() =>
+        expect(screen.queryByText('Bananas marked bought — add to stock?')).not.toBeInTheDocument()
+      )
+      expect(asked.quickAdded).toEqual([])
+    })
+
+    it('dismisses the inline offer when Dismiss is clicked', async () => {
+      api([BANANAS])
+
+      renderShopping()
+      await screen.findByText('Bananas')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark Bananas bought' }))
+      const prompt = await screen.findByText('Bananas marked bought — add to stock?')
+      const banner = prompt.closest('[role="status"]') as HTMLElement
+      fireEvent.click(within(banner).getByRole('button', { name: 'Dismiss' }))
+      expect(screen.queryByText('Bananas marked bought — add to stock?')).not.toBeInTheDocument()
+    })
+
+    it('opens the pre-filled AddItemSheet from the offer banner and adds the item to stock', async () => {
+      const asked = api([BANANAS])
+
+      renderShopping()
+      await screen.findByText('Bananas')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark Bananas bought' }))
+      await screen.findByText('Bananas marked bought — add to stock?')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add to stock' }))
+
+      expect(await screen.findByRole('dialog', { name: 'Add to stock' })).toBeInTheDocument()
+      expect(document.getElementById('quick-add-search')).toHaveValue('Bananas')
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Create new: Bananas' }))
+      fireEvent.click(await screen.findByRole('radio', { name: 'Fresh Produce' }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^add$/i }))
+
+      await waitFor(() =>
+        expect(asked.quickAdded).toEqual([
+          { name: 'Bananas', category: 'produce', quantity: 1 },
+        ])
+      )
+      expect(await screen.findByText('Added · Bananas')).toBeInTheDocument()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.queryByText('Bananas marked bought — add to stock?')).not.toBeInTheDocument()
+    })
+
+    it('opens the pre-filled AddItemSheet from a bought row in the expanded Bought list', async () => {
+      const asked = api([EGGS])
+
+      renderShopping()
+      fireEvent.click(await screen.findByText(/Bought \(1\)/))
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Add Eggs to stock' }))
+
+      expect(await screen.findByRole('dialog', { name: 'Add to stock' })).toBeInTheDocument()
+      expect(document.getElementById('quick-add-search')).toHaveValue('Eggs')
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Create new: Eggs' }))
+      fireEvent.click(await screen.findByRole('radio', { name: 'Fresh Produce' }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^add$/i }))
+
+      await waitFor(() =>
+        expect(asked.quickAdded).toEqual([{ name: 'Eggs', category: 'produce', quantity: 1 }])
+      )
+      expect(await screen.findByText('Added · Eggs')).toBeInTheDocument()
+    })
+
+    it('shows the offer banner and bought row button in Finnish', async () => {
+      window.localStorage.setItem('kyokki.language', 'fi')
+      api([BANANAS])
+
+      renderShopping()
+      await screen.findByText('Bananas')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Merkitse Bananas ostetuksi' }))
+      expect(
+        await screen.findByText('Bananas merkitty ostetuksi — lisätäänkö varastoon?')
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Lisää varastoon' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Sulje' })).toBeInTheDocument()
+
+      fireEvent.click(await screen.findByText(/Ostetut \(1\)/))
+      const rowButton = await screen.findByRole('button', { name: 'Lisää Bananas varastoon' })
+      expect(rowButton).toHaveTextContent('+ Varastoon')
     })
   })
 })

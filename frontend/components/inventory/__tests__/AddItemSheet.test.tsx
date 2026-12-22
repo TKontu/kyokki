@@ -4,7 +4,7 @@
  */
 
 import React from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { http, HttpResponse } from 'msw'
 import { server, API_URL } from '@/test/msw/server'
@@ -129,7 +129,7 @@ describe('AddItemSheet expiry (SL1)', () => {
     it('falls back to its category when it has no frozen figure', async () => {
       await pick()
       choose('Freezer')
-      expect(expiry()).toHaveValue(addDaysISO(240))
+      await waitFor(() => expect(expiry()).toHaveValue(addDaysISO(240)))
     })
 
     it('keeps the usual date when there is no frozen figure anywhere', async () => {
@@ -202,7 +202,7 @@ describe('AddItemSheet expiry (SL1)', () => {
       choose('Fresh Produce')
       expect(expiry()).toHaveValue(addDaysISO(10))
       choose('Freezer')
-      expect(expiry()).toHaveValue(addDaysISO(240))
+      await waitFor(() => expect(expiry()).toHaveValue(addDaysISO(240)))
       choose('Fridge')
       expect(expiry()).toHaveValue(addDaysISO(10))
 
@@ -231,6 +231,42 @@ describe('AddItemSheet expiry (SL1)', () => {
       choose('Frozen Foods')
       expect(screen.getByRole('radio', { name: 'Freezer' })).toBeChecked()
       expect(expiry()).toHaveValue(addDaysISO(90))
+    })
+  })
+
+  describe('prefill props (SH1)', () => {
+    it('pre-fills the search input with initialTerm', async () => {
+      renderSheet([SPINACH], { initialTerm: 'Spinach' })
+
+      const input = document.getElementById('quick-add-search') as HTMLInputElement
+      expect(input).toHaveValue('Spinach')
+      expect(await screen.findByRole('button', { name: 'Spinach' })).toBeInTheDocument()
+    })
+
+    it('opens directly on confirmation when initialProduct is given, with Back to search', async () => {
+      const onAdd = renderSheet([SPINACH], {
+        initialProduct: SPINACH,
+        initialTerm: 'Spinach',
+      })
+
+      expect(screen.getByRole('dialog', { name: 'Spinach' })).toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: 'Fridge' })).toBeChecked()
+      expect(expiry()).toHaveValue(addDaysISO(6))
+
+      choose('Freezer')
+      await waitFor(() => expect(expiry()).toHaveValue(addDaysISO(240)))
+
+      add()
+      expect(onAdd).toHaveBeenCalledWith({
+        kind: 'existing',
+        product: SPINACH,
+        location: 'freezer',
+        locationChosen: true,
+        expiryDate: undefined,
+      })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+      expect(document.getElementById('quick-add-search')).toHaveValue('Spinach')
     })
   })
 })
