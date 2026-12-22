@@ -62,13 +62,10 @@ From what is in storage, the kitchen can:
 - Tests: the Karelian rule holds here too ("Karelian stew" never links to "Karelian pie"), a
   `tests/db/` only-head hand-off for the migration lane.
 
-### RC2 — Import (backend)
-- `POST /api/recipes/import {format, payload, dry_run}`: schema.org `Recipe` JSON-LD, and the
-  translated HowToCook files from the operator's translation project (Markdown or JSON; the
-  format is settled in this increment from three real files: a stir-fry, a soup and one with a
-  sauce sub-recipe). Amounts from HowToCook's "Calculations" are kept exactly.
-- A dry run returns the parsed recipe and the unlinked ingredients. Import never creates
-  products.
+### RC2 — Import (backend) — merged (#260)
+- Merged in #260 (`services/recipe_import.py`, `schemas/recipe.py`, `crud/recipe.py`, `api/endpoints/recipes.py`, unit/API tests and fixtures); not yet seen on the homelab.
+- `POST /api/recipes/import {format, payload, dry_run, source_url, source_hash, force}`: schema.org `Recipe` JSON-LD (`json_ld`) and translated HowToCook Format 1 JSON (`howtocook`, verified against three real fixtures: stir-fry, soup, and bibimbap with sauce). Amounts from HowToCook's calculations are kept exactly.
+- Dry run returns the parsed recipe preview, unlinked ingredients, warnings, and re-import action (`create | update | unchanged | conflict_edited`). Re-import matches `(source='import', source_id)` + `source_hash` and refuses edited recipes (`409 conflict`) unless `force=true`. Import never creates products.
 - URL scraping is later, not here.
 
 ### RC3 — Availability: what can be cooked, what is missing (backend) — merged (#248)
@@ -112,9 +109,9 @@ Rules (operator, 2026-10-18):
   It can be forgotten. A cook (RC4) and a dry run deduct the swap's product.
 - **Availability stays honest**: RC3 reports swaps separately.
 
-### RC7 — iPad screens (frontend, owns `lib/i18n`) — initial screens (#247), availability UI (#250), and cook/shopping UI (#255) merged; grows with RC2 and RC6
-- Initial screens merged in #247 (`/recipes`, `/recipes/[id]`, `Reseptit` tab in `AppShell`, servings stepper, sections/steps/timers, explicit ingredient product linking, manual create/edit/delete, `recipe_update` live invalidation, Finnish/English i18n); availability badges and "Can cook now" / "Uses what's expiring" filters merged in #250; Cook dry-run sheet with Undo (`RC4`) and "Add missing to shopping" (`RC5`) merged in #255; not yet seen on the iPad.
-- Remaining increments as RC2 and RC6 land: "Swap…" on short ingredients (RC6), import from a file (RC2), and fridge-to-recipes entry (item 15).
+### RC7 — iPad screens (frontend, owns `lib/i18n`) — initial screens (#247), availability UI (#250), cook/shopping UI (#255), and swaps/fridge entry (#259) merged; file import follows
+- Initial screens merged in #247 (`/recipes`, `/recipes/[id]`, `Reseptit` tab in `AppShell`, servings stepper, sections/steps/timers, explicit ingredient product linking, manual create/edit/delete, `recipe_update` live invalidation, Finnish/English i18n); availability badges and "Can cook now" / "Uses what's expiring" filters merged in #250; Cook dry-run sheet with Undo (`RC4`) and "Add missing to shopping" (`RC5`) merged in #255; swaps UI (`SwapIngredientSheet`, honest swap reporting, `CookRecipeSheet` swaps) and fridge-to-recipes entry merged in #259; not yet seen on the iPad.
+- Remaining increment: import from a file (`RC2`).
 
 ### Agent surface
 The endpoints above are the agent's endpoints: AG1 scopes (`recipes:read`, `recipes:write`),
@@ -137,9 +134,6 @@ Needs **CL8 L1** (exact keys) merged first: RC1's automatic linking uses the sam
 ## Open questions (decide in the named increment)
 - ~~RC1: `pcs` ingredients against weight stock~~ — settled in R7 (#245): `product_master.avg_piece_grams` already exists and covers `pcs`-vs-weight; RC1 stores canonical DEC-1 units (`dl | tsp | tbsp | g | pcs`).
 - ~~RC1/RC2: where an ingredient's product link is stored~~ — settled in R7 (#245): adopted shared `ingredient` + `ingredient_name` tables alongside `recipe_ingredient.product_master_id` per-recipe override; exact-key multi-name conflict links neither; `recipe` includes `source_url`, `source_id`, and `source_hash` for RC2 re-import.
-- RC2: the HowToCook file format from the translation project. Proposed: one JSON file per recipe
-  with a permanent id, an `index.json` with a hash per recipe, and `ingredients.json`. Re-import
-  compares hashes, so RC1 also needs the source id and hash on `recipe`, and a rule for recipes
-  that were edited in Kyokki or removed upstream.
+- ~~RC2: the HowToCook file format from the translation project.~~ — settled in R11 (#260): Format 1 JSON (`/work/howtocook-i18n/docs/format-1/`); re-import matches `(source='import', source_id)` + `source_hash`, preserves `link_source='cook'` links on unedited updates, and refuses edited recipes (`409 conflict`) unless `force=true`.
 - ~~RC6: who curates the neighbour groups (shipped defaults vs this household's), and the ratio default (1:1 unless stated).~~ — settled in R10 (#256): curated Finnish/English kitchen neighbour groups ship as code defaults (`services/recipe_swaps.py`) with default `ratio = 1.0` unless stated; swaps never touch `recipe_ingredient.product_master_id`.
 - ~~RC7: Recipes as its own tab, or entered from the fridge only.~~ — settled in R8 (#247): Recipes has its own top-level navigation tab (`/recipes`, `Reseptit`/`Recipes`) in `AppShell.tsx`; fridge-to-recipes entry stays part of later RC7 increments.

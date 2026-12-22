@@ -268,11 +268,9 @@ httpx plus argparse or Typer, with no backend imports.
 ### AG5 — Recipes — replaced by `docs/recipes_TODO.md` (operator, 2026-10-18)
 RC1-RC6 there (model, import, availability, cook, gaps to shopping, substitutions), RC7 the iPad.
 
-### AG8 — Recipe commands for the agent (after RC4 and RC5) — merged (#254)
-- Merged in #254 (`cli/kyokki/{api,cli,commands}.py`, `cli/README.md`, `skills/kyokki/{SKILL,examples}.md`); not yet seen on the homelab.
-- CLI: `kyokki recipe search | show | can-cook [--expiring] | cook RECIPE [--servings N] [--dry-run] [--allow-partial]`
-  and `kyokki shopping generate --from recipe:<id-or-name>[:servings]`, on the RC endpoints. No logic in the CLI.
-- Skill: the cook-with-dry-run and recipe-shopping workflows; swaps only when the user asks.
+### AG8 — Recipe commands for the agent (after RC4 and RC5) — merged (#254, #258)
+- Merged in #254 (`search`, `show`, `can-cook`, `cook`, `shopping generate --from recipe`) and #258 (`swaps`, `swap-confirm`, `swap-forget`, `cook --swap`, honest swap reporting in `can-cook`, skill docs); not yet seen on the homelab.
+- Remaining increment: `kyokki recipe import` (for RC2 #260) and skill docs.
 
 ### AG6 — Shopping list extraction
 - **`POST /api/shopping/generate {sources: [low_stock | recipe:{slug, servings} | meal_plan:{from,to}], dry_run}`:**
