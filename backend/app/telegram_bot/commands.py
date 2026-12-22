@@ -35,7 +35,9 @@ from app.services.product_lookup import (
 )
 from app.telegram_bot import messages
 from app.telegram_bot.nl_router import (
+    MAX_EXPIRING_DAYS,
     MAX_NL_ITEMS,
+    MIN_EXPIRING_DAYS,
     ShoppingAddIntent,
     ShoppingIntent,
 )
@@ -46,6 +48,10 @@ SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 #: As many open lines as `/list` shows and numbers (the shopping endpoint's default page).
 LIST_LIMIT = 100
+
+#: Maximum rows shown by `/varasto` and `/vanhenevat`.
+STOCK_LIST_LIMIT = 20
+EXPIRING_LIST_LIMIT = 20
 
 # An amount, optionally with the unit glued on: "2", "0,5", "500g"
 _AMOUNT = re.compile(r"^(\d+(?:[.,]\d+)?)([^\W\d_]+)?$")
@@ -65,6 +71,10 @@ _COMMAND_ALIASES: dict[str, str] = {
     "/ostettu": "/bought",
     "/kaytetty": "/used",
     "/käytetty": "/used",
+    "/varasto": "/stock",
+    "/onko": "/stock",
+    "/vanhenevat": "/expiring",
+    "/vanhenee": "/expiring",
     "/peru": "/undo",
     "/peruuta": "/undo",
     "/ohje": "/help",
@@ -175,6 +185,10 @@ class Commands:
             reply = await self._bought(chat_id, args)
         elif canonical == "/used":
             reply = await self._used(args)
+        elif canonical == "/stock":
+            reply = await self._stock(args)
+        elif canonical == "/expiring":
+            reply = await self._expiring(args)
         elif canonical == "/undo":
             reply = await self._undo(chat_id)
         elif canonical in ("/help", "/start"):
@@ -206,6 +220,26 @@ class Commands:
             reply = await self._plain_bought(chat_id, intent.targets)
         elif intent.action == "undo":
             reply = await self._undo(chat_id)
+        elif intent.action == "stock":
+            stock_reply = await self._stock(intent.query or "")
+            reply = _Reply(
+                messages.plain_action_reply(
+                    messages.understood_stock_text(intent.query),
+                    [stock_reply.text],
+                    can_undo=False,
+                ),
+                stock_reply.outcome,
+            )
+        elif intent.action == "expiring":
+            expiring_reply = await self._expiring_days(intent.days)
+            reply = _Reply(
+                messages.plain_action_reply(
+                    messages.understood_expiring_text(intent.days),
+                    [expiring_reply.text],
+                    can_undo=False,
+                ),
+                expiring_reply.outcome,
+            )
         else:
             reply = _Reply(messages.nl_unclear_text(), "unclear")
         logger.info(
@@ -346,6 +380,67 @@ class Commands:
             ),
             "consumed",
         )
+
+    async def _stock(self, args: str) -> _Reply:
+        query = args.strip()
+        async with self.session_factory() as db:
+            if query:
+                product: Any
+                try:
+                    product = await product_for_request(db, name=query, product_id=None)
+                except ProductNotFound:
+                    return _Reply(messages.stock_not_found_text(query), "not_found")
+                except AmbiguousProduct as exc:
+                    return _ambiguous(query, exc)
+                rows = [
+                    row
+                    for row in await stock_service.stock_summary(db)
+                    if row.product_id == product.id
+                ]
+                if not rows:
+                    return _Reply(
+                        messages.stock_product_empty_text(str(product.canonical_name)),
+                        "empty",
+                    )
+                return _Reply(
+                    messages.stock_product_text(str(product.canonical_name), rows),
+                    "found",
+                )
+
+            rows = await stock_service.stock_summary(db)
+            if not rows:
+                return _Reply(messages.stock_empty_text(), "empty")
+            return _Reply(
+                messages.stock_summary_text(rows, limit=STOCK_LIST_LIMIT),
+                "listed",
+            )
+
+    async def _expiring(self, args: str) -> _Reply:
+        raw = args.strip()
+        if not raw:
+            return await self._expiring_days(None)
+        try:
+            days = int(raw)
+        except ValueError:
+            return _Reply(messages.expiring_usage_text(), "usage")
+        if not MIN_EXPIRING_DAYS <= days <= MAX_EXPIRING_DAYS:
+            return _Reply(messages.expiring_usage_text(), "usage")
+        return await self._expiring_days(days)
+
+    async def _expiring_days(self, days: int | None) -> _Reply:
+        window = stock_service.EXPIRING_WITHIN_DAYS if days is None else days
+        if not MIN_EXPIRING_DAYS <= window <= MAX_EXPIRING_DAYS:
+            return _Reply(messages.expiring_usage_text(), "usage")
+        async with self.session_factory() as db:
+            result = await ha_service.expiring(
+                db, days=window, limit=EXPIRING_LIST_LIMIT
+            )
+            if not result.items:
+                return _Reply(messages.expiring_empty_text(window), "empty")
+            return _Reply(
+                messages.expiring_list_text(result.items, days=window),
+                "listed",
+            )
 
     async def _plain_add(
         self, chat_id: int, items: Sequence[ShoppingAddIntent]

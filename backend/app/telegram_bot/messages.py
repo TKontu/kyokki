@@ -1,7 +1,7 @@
 """Reply texts. Plain text only (no parse mode), so product names need no escaping."""
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -24,6 +24,14 @@ _UNIT_LABELS = {
     "pcs": "kpl",
     "tsp": "tl",
     "tbsp": "rkl",
+}
+
+_LOCATION_LABELS = {
+    "main_fridge": "jääkaappi",
+    "fridge": "jääkaappi",
+    "freezer": "pakastin",
+    "pantry": "kuivakaappi",
+    "counter": "työtaso",
 }
 
 _WEEKDAYS = (
@@ -58,6 +66,23 @@ def unit_text(unit: str) -> str:
     return _UNIT_LABELS.get(unit, unit)
 
 
+def location_text(location: str) -> str:
+    """Display storage locations in Finnish."""
+    return _LOCATION_LABELS.get(location, location)
+
+
+def _expiry_text(expiry_date: date, *, today: date | None = None) -> str:
+    ref = today or date.today()
+    date_str = f"{expiry_date.day}.{expiry_date.month}.{expiry_date.year}"
+    if expiry_date < ref:
+        return f"vanhentunut {date_str}"
+    if expiry_date == ref:
+        return f"tänään ({date_str})"
+    if expiry_date == ref + timedelta(days=1):
+        return f"huomenna ({date_str})"
+    return date_str
+
+
 def help_text() -> str:
     return (
         "Jaa kuitit tänne, niin Kyokki lukee ne.\n"
@@ -71,11 +96,14 @@ def help_text() -> str:
         "/lisaa <nimi> [määrä] [yksikkö] - lisää listalle, esim. /lisaa maito 2 l\n"
         "/ostettu <numero tai nimi> - merkitse rivi ostetuksi, esim. /ostettu 2\n"
         "/kaytetty <nimi> [määrä] [yksikkö] - kirjaa käytetyksi, esim. /kaytetty maito 2 dl\n"
+        "/varasto [nimi] - tarkista varasto, esim. /varasto maito\n"
+        "/vanhenevat [päivät] - pian vanhenevat tuotteet, esim. /vanhenevat 7\n"
         "/peru - peruuta edellinen viestillä tehty ostoslistamuutos\n"
         "/ohje - tämä ohje\n"
         "\n"
-        "Voit myös kirjoittaa ostoslistasta suomeksi, esim. "
-        '"lisää maitoa ja leipää", "mitä kauppalistalla on?" tai "ostin maidon".'
+        "Voit myös kirjoittaa suomeksi, esim. "
+        '"lisää maitoa ja leipää", "mitä kauppalistalla on?", '
+        '"ostin maidon", "onko meillä maitoa?" tai "mikä vanhenee?".'
     )
 
 
@@ -402,11 +430,120 @@ def nothing_to_undo_text() -> str:
     return "Ei peruttavaa muutosta."
 
 
+# Stock & expiring replies (MS3)
+
+
+def stock_empty_text() -> str:
+    return "Varasto on tyhjä."
+
+
+def stock_not_found_text(name: str) -> str:
+    return f"Tuotetta nimeltä {_short(name)!r} ei löytynyt."
+
+
+def stock_product_empty_text(name: str) -> str:
+    return f"Tuotetta {_short(name)} ei ole tällä hetkellä varastossa."
+
+
+def _format_stock_row_detail(row: Any, *, today: date | None = None) -> str:
+    unit = unit_text(str(row.unit))
+    total = f"{amount_text(row.total)} {unit}"
+    locations: dict[str, Decimal] = getattr(row, "locations", {}) or {}
+    if len(locations) == 1:
+        only_loc = next(iter(locations))
+        loc_part = location_text(only_loc)
+    elif locations:
+        loc_part = ", ".join(
+            f"{location_text(loc)} {amount_text(qty)} {unit}"
+            for loc, qty in locations.items()
+        )
+    else:
+        loc_part = ""
+    expiry = _expiry_text(row.earliest_expiry, today=today)
+    if loc_part:
+        return f"{total} ({loc_part}), vanhin {expiry}"
+    return f"{total}, vanhin {expiry}"
+
+
+def stock_product_text(
+    name: str,
+    rows: Sequence[Any],
+    *,
+    today: date | None = None,
+) -> str:
+    if not rows:
+        return stock_product_empty_text(name)
+    if len(rows) == 1:
+        detail = _format_stock_row_detail(rows[0], today=today)
+        return f"{_short(name)}: {detail}."[:TELEGRAM_TEXT_LIMIT]
+    lines = [f"{_short(name)}:"]
+    for row in rows:
+        lines.append(f"- {_format_stock_row_detail(row, today=today)}")
+    return "\n".join(lines)[:TELEGRAM_TEXT_LIMIT]
+
+
+def stock_summary_text(
+    rows: Sequence[Any],
+    *,
+    limit: int = 20,
+    today: date | None = None,
+) -> str:
+    if not rows:
+        return stock_empty_text()
+    shown = rows[:limit]
+    rest = len(rows) - len(shown)
+    lines = [
+        f"- {_short(str(row.product_name))} — "
+        f"{amount_text(row.total)} {unit_text(str(row.unit))} "
+        f"({_expiry_text(row.earliest_expiry, today=today)})"
+        for row in shown
+    ]
+    if rest > 0:
+        lines.append(f"… (+{rest} muuta)")
+    return "\n".join(lines)[:TELEGRAM_TEXT_LIMIT]
+
+
+def expiring_usage_text() -> str:
+    return "Anna päivien määrä väliltä 1–30, esim. /vanhenevat tai /vanhenevat 7."
+
+
+def expiring_empty_text(days: int) -> str:
+    return f"Ei vanhenevia tuotteita {days} päivän sisällä."
+
+
+def expiring_list_text(
+    items: Sequence[Any],
+    *,
+    days: int,
+    today: date | None = None,
+) -> str:
+    if not items:
+        return expiring_empty_text(days)
+    lines = [f"Vanhenevat ({days} pv):"]
+    for item in items:
+        expiry = _expiry_text(item.expiry_date, today=today)
+        lines.append(f"- {_short(str(item.name))} — {expiry}")
+    return "\n".join(lines)[:TELEGRAM_TEXT_LIMIT]
+
+
+def understood_stock_text(query: str | None) -> str:
+    if query:
+        return f"Ymmärsin: tarkista varasto ({_short(query)})."[:TELEGRAM_TEXT_LIMIT]
+    return "Ymmärsin: näytä varasto."
+
+
+def understood_expiring_text(days: int | None) -> str:
+    if days is not None:
+        return f"Ymmärsin: näytä vanhenevat tuotteet ({days} pv)."
+    return "Ymmärsin: näytä pian vanhenevat tuotteet."
+
+
 def nl_unclear_text() -> str:
     return (
         "En ollut varma, mitä tarkoitit, joten mitään ei muutettu.\n"
         'Kokeile esimerkiksi "lisää maitoa ja leipää", '
-        '"mitä kauppalistalla on?" tai "ostin maidon", '
+        '"mitä kauppalistalla on?", "ostin maidon", '
+        '"onko meillä maitoa?" tai "mikä vanhenee?", '
         "tai katso komennot komennolla /ohje."
     )
 
@@ -414,5 +551,6 @@ def nl_unclear_text() -> str:
 def nl_unavailable_text() -> str:
     return (
         "Tavallisten viestien ymmärtäminen ei ole juuri nyt käytettävissä. "
-        "Komennot (/lista, /lisaa, /ostettu, /ohje) toimivat normaalisti."
+        "Komennot (/lista, /lisaa, /ostettu, /varasto, /vanhenevat, /ohje) "
+        "toimivat normaalisti."
     )

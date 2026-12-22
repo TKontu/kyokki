@@ -1,6 +1,6 @@
 """Reply texts for the Telegram bot."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -406,5 +406,144 @@ class TestPlainMessageTexts:
         assert messages.nothing_to_undo_text() == "Ei peruttavaa muutosta."
         assert "mitään ei muutettu" in messages.nl_unclear_text().lower()
         assert "/ohje" in messages.nl_unclear_text()
+        assert "onko meillä maitoa?" in messages.nl_unclear_text()
+        assert "mikä vanhenee?" in messages.nl_unclear_text()
         assert "/lista" in messages.nl_unavailable_text()
         assert "/lisaa" in messages.nl_unavailable_text()
+        assert "/varasto" in messages.nl_unavailable_text()
+        assert "/vanhenevat" in messages.nl_unavailable_text()
+
+
+class TestStockAndExpiringTexts:
+    @pytest.mark.parametrize(
+        ("location", "expected"),
+        [
+            ("main_fridge", "jääkaappi"),
+            ("fridge", "jääkaappi"),
+            ("freezer", "pakastin"),
+            ("pantry", "kuivakaappi"),
+            ("counter", "työtaso"),
+            ("cellar", "cellar"),
+        ],
+    )
+    def test_location_text(self, location, expected):
+        assert messages.location_text(location) == expected
+
+    def test_stock_product_text_single_and_multiple_locations(self):
+        today = date(2026, 12, 22)
+        single = SimpleNamespace(
+            product_name="Maito",
+            total=Decimal("10"),
+            unit="dl",
+            locations={"main_fridge": Decimal("10")},
+            earliest_expiry=today + timedelta(days=3),
+        )
+        assert (
+            messages.stock_product_text("Maito", [single], today=today)
+            == "Maito: 10 dl (jääkaappi), vanhin 25.12.2026."
+        )
+
+        multi = SimpleNamespace(
+            product_name="Leipä",
+            total=Decimal("3"),
+            unit="pcs",
+            locations={"freezer": Decimal("2"), "pantry": Decimal("1")},
+            earliest_expiry=today,
+        )
+        text = messages.stock_product_text("Leipä", [multi], today=today)
+        assert "Leipä: 3 kpl (pakastin 2 kpl, kuivakaappi 1 kpl)" in text
+        assert "tänään (22.12.2026)" in text
+
+        expired_row = SimpleNamespace(
+            product_name="Kerma",
+            total=Decimal("2"),
+            unit="dl",
+            locations={"fridge": Decimal("2")},
+            earliest_expiry=today - timedelta(days=1),
+        )
+        assert "vanhentunut 21.12.2026" in messages.stock_product_text(
+            "Kerma", [expired_row], today=today
+        )
+        assert messages.stock_product_text(
+            "Maito", [], today=today
+        ) == messages.stock_product_empty_text("Maito")
+
+    def test_stock_summary_truncation_and_limit(self):
+        today = date(2026, 12, 22)
+        assert messages.stock_summary_text([], today=today) == "Varasto on tyhjä."
+
+        rows = [
+            SimpleNamespace(
+                product_name=f"Tuote {i}",
+                total=Decimal("2"),
+                unit="pcs",
+                earliest_expiry=today + timedelta(days=i),
+            )
+            for i in range(23)
+        ]
+        summary = messages.stock_summary_text(rows, limit=20, today=today)
+        lines = summary.splitlines()
+        assert len(lines) == 21
+        assert "tänään (22.12.2026)" in lines[0]
+        assert "huomenna (23.12.2026)" in lines[1]
+        assert "24.12.2026" in lines[2]
+        assert lines[-1] == "… (+3 muuta)"
+        assert len(summary) <= messages.TELEGRAM_TEXT_LIMIT
+
+        huge_rows = [
+            SimpleNamespace(
+                product_name="X" * 300,
+                total=Decimal("1"),
+                unit="pcs",
+                earliest_expiry=today,
+            )
+            for _ in range(200)
+        ]
+        assert (
+            len(messages.stock_summary_text(huge_rows, limit=200, today=today))
+            <= messages.TELEGRAM_TEXT_LIMIT
+        )
+
+    def test_expiring_list_text_and_limit(self):
+        today = date(2026, 12, 22)
+        assert (
+            messages.expiring_list_text([], days=3, today=today)
+            == "Ei vanhenevia tuotteita 3 päivän sisällä."
+        )
+        items = [
+            SimpleNamespace(name="Jogurtti", expiry_date=today - timedelta(days=2)),
+            SimpleNamespace(name="Maito", expiry_date=today),
+            SimpleNamespace(name="Kala", expiry_date=today + timedelta(days=1)),
+            SimpleNamespace(name="Juusto", expiry_date=today + timedelta(days=3)),
+        ]
+        text = messages.expiring_list_text(items, days=3, today=today)
+        assert text.splitlines() == [
+            "Vanhenevat (3 pv):",
+            "- Jogurtti — vanhentunut 20.12.2026",
+            "- Maito — tänään (22.12.2026)",
+            "- Kala — huomenna (23.12.2026)",
+            "- Juusto — 25.12.2026",
+        ]
+
+        huge_items = [
+            SimpleNamespace(name="Y" * 300, expiry_date=today) for _ in range(200)
+        ]
+        assert (
+            len(messages.expiring_list_text(huge_items, days=7, today=today))
+            <= messages.TELEGRAM_TEXT_LIMIT
+        )
+
+    def test_understood_stock_and_expiring_texts(self):
+        assert (
+            messages.understood_stock_text("maito")
+            == "Ymmärsin: tarkista varasto (maito)."
+        )
+        assert messages.understood_stock_text(None) == "Ymmärsin: näytä varasto."
+        assert (
+            messages.understood_expiring_text(7)
+            == "Ymmärsin: näytä vanhenevat tuotteet (7 pv)."
+        )
+        assert (
+            messages.understood_expiring_text(None)
+            == "Ymmärsin: näytä pian vanhenevat tuotteet."
+        )

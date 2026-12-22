@@ -887,3 +887,153 @@ class TestPlainFinnishShopping:
         assert _replies(telegram) == [messages.nl_unavailable_text()]
         broadcast[0].assert_not_awaited()
         broadcast[1].assert_not_awaited()
+
+
+class TestStockAndExpiringCommands:
+    async def _item_at(
+        self,
+        db: AsyncSession,
+        product: ProductMaster,
+        quantity: str,
+        *,
+        unit: str = "dl",
+        location: str = "main_fridge",
+        days_from_today: int = 5,
+    ) -> InventoryItem:
+        item = InventoryItem(
+            id=uuid4(),
+            product_master_id=product.id,
+            initial_quantity=Decimal(quantity),
+            current_quantity=Decimal(quantity),
+            unit=unit,
+            status="sealed",
+            expiry_date=date.today() + timedelta(days=days_from_today),
+            location=location,
+        )
+        db.add(item)
+        await db.commit()
+        return item
+
+    @pytest.mark.parametrize("cmd", ["/varasto", "/stock", "/onko"])
+    async def test_stock_product_across_locations_and_aliases(
+        self, handler, telegram, db, broadcast, cmd
+    ):
+        milk = await _product(db, "Maito", unit="dl")
+        await self._item_at(
+            db, milk, "10", unit="dl", location="main_fridge", days_from_today=2
+        )
+        await self._item_at(
+            db, milk, "5", unit="dl", location="freezer", days_from_today=10
+        )
+
+        await _say(handler, f"{cmd} maito")
+
+        (reply,) = _replies(telegram)
+        assert "Maito: 15 dl" in reply
+        assert "jääkaappi 10 dl" in reply
+        assert "pakastin 5 dl" in reply
+        earliest = date.today() + timedelta(days=2)
+        assert f"{earliest.day}.{earliest.month}.{earliest.year}" in reply
+        broadcast[0].assert_not_awaited()
+        broadcast[1].assert_not_awaited()
+
+    async def test_stock_product_empty_and_not_found(
+        self, handler, telegram, db, broadcast
+    ):
+        await _product(db, "Maito", unit="dl")
+
+        # Product exists in catalog, but 0 active stock
+        await _say(handler, "/varasto maito")
+        # Not found (no trigram match against "Maito")
+        await _say(handler, "/varasto kurkku")
+
+        replies = _replies(telegram)
+        assert replies[0] == messages.stock_product_empty_text("Maito")
+        assert replies[1] == messages.stock_not_found_text("kurkku")
+        assert await _count(db, ProductMaster) == 1
+        broadcast[0].assert_not_awaited()
+        broadcast[1].assert_not_awaited()
+
+    async def test_stock_product_ambiguous_lists_candidates_without_mutating(
+        self, handler, telegram, db, broadcast
+    ):
+        await _product(db, "Kauramaito", unit="dl")
+        await _product(db, "Soijamaito", unit="dl")
+
+        await _say(handler, "/varasto maito")
+
+        (reply,) = _replies(telegram)
+        assert reply.startswith("Mikä näistä")
+        assert "Kauramaito" in reply
+        assert "Soijamaito" in reply
+        assert await _count(db, ProductMaster) == 2
+        broadcast[0].assert_not_awaited()
+
+    async def test_stock_summary_empty_and_populated_with_truncation(
+        self, handler, telegram, db, broadcast
+    ):
+        await _say(handler, "/varasto")
+        assert _replies(telegram)[0] == "Varasto on tyhjä."
+
+        for i in range(22):
+            prod = await _product(db, f"Tuote {i:02d}", unit="pcs")
+            await self._item_at(
+                db, prod, "2", unit="pcs", location="pantry", days_from_today=i + 1
+            )
+
+        await _say(handler, "/varasto")
+        summary = _replies(telegram)[1]
+        lines = summary.splitlines()
+        assert len(lines) == 21
+        assert "Tuote 00 — 2 kpl" in lines[0]
+        assert lines[-1] == "… (+2 muuta)"
+        assert len(summary) <= messages.TELEGRAM_TEXT_LIMIT
+        broadcast[0].assert_not_awaited()
+
+    @pytest.mark.parametrize("cmd", ["/vanhenevat", "/vanhenee", "/expiring"])
+    async def test_expiring_default_and_aliases(
+        self, handler, telegram, db, broadcast, cmd
+    ):
+        old = await _product(db, "Jogurtti", unit="dl")
+        today_prod = await _product(db, "Maito", unit="dl")
+        soon = await _product(db, "Kala", unit="g")
+        later = await _product(db, "Pasta", unit="g")
+
+        await self._item_at(db, old, "2", unit="dl", days_from_today=-1)
+        await self._item_at(db, today_prod, "10", unit="dl", days_from_today=0)
+        await self._item_at(db, soon, "300", unit="g", days_from_today=3)
+        await self._item_at(db, later, "500", unit="g", days_from_today=10)
+
+        await _say(handler, cmd)
+
+        (reply,) = _replies(telegram)
+        assert reply.startswith("Vanhenevat (3 pv):")
+        assert "Jogurtti — vanhentunut" in reply
+        assert "Maito — tänään" in reply
+        assert "Kala —" in reply
+        assert "Pasta" not in reply
+        broadcast[0].assert_not_awaited()
+
+    async def test_expiring_custom_days_empty_and_invalid(
+        self, handler, telegram, db, broadcast
+    ):
+        pasta = await _product(db, "Pasta", unit="g")
+        await self._item_at(db, pasta, "500", unit="g", days_from_today=6)
+
+        await _say(handler, "/vanhenevat")
+        await _say(handler, "/vanhenevat 7")
+        for bad in (
+            "/vanhenevat 0",
+            "/vanhenevat -2",
+            "/vanhenevat 31",
+            "/vanhenevat viikko",
+        ):
+            await _say(handler, bad)
+
+        replies = _replies(telegram)
+        assert replies[0] == messages.expiring_empty_text(3)
+        assert replies[1].startswith("Vanhenevat (7 pv):")
+        assert "Pasta" in replies[1]
+        for idx in range(2, 6):
+            assert replies[idx] == messages.expiring_usage_text()
+        broadcast[0].assert_not_awaited()

@@ -35,16 +35,31 @@ class TestSchemaAndPayload:
     def test_response_schema_is_strict_and_bounded(self):
         schema = build_response_schema()
         assert schema["additionalProperties"] is False
-        assert set(schema["required"]) == {"action", "items", "targets", "reason"}
+        assert set(schema["required"]) == {
+            "action",
+            "items",
+            "targets",
+            "query",
+            "days",
+            "reason",
+        }
         assert schema["properties"]["action"]["enum"] == [
             "list",
             "add",
             "bought",
             "undo",
+            "stock",
+            "expiring",
             "unclear",
         ]
         assert schema["properties"]["items"]["maxItems"] == MAX_NL_ITEMS
         assert schema["properties"]["targets"]["maxItems"] == MAX_NL_ITEMS
+        assert schema["properties"]["query"] == {"type": ["string", "null"]}
+        assert schema["properties"]["days"] == {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 30,
+        }
 
     def test_payload_uses_configured_model_and_json_schema(self):
         payload = build_payload("lisää maitoa ja leipää")
@@ -104,6 +119,58 @@ class TestParseIntent:
         raw = json.dumps({"action": "undo", "items": [], "targets": [], "reason": None})
         assert parse_intent(raw) == ShoppingIntent(action="undo")
 
+    def test_valid_stock_intent_with_and_without_query(self):
+        with_query = json.dumps(
+            {
+                "action": "stock",
+                "items": [{"name": "ignored", "amount": None, "unit": None}],
+                "targets": ["ignored"],
+                "query": "  maito  ",
+                "days": 5,
+                "reason": None,
+            }
+        )
+        assert parse_intent(with_query) == ShoppingIntent(action="stock", query="maito")
+
+        without_query = json.dumps(
+            {
+                "action": "stock",
+                "items": [],
+                "targets": [],
+                "query": "   ",
+                "days": None,
+                "reason": None,
+            }
+        )
+        assert parse_intent(without_query) == ShoppingIntent(action="stock", query=None)
+
+    def test_valid_expiring_intent_with_and_without_days(self):
+        with_days = json.dumps(
+            {
+                "action": "expiring",
+                "items": [],
+                "targets": ["ignored"],
+                "query": "ignored",
+                "days": 7,
+                "reason": None,
+            }
+        )
+        assert parse_intent(with_days) == ShoppingIntent(action="expiring", days=7)
+
+        without_days = json.dumps(
+            {
+                "action": "expiring",
+                "items": [],
+                "targets": [],
+                "query": None,
+                "days": None,
+                "reason": None,
+            }
+        )
+        assert parse_intent(without_days) == ShoppingIntent(
+            action="expiring", days=None
+        )
+
     def test_fenced_json_is_accepted(self):
         fenced = '```json\n{"action": "list", "items": [], "targets": [], "reason": null}\n```'
         assert parse_intent(fenced) == ShoppingIntent(action="list")
@@ -162,6 +229,56 @@ class TestParseIntent:
                     "targets": [],
                     "reason": None,
                     "unexpected": True,
+                }
+            ),
+            json.dumps(
+                {
+                    "action": "expiring",
+                    "items": [],
+                    "targets": [],
+                    "query": None,
+                    "days": 0,
+                    "reason": None,
+                }
+            ),
+            json.dumps(
+                {
+                    "action": "expiring",
+                    "items": [],
+                    "targets": [],
+                    "query": None,
+                    "days": 31,
+                    "reason": None,
+                }
+            ),
+            json.dumps(
+                {
+                    "action": "expiring",
+                    "items": [],
+                    "targets": [],
+                    "query": None,
+                    "days": True,
+                    "reason": None,
+                }
+            ),
+            json.dumps(
+                {
+                    "action": "expiring",
+                    "items": [],
+                    "targets": [],
+                    "query": None,
+                    "days": "7",
+                    "reason": None,
+                }
+            ),
+            json.dumps(
+                {
+                    "action": "stock",
+                    "items": [],
+                    "targets": [],
+                    "query": 123,
+                    "days": None,
+                    "reason": None,
                 }
             ),
         ],
@@ -240,6 +357,30 @@ class TestClassifyShoppingMessage:
             pytest.raises(NLClassifierUnavailable),
         ):
             await classify_shopping_message("mitä kauppalistalla on?")
+
+    async def test_stock_classification_does_not_log_query_or_user_text(self, caplog):
+        secret_text = "onko meillä salainen_juusto_99?"
+        model_reply = json.dumps(
+            {
+                "action": "stock",
+                "items": [],
+                "targets": [],
+                "query": "salainen_juusto_99",
+                "days": None,
+                "reason": None,
+            }
+        )
+        post_mock = AsyncMock(return_value=_ok_response(model_reply))
+
+        with (
+            caplog.at_level(logging.INFO, logger="app.telegram_bot.nl_router"),
+            patch("app.telegram_bot.nl_router.post_chat", post_mock),
+        ):
+            intent = await classify_shopping_message(secret_text)
+
+        assert intent == ShoppingIntent(action="stock", query="salainen_juusto_99")
+        assert secret_text not in caplog.text
+        assert "salainen_juusto_99" not in caplog.text
 
     async def test_missing_content_returns_unclear(self):
         empty_resp = httpx.Response(
