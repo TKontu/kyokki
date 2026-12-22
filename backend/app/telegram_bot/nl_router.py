@@ -1,9 +1,9 @@
-"""Natural-language shopping intent classifier for plain Finnish Telegram messages (MS2).
+"""Natural-language intent classifier for plain Finnish Telegram messages (MS2, MS3).
 
 Uses the local LLM gateway via ``services.llm_http.post_chat`` with a strict JSON schema
-to map a plain-text message onto one of the existing shopping actions (``list``, ``add``,
-``bought``, ``undo``) or ``unclear``. Never mutates state and never logs the user's raw
-message text at INFO.
+to map a plain-text message onto one of the existing actions (``list``, ``add``,
+``bought``, ``undo``, ``stock``, ``expiring``) or ``unclear``. Never mutates state and
+never logs the user's raw message text at INFO.
 """
 
 from __future__ import annotations
@@ -35,6 +35,10 @@ logger = get_logger(__name__)
 #: Hard ceiling on items or targets extracted from a single plain-text message.
 MAX_NL_ITEMS = 20
 
+#: Inclusive bounds for the optional expiring-window ``days`` parameter.
+MIN_EXPIRING_DAYS = 1
+MAX_EXPIRING_DAYS = 30
+
 #: Bounded per-call timeout (seconds) for one NL classification request.
 NL_TIMEOUT_SECONDS = 45.0
 
@@ -47,7 +51,7 @@ _UNIT_ALIASES: dict[str, str] = {
     "kpl": "pcs",
 }
 
-SYSTEM_PROMPT = """Olet suomenkielisen keittiön ostoslistabotin luokittelija.
+SYSTEM_PROMPT = """Olet suomenkielisen keittiöbotin luokittelija.
 Päättele käyttäjän viestistä YKSI seuraavista toiminnoista ja vastaa VAIN JSON-oliolla:
 
 - "list": käyttäjä kysyy mitä kauppalistalla / ostoslistalla on (esim. "mitä kauppalistalla on?", "näytä ostoslista").
@@ -57,7 +61,11 @@ Päättele käyttäjän viestistä YKSI seuraavista toiminnoista ja vastaa VAIN 
 - "bought": käyttäjä kertoo ostaneensa yhden tai useamman tuotteen listalta (esim. "ostin maidon", "ostin maidon ja leivän", "ostin numeron 2").
   - Normalisoi nimet suomen perusmuotoon (esim. "maidon" -> "maito", "leivän" -> "leipä") tai säilytä rivinumero merkkijonona (esim. "2").
 - "undo": käyttäjä haluaa perua edellisen ostoslistamuutoksen (esim. "peru", "peruuta edellinen", "eiku peru").
-- "unclear": viesti on epäselvä, ei koske ostoslistaa, kysyy varastotilannetta tai ei sovi turvallisesti yllä oleviin toimintoihin.
+- "stock": käyttäjä kysyy mitä keittiön varastossa on tai onko jotain tiettyä tuotetta kotona (esim. "onko meillä maitoa?" -> query="maito", "paljonko kananmunia on?" -> query="kananmuna", "mitä meillä on varastossa?" -> query=null, "näytä varasto" -> query=null).
+  - Normalisoi "query" suomen perusmuotoon (nominatiivi), tai aseta null yleiselle varastokyselylle.
+- "expiring": käyttäjä kysyy mitkä tuotteet vanhenevat pian tai ovat vanhentuneet (esim. "mikä vanhenee?" -> days=null, "mikä vanhenee viikon sisällä?" -> days=7, "vanheneeko tänään mitään?" -> days=1).
+  - Anna "days" kokonaislukuna väliltä 1–30 vain jos käyttäjä mainitsi aikavälin; muuten null.
+- "unclear": viesti on epäselvä tai ei sovi turvallisesti yllä oleviin toimintoihin.
 
 Älä keksi tuotteita, joita käyttäjä ei maininnut. Kun olet epävarma, valitse "unclear".
 """
@@ -117,13 +125,15 @@ class ShoppingAddIntent(BaseModel):
 
 
 class ShoppingIntent(BaseModel):
-    """Validated shopping intent returned by the NL classifier."""
+    """Validated shopping/stock intent returned by the NL classifier."""
 
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["list", "add", "bought", "undo", "unclear"]
+    action: Literal["list", "add", "bought", "undo", "stock", "expiring", "unclear"]
     items: list[ShoppingAddIntent] = Field(default_factory=list)
     targets: list[str] = Field(default_factory=list)
+    query: str | None = None
+    days: int | None = None
     reason: str | None = None
 
     @field_validator("targets", mode="before")
@@ -142,6 +152,29 @@ class ShoppingIntent(BaseModel):
                 cleaned.append(item)
         return cleaned
 
+    @field_validator("query", mode="before")
+    @classmethod
+    def _clean_query(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("query must be a string")
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+    @field_validator("days", mode="before")
+    @classmethod
+    def _check_days(cls, value: Any) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("days must be an integer")
+        if not MIN_EXPIRING_DAYS <= value <= MAX_EXPIRING_DAYS:
+            raise ValueError(
+                f"days must be between {MIN_EXPIRING_DAYS} and {MAX_EXPIRING_DAYS}"
+            )
+        return value
+
     @model_validator(mode="after")
     def _validate_action_payload(self) -> ShoppingIntent:
         if self.action == "add":
@@ -150,15 +183,29 @@ class ShoppingIntent(BaseModel):
                     f"add action requires between 1 and {MAX_NL_ITEMS} items"
                 )
             self.targets = []
+            self.query = None
+            self.days = None
         elif self.action == "bought":
             if not self.targets or len(self.targets) > MAX_NL_ITEMS:
                 raise ValueError(
                     f"bought action requires between 1 and {MAX_NL_ITEMS} targets"
                 )
             self.items = []
+            self.query = None
+            self.days = None
+        elif self.action == "stock":
+            self.items = []
+            self.targets = []
+            self.days = None
+        elif self.action == "expiring":
+            self.items = []
+            self.targets = []
+            self.query = None
         else:
             self.items = []
             self.targets = []
+            self.query = None
+            self.days = None
         return self
 
 
@@ -170,11 +217,19 @@ def build_response_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "additionalProperties": False,
-        "required": ["action", "items", "targets", "reason"],
+        "required": ["action", "items", "targets", "query", "days", "reason"],
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["list", "add", "bought", "undo", "unclear"],
+                "enum": [
+                    "list",
+                    "add",
+                    "bought",
+                    "undo",
+                    "stock",
+                    "expiring",
+                    "unclear",
+                ],
             },
             "items": {
                 "type": "array",
@@ -194,6 +249,12 @@ def build_response_schema() -> dict[str, Any]:
                 "type": "array",
                 "maxItems": MAX_NL_ITEMS,
                 "items": {"type": "string"},
+            },
+            "query": {"type": ["string", "null"]},
+            "days": {
+                "type": ["integer", "null"],
+                "minimum": MIN_EXPIRING_DAYS,
+                "maximum": MAX_EXPIRING_DAYS,
             },
             "reason": {"type": ["string", "null"]},
         },
@@ -297,6 +358,8 @@ async def classify_shopping_message(
             "action": intent.action,
             "item_count": len(intent.items),
             "target_count": len(intent.targets),
+            "has_query": intent.query is not None,
+            "days": intent.days,
         },
     )
     return intent
