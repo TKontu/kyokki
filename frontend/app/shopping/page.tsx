@@ -10,7 +10,14 @@ import React, { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
 import { SkeletonCard } from '@/components/ui/Skeleton'
-import { boughtItems, GenerateSheet, groupOpenItems, QuickAddRow, ShoppingItemRow } from '@/components/shopping'
+import {
+  AddBoughtToStockSheet,
+  boughtItems,
+  GenerateSheet,
+  groupOpenItems,
+  QuickAddRow,
+  ShoppingItemRow,
+} from '@/components/shopping'
 import {
   shoppingKeys,
   useClearPurchasedShoppingItems,
@@ -38,6 +45,8 @@ export default function Shopping() {
   const errorText = useErrorText()
   const [boughtOpen, setBoughtOpen] = useState(false)
   const [generateOpen, setGenerateOpen] = useState(false)
+  const [offerItem, setOfferItem] = useState<ShoppingListItem | null>(null)
+  const [addToStockItem, setAddToStockItem] = useState<ShoppingListItem | null>(null)
 
   const openGroups = groupOpenItems(items ?? [])
   const bought = boughtItems(items ?? [])
@@ -56,12 +65,15 @@ export default function Shopping() {
       {
         onSuccess: () => {
           if (purchased) {
+            setOfferItem({ ...item, is_purchased: true })
             toast.success(t('shopping.boughtToast', { name: shownName(item) }), {
               action: {
                 label: t('shopping.undo'),
                 onClick: () => purchaseItem(item, false, newIdempotencyKey()),
               },
             })
+          } else {
+            setOfferItem((current) => (current?.id === item.id ? null : current))
           }
         },
         onError: (error) => {
@@ -94,6 +106,8 @@ export default function Shopping() {
     removeItem.mutate(
       { id: item.id, idempotencyKey },
       {
+        onSuccess: () =>
+          setOfferItem((current) => (current?.id === item.id ? null : current)),
         onError: (error) =>
           toast.error(errorText(error, t('shopping.removeError', { name: shownName(item) }))),
       }
@@ -108,8 +122,10 @@ export default function Shopping() {
 
   const clear = () => {
     clearBought.mutate(undefined, {
-      onSuccess: (result) =>
-        toast.success(t('shopping.clearedToast', { count: result.deleted_count })),
+      onSuccess: (result) => {
+        setOfferItem(null)
+        toast.success(t('shopping.clearedToast', { count: result.deleted_count }))
+      },
       onError: (error) => toast.error(errorText(error, t('shopping.clearError'))),
     })
   }
@@ -129,6 +145,35 @@ export default function Shopping() {
         <div className="mb-4">
           <QuickAddRow onAdd={addItem} pending={createItem.isPending} />
         </div>
+
+        {offerItem && (
+          <div
+            role="status"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-ui border border-ui-border bg-ui-bg-secondary px-4 py-3 dark:border-ui-dark-border dark:bg-ui-dark-bg-secondary"
+          >
+            <p className="text-sm font-medium text-ui-text dark:text-ui-dark-text">
+              {t('shopping.offer.prompt', { name: shownName(offerItem) })}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                className="min-h-touch"
+                onClick={() => setAddToStockItem(offerItem)}
+              >
+                {t('shopping.offer.addToStock')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-h-touch"
+                onClick={() => setOfferItem(null)}
+              >
+                {t('shopping.offer.dismiss')}
+              </Button>
+            </div>
+          </div>
+        )}
 
         {isLoading && <SkeletonCard />}
 
@@ -184,6 +229,7 @@ export default function Shopping() {
                     item={item}
                     onToggle={() => toggle(item)}
                     onRemove={() => remove(item)}
+                    onAddToStock={() => setAddToStockItem(item)}
                   />
                 ))}
               </ul>
@@ -193,6 +239,13 @@ export default function Shopping() {
       </main>
 
       <GenerateSheet open={generateOpen} onClose={() => setGenerateOpen(false)} />
+      <AddBoughtToStockSheet
+        item={addToStockItem}
+        onClose={() => setAddToStockItem(null)}
+        onAdded={(addedItem) =>
+          setOfferItem((current) => (current?.id === addedItem.id ? null : current))
+        }
+      />
     </div>
   )
 }

@@ -85,6 +85,32 @@ describe('ShoppingItemRow', () => {
     expect(onRemove).toHaveBeenCalledTimes(1)
   })
 
+  it('shows an Add to stock button on bought rows only (SH1)', () => {
+    const onAddToStock = jest.fn()
+    const { rerender } = render(
+      <ShoppingItemRow
+        item={ITEM}
+        onToggle={jest.fn()}
+        onRemove={jest.fn()}
+        onAddToStock={onAddToStock}
+      />
+    )
+    expect(screen.queryByRole('button', { name: 'Add Bananas to stock' })).not.toBeInTheDocument()
+
+    rerender(
+      <ShoppingItemRow
+        item={{ ...ITEM, is_purchased: true }}
+        onToggle={jest.fn()}
+        onRemove={jest.fn()}
+        onAddToStock={onAddToStock}
+      />
+    )
+    const addButton = screen.getByRole('button', { name: 'Add Bananas to stock' })
+    expect(addButton).toHaveTextContent('+ To stock')
+    fireEvent.click(addButton)
+    expect(onAddToStock).toHaveBeenCalledTimes(1)
+  })
+
   describe('display names (Post-MVP frontier item 13, phase 2)', () => {
     afterEach(() => window.localStorage.clear())
 
