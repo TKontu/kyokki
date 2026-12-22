@@ -1015,6 +1015,79 @@ def recipe_candidates_table(candidates: list[dict[str, Any]]) -> str:
     )
 
 
+def ingredient_candidates_table(candidates: list[dict[str, Any]]) -> str:
+    return output.table(
+        ["INGREDIENT_ID", "NAME"],
+        [[c.get("ingredient_id", ""), c.get("name", "")] for c in candidates],
+    )
+
+
+def resolve_recipe_ingredient_id(
+    api: Api,
+    recipe_id: str,
+    ingredient: str,
+    *,
+    recipe: dict[str, Any] | None = None,
+) -> str:
+    """Resolve an ingredient UUID or case-insensitive name within a recipe."""
+    query = ingredient.strip()
+    if not query:
+        raise usage_error("INGREDIENT is empty; give an ingredient name or id")
+    if looks_like_uuid(query):
+        return query
+    doc = recipe if recipe is not None else api.get_recipe(recipe_id).body
+    ingredients = doc.get("ingredients") or []
+    folded = query.casefold()
+    exact = [
+        ing
+        for ing in ingredients
+        if str(ing.get("name", "")).strip().casefold() == folded
+    ]
+    if len(exact) == 1:
+        return str(exact[0]["id"])
+    if len(exact) > 1:
+        candidates = [
+            {"ingredient_id": str(i.get("id", "")), "name": str(i.get("name", ""))}
+            for i in exact
+        ]
+        raise CliError(
+            AMBIGUOUS,
+            {
+                "code": "ambiguous",
+                "message": f"multiple ingredients match {query!r}",
+                "candidates": candidates,
+            },
+        )
+    partial = [
+        ing
+        for ing in ingredients
+        if folded in str(ing.get("name", "")).strip().casefold()
+    ]
+    if len(partial) == 1:
+        return str(partial[0]["id"])
+    if len(partial) > 1:
+        candidates = [
+            {"ingredient_id": str(i.get("id", "")), "name": str(i.get("name", ""))}
+            for i in partial
+        ]
+        raise CliError(
+            AMBIGUOUS,
+            {
+                "code": "ambiguous",
+                "message": f"multiple ingredients match {query!r}",
+                "candidates": candidates,
+            },
+        )
+    raise CliError(
+        NOT_FOUND,
+        {
+            "code": "not_found",
+            "message": f"no ingredient matches {query!r} in recipe "
+            f"{doc.get('name') or recipe_id}",
+        },
+    )
+
+
 def resolve_recipe_id(api: Api, recipe: str) -> str:
     """Resolve a recipe UUID or unique/exact name via ``GET /api/recipes?q=...``."""
     query = recipe.strip()
@@ -1050,10 +1123,10 @@ def resolve_recipe_id(api: Api, recipe: str) -> str:
     )
 
 
-def _resolve_product_id(api: Api, product: str) -> str:
+def _resolve_product_id(api: Api, product: str, *, label: str = "--product") -> str:
     query = product.strip()
     if not query:
-        raise usage_error("--product is empty; give a product name or id")
+        raise usage_error(f"{label} is empty; give a product name or id")
     if looks_like_uuid(query):
         return query
     result = api.request(
@@ -1197,9 +1270,19 @@ def recipe_can_cook(ctx: Context) -> Outcome:
     def human() -> str:
         if not rows:
             return "No recipes found."
+        show_swaps = any(
+            "cookable_with_swaps" in row
+            and (
+                (row.get("cookable_with_swaps") and not row.get("cookable"))
+                or int(row.get("swaps_needed_count") or 0) > 0
+            )
+            for row in rows
+        )
         headers = ["RECIPE", "COOKABLE", "READY", "MISSING", "UNLINKED", "ID"]
+        if show_swaps:
+            headers.insert(2, "WITH SWAPS")
         if a.expiring:
-            headers.insert(5, "EXPIRING")
+            headers.insert(-1, "EXPIRING")
         table_rows = []
         for row in rows:
             missing = int(row.get("missing_count", 0)) + int(
@@ -1213,8 +1296,18 @@ def recipe_can_cook(ctx: Context) -> Outcome:
                 str(row.get("unlinked_count", 0)),
                 row.get("recipe_id", ""),
             ]
+            if show_swaps:
+                if row.get("cookable_with_swaps"):
+                    needed = int(row.get("swaps_needed_count") or 0)
+                    if needed > 0:
+                        swap_label = f"yes ({needed} swap{'s' if needed != 1 else ''})"
+                    else:
+                        swap_label = "yes"
+                else:
+                    swap_label = "no"
+                entry.insert(2, swap_label)
             if a.expiring:
-                entry.insert(5, f"{float(row.get('expiring_score', 0)):.1f}")
+                entry.insert(-1, f"{float(row.get('expiring_score', 0)):.1f}")
             table_rows.append(entry)
         return output.table(headers, table_rows)
 
@@ -1224,11 +1317,27 @@ def recipe_can_cook(ctx: Context) -> Outcome:
 def recipe_cook(ctx: Context) -> Outcome:
     a = ctx.args
     recipe_id = resolve_recipe_id(ctx.api, a.recipe)
+    swaps_map: dict[str, str] = {}
+    if a.swaps:
+        recipe_doc: dict[str, Any] | None = None
+        if any(not looks_like_uuid(ing.strip()) for ing, _ in a.swaps):
+            recipe_doc = ctx.api.get_recipe(recipe_id).body
+        for ing_ref, prod_ref in a.swaps:
+            ing_id = resolve_recipe_ingredient_id(
+                ctx.api, recipe_id, ing_ref, recipe=recipe_doc
+            )
+            if ing_id in swaps_map:
+                raise usage_error(
+                    f"ingredient {ing_ref!r} is named more than once (--swap)"
+                )
+            prod_id = _resolve_product_id(ctx.api, prod_ref, label="--swap PRODUCT")
+            swaps_map[ing_id] = prod_id
     answer = ctx.api.cook_recipe(
         recipe_id,
         servings=a.servings,
         dry_run=a.dry_run,
         allow_partial=a.allow_partial,
+        swaps=swaps_map or None,
         idempotency_key=None if a.dry_run else ctx.idempotency_key,
     )
     result = answer.body
@@ -1246,7 +1355,11 @@ def recipe_cook(ctx: Context) -> Outcome:
                     ["PRODUCT", "AMOUNT", "UNIT", "REMAINING", "STATUS"],
                     [
                         [
-                            d.get("product_name", ""),
+                            (
+                                f"{d.get('product_name', '')} (swap)"
+                                if d.get("swapped")
+                                else d.get("product_name", "")
+                            ),
                             output.number(d.get("amount")),
                             d.get("unit", ""),
                             output.number(d.get("remaining")),
@@ -1265,3 +1378,95 @@ def recipe_cook(ctx: Context) -> Outcome:
         return "\n".join(lines)
 
     return Outcome(result, human, answer.replayed)
+
+
+def _format_swap_stock(candidate: dict[str, Any]) -> str:
+    if candidate.get("available_amount") is not None:
+        unit = candidate.get("unit") or ""
+        return f"{output.number(candidate['available_amount'])} {unit}".strip()
+    return "yes" if candidate.get("in_stock") else "no"
+
+
+def recipe_swaps(ctx: Context) -> Outcome:
+    a = ctx.args
+    recipe_id = resolve_recipe_id(ctx.api, a.recipe)
+    ingredient_id = resolve_recipe_ingredient_id(ctx.api, recipe_id, a.ingredient)
+    result = ctx.api.get_recipe_swaps(recipe_id, ingredient_id, suggest=a.suggest).body
+
+    def human() -> str:
+        ingredient_name = result.get("ingredient_name") or a.ingredient
+        candidates = list(result.get("candidates") or [])
+        if not candidates:
+            return f"No swap candidates for {ingredient_name}."
+        ordered = sorted(candidates, key=lambda c: c.get("source") != "confirmed")
+        has_reason = any(c.get("reason") for c in ordered)
+        headers = [
+            "PRODUCT",
+            "SOURCE",
+            "RATIO",
+            "IN STOCK",
+            "EXPIRES",
+            "PRODUCT_ID",
+            "SWAP_ID",
+        ]
+        if has_reason:
+            headers.append("REASON")
+        rows = []
+        for cand in ordered:
+            row = [
+                cand.get("product_name", ""),
+                cand.get("source", ""),
+                output.number(cand.get("ratio")),
+                _format_swap_stock(cand),
+                str(cand.get("earliest_expiry_date") or ""),
+                cand.get("product_id", ""),
+                cand.get("swap_id") or "",
+            ]
+            if has_reason:
+                row.append(cand.get("reason") or "")
+            rows.append(row)
+        return f"Swaps for {ingredient_name}:\n{output.table(headers, rows)}"
+
+    return Outcome(result, human)
+
+
+def recipe_swap_confirm(ctx: Context) -> Outcome:
+    a = ctx.args
+    recipe_id = resolve_recipe_id(ctx.api, a.recipe)
+    ingredient_id = resolve_recipe_ingredient_id(ctx.api, recipe_id, a.ingredient)
+    product_id = _resolve_product_id(ctx.api, a.product, label="PRODUCT")
+    swap = ctx.api.confirm_recipe_swap(
+        recipe_id,
+        ingredient_id,
+        product_master_id=product_id,
+        ratio=a.ratio,
+    ).body
+
+    def human() -> str:
+        name = swap.get("product_name", product_id)
+        ratio = swap.get("ratio")
+        ratio_text = f" (ratio {output.number(ratio)})" if ratio is not None else ""
+        lines = [f"Confirmed swap: {name}{ratio_text}"]
+        if swap.get("id"):
+            lines.append(f"swap {swap['id']}")
+        return "\n".join(lines)
+
+    return Outcome(swap, human)
+
+
+def recipe_swap_forget(ctx: Context) -> Outcome:
+    a = ctx.args
+    recipe_id = resolve_recipe_id(ctx.api, a.recipe)
+    ingredient_id = resolve_recipe_ingredient_id(ctx.api, recipe_id, a.ingredient)
+    ctx.api.forget_recipe_swap(recipe_id, ingredient_id, a.swap_id)
+    document = {
+        "id": a.swap_id,
+        "recipe_id": recipe_id,
+        "ingredient_id": ingredient_id,
+        "forgotten": True,
+    }
+
+    def human() -> str:
+        return f"Forgot swap {a.swap_id}"
+
+    return Outcome(document, human)

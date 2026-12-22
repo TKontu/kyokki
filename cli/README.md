@@ -43,7 +43,10 @@ character is refused with exit 2 before anything is sent, without repeating it.
 | `kyokki recipe search [QUERY] [--product PRODUCT]` | Search recipes by name or linked product |
 | `kyokki recipe show RECIPE [--servings N]` | Show a recipe's ingredients and steps (by UUID or unique name) |
 | `kyokki recipe can-cook [--expiring] [--servings N]` | Rank recipes by stock availability or soon-expiring stock usage |
-| `kyokki recipe cook RECIPE [--servings N] [--dry-run] [--allow-partial]` | Cook a recipe and deduct its ingredients FEFO |
+| `kyokki recipe cook RECIPE [--servings N] [--swap INGREDIENT=PRODUCT]... [--dry-run] [--allow-partial]` | Cook a recipe and deduct its ingredients FEFO |
+| `kyokki recipe swaps RECIPE INGREDIENT [--suggest]` | List ranked substitution candidates for a recipe ingredient (`--suggest` adds model suggestions) |
+| `kyokki recipe swap-confirm RECIPE INGREDIENT PRODUCT [--ratio RATIO]` | Remember a confirmed swap for a recipe ingredient (never modifies product links) |
+| `kyokki recipe swap-forget RECIPE INGREDIENT SWAP_ID` | Forget a previously confirmed swap |
 
 A NAME that looks like a UUID is sent as a product id (`stock` commands). Units are `dl`,
 `tsp`, `tbsp`, `g` and `pcs`; the server converts `l`, `kg` and the like on write.
@@ -118,7 +121,10 @@ The recipe commands call `/api/recipes`:
 | `recipe search` | `GET /api/recipes?q=&product_id=` (resolving `--product` by name if not a UUID) | 3 (unknown `--product`), 4 (ambiguous `--product`) |
 | `recipe show` | `GET /api/recipes/{ID}?servings=` (resolving `RECIPE` via `GET /api/recipes?q=` if not a UUID) | 3 (no matching recipe), 4 (ambiguous recipe name) |
 | `recipe can-cook` | `GET /api/recipes/cookable?strategy=all\|expiring&servings=` | |
-| `recipe cook` | `POST /api/recipes/{ID}/cook` `{servings?, dry_run, allow_partial}` | 3 (no matching recipe), 4 (ambiguous recipe name), 6 (shortages without `--allow-partial`, or reused key) |
+| `recipe cook` | `POST /api/recipes/{ID}/cook` `{servings?, dry_run, allow_partial, swaps?}` | 3 (unknown recipe/ingredient/product), 4 (ambiguous recipe/ingredient/product), 6 (shortages without `--allow-partial`, or reused key) |
+| `recipe swaps` | `GET /api/recipes/{ID}/ingredients/{IID}/swaps?suggest=false\|true` | 3 (no matching recipe or ingredient), 4 (ambiguous recipe or ingredient name) |
+| `recipe swap-confirm` | `POST /api/recipes/{ID}/ingredients/{IID}/swaps` `{product_id, ratio?}` | 3 (unknown recipe/ingredient/product), 4 (ambiguous recipe/ingredient/product) |
+| `recipe swap-forget` | `DELETE /api/recipes/{ID}/ingredients/{IID}/swaps/{SWAP_ID}` | 3 (no matching recipe, ingredient, or swap), 4 (ambiguous recipe or ingredient name) |
 
 ## Output
 
@@ -135,6 +141,8 @@ Where the CLI adds to or builds the document itself:
   request with the same Idempotency-Key instead of applying the change again.
 - `shopping remove` answers 204 with no body; the JSON is `{"id": ..., "removed":
   true, "replayed": ...}`.
+- `recipe swap-forget` answers 204 with no body; the JSON is `{"id": ..., "recipe_id":
+  ..., "ingredient_id": ..., "forgotten": true}`.
 - `shopping export` is the exception to "JSON whenever stdout is not a terminal": it
   writes the server's text/plain or text/markdown body unchanged, to a terminal, a
   file or a pipe (`shopping export --format markdown > list.md`), and prints

@@ -331,6 +331,7 @@ class Api:
         servings: int | float | None = None,
         dry_run: bool = False,
         allow_partial: bool = False,
+        swaps: dict[str, str] | None = None,
         idempotency_key: str | None = None,
     ) -> Answer:
         body: dict[str, Any] = {
@@ -339,12 +340,60 @@ class Api:
         }
         if servings is not None:
             body["servings"] = servings
+        if swaps:
+            body["swaps"] = [
+                {"recipe_ingredient_id": ingredient_id, "product_id": product_id}
+                for ingredient_id, product_id in swaps.items()
+            ]
         return self.request(
             "POST",
             f"/api/recipes/{recipe_id}/cook",
             body=body,
             idempotency_key=None if dry_run else idempotency_key,
             expect=dict,
+        )
+
+    def get_recipe_swaps(
+        self,
+        recipe_id: str,
+        ingredient_id: str,
+        *,
+        suggest: bool = False,
+    ) -> Answer:
+        return self.request(
+            "GET",
+            f"/api/recipes/{recipe_id}/ingredients/{ingredient_id}/swaps",
+            params={"suggest": "true" if suggest else "false"},
+            expect=dict,
+        )
+
+    def confirm_recipe_swap(
+        self,
+        recipe_id: str,
+        ingredient_id: str,
+        *,
+        product_master_id: str,
+        ratio: int | float | None = None,
+    ) -> Answer:
+        body: dict[str, Any] = {"product_id": product_master_id}
+        if ratio is not None:
+            body["ratio"] = ratio
+        return self.request(
+            "POST",
+            f"/api/recipes/{recipe_id}/ingredients/{ingredient_id}/swaps",
+            body=body,
+            expect=dict,
+        )
+
+    def forget_recipe_swap(
+        self,
+        recipe_id: str,
+        ingredient_id: str,
+        swap_id: str,
+    ) -> Answer:
+        return self.request(
+            "DELETE",
+            f"/api/recipes/{recipe_id}/ingredients/{ingredient_id}/swaps/{swap_id}",
         )
 
     def shopping_generate(

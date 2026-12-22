@@ -114,6 +114,32 @@ the user asks). Once they confirm, cook it for real:
 kyokki recipe cook "Tomato Egg Stir-Fry" --servings 2
 ```
 
+### 8b. "What can I swap for sour cream in the stir-fry?" (only when asked)
+
+Only query swaps when the user explicitly asks. Default `swaps` returns confirmed swaps
+first, then in-stock neighbours and same-category products (add `--suggest` only if the
+user explicitly asks for model suggestions):
+
+```
+kyokki recipe swaps "Tomato Egg Stir-Fry" "sour cream"
+```
+
+Dry-run the cook with the chosen swap first, then cook for real once they confirm:
+
+```
+kyokki recipe cook "Tomato Egg Stir-Fry" --servings 2 --swap "sour cream=Greek yoghurt" --dry-run
+kyokki recipe cook "Tomato Egg Stir-Fry" --servings 2 --swap "sour cream=Greek yoghurt"
+```
+
+If the user wants Kyokki to remember the swap for next time (without changing the
+ingredient's product link), confirm it; forget it later by its `SWAP_ID` from
+`recipe swaps`:
+
+```
+kyokki recipe swap-confirm "Tomato Egg Stir-Fry" "sour cream" "Greek yoghurt" --ratio 1
+kyokki recipe swap-forget "Tomato Egg Stir-Fry" "sour cream" 5c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+```
+
 ## 9. "Make a shopping list for the tomato egg stir-fry and low stock."
 
 Combine recipe shortages with low-stock restocking and dry-run first:

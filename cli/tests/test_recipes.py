@@ -591,3 +591,372 @@ def test_shopping_generate_unlinked_recipe_line_human(
     assert res.code == 0
     assert "spring onion 2 pcs: recipe: Tomato Egg Stir-Fry" in res.out
     assert "on hand" not in res.out
+
+
+# --- recipe swaps / swap-confirm / swap-forget / cook --swap ------------------
+
+ING_ID_1 = "11111111-2222-4333-8444-555555555551"
+ING_ID_2 = "11111111-2222-4333-8444-555555555552"
+PRODUCT_ID_2 = "22222222-3333-4444-8555-666666666662"
+SWAP_ID = "66666666-7777-4888-8999-aaaaaaaaaaaa"
+SWAPS_PATH = f"/api/recipes/{RECIPE_ID}/ingredients/{ING_ID_1}/swaps"
+SWAP_DELETE_PATH = f"{SWAPS_PATH}/{SWAP_ID}"
+
+RECIPE_WITH_UUID_INGS: dict[str, Any] = {
+    **STIR_FRY,
+    "ingredients": [
+        {
+            "id": ING_ID_1,
+            "order": 1,
+            "name": "sour cream",
+            "amount": 2,
+            "unit": "dl",
+            "note": None,
+            "optional": False,
+            "product_id": PRODUCT_ID,
+            "product_name": "Sour cream",
+        },
+        {
+            "id": ING_ID_2,
+            "order": 2,
+            "name": "heavy cream",
+            "amount": 1,
+            "unit": "dl",
+            "note": None,
+            "optional": False,
+            "product_id": None,
+            "product_name": None,
+        },
+    ],
+}
+
+SWAP_LIST_BODY: dict[str, Any] = {
+    "recipe_id": RECIPE_ID,
+    "ingredient_id": ING_ID_1,
+    "ingredient_name": "sour cream",
+    "candidates": [
+        {
+            "product_id": PRODUCT_ID_2,
+            "product_name": "Kermaviili",
+            "product_name_fi": "Kermaviili",
+            "category_name": "Dairy",
+            "source": "neighbour",
+            "swap_id": None,
+            "ratio": 1,
+            "in_stock": True,
+            "earliest_expiry_date": "2026-12-25",
+            "reason": None,
+        },
+        {
+            "product_id": PRODUCT_ID,
+            "product_name": "Greek yoghurt",
+            "product_name_fi": "Kreikkalainen jogurtti",
+            "category_name": "Dairy",
+            "source": "confirmed",
+            "swap_id": SWAP_ID,
+            "ratio": 1.2,
+            "in_stock": True,
+            "earliest_expiry_date": "2026-12-23",
+            "reason": None,
+        },
+    ],
+}
+
+SWAP_CONFIRMED_BODY: dict[str, Any] = {
+    "id": SWAP_ID,
+    "recipe_ingredient_id": ING_ID_1,
+    "product_id": PRODUCT_ID_2,
+    "product_name": "Greek yoghurt",
+    "product_name_fi": "Kreikkalainen jogurtti",
+    "ratio": 1.2,
+    "confirmed_at": "2026-12-21T18:00:00Z",
+}
+
+
+def test_recipe_swaps_default_and_suggest_json(api: FakeApi, run: Runner) -> None:
+    api.on("GET", SWAPS_PATH, body=SWAP_LIST_BODY)
+    res = run("recipe", "swaps", RECIPE_ID, ING_ID_1)
+    assert res.code == 0
+    assert len(api.requests) == 1
+    assert api.last.url.path == SWAPS_PATH
+    assert dict(api.last.url.params) == {"suggest": "false"}
+    assert res.json() == SWAP_LIST_BODY
+
+    res2 = run("recipe", "swaps", RECIPE_ID, ING_ID_1, "--suggest")
+    assert res2.code == 0
+    assert dict(api.last.url.params) == {"suggest": "true"}
+
+
+def test_recipe_swaps_by_names_and_human_orders_confirmed_first(
+    api: FakeApi, run: Runner, tty: None
+) -> None:
+    api.on("GET", RECIPES_PATH, body=[RECIPE_WITH_UUID_INGS])
+    api.on("GET", RECIPE_PATH, body=RECIPE_WITH_UUID_INGS)
+    api.on("GET", SWAPS_PATH, body=SWAP_LIST_BODY)
+    res = run("recipe", "swaps", "Tomato Egg Stir-Fry", "Sour Cream")
+    assert res.code == 0
+    assert "Swaps for sour cream:" in res.out
+    assert "Greek yoghurt" in res.out
+    assert "Kermaviili" in res.out
+    assert "2026-12-23" in res.out
+    # Confirmed swap appears before neighbour in the human table
+    assert res.out.index("Greek yoghurt") < res.out.index("Kermaviili")
+    assert SWAP_ID in res.out
+
+    empty_body = {**SWAP_LIST_BODY, "candidates": []}
+    api.on("GET", SWAPS_PATH, body=empty_body)
+    res_empty = run("recipe", "swaps", RECIPE_ID, ING_ID_1)
+    assert res_empty.code == 0
+    assert "No swap candidates for sour cream." in res_empty.out
+
+
+def test_recipe_swaps_ingredient_not_found_and_ambiguous(
+    api: FakeApi, run: Runner, tty: None
+) -> None:
+    api.on("GET", RECIPE_PATH, body=RECIPE_WITH_UUID_INGS)
+    res_missing = run("recipe", "swaps", RECIPE_ID, "butter")
+    assert res_missing.code == 3
+    assert "no ingredient matches" in res_missing.err
+
+    res_ambig = run("recipe", "swaps", RECIPE_ID, "cream")
+    assert res_ambig.code == 4
+    assert ING_ID_1 in res_ambig.out
+    assert ING_ID_2 in res_ambig.out
+    assert "sour cream" in res_ambig.out
+    assert "heavy cream" in res_ambig.out
+    assert "multiple ingredients match" in res_ambig.err
+
+
+def test_recipe_swaps_ingredient_ambiguous_json(api: FakeApi, run: Runner) -> None:
+    api.on("GET", RECIPE_PATH, body=RECIPE_WITH_UUID_INGS)
+    res = run("recipe", "swaps", RECIPE_ID, "cream")
+    assert res.code == 4
+    body = res.json()
+    assert body["code"] == "ambiguous"
+    assert len(body["candidates"]) == 2
+    assert body["candidates"][0]["ingredient_id"] == ING_ID_1
+
+
+def test_recipe_swap_confirm_by_names_and_ratio(
+    api: FakeApi, run: Runner, tty: None
+) -> None:
+    api.on("GET", RECIPES_PATH, body=[RECIPE_WITH_UUID_INGS])
+    api.on("GET", RECIPE_PATH, body=RECIPE_WITH_UUID_INGS)
+    api.on(
+        "GET",
+        RESOLVE_PATH,
+        body={
+            "match": {
+                "product_id": PRODUCT_ID_2,
+                "name": "Greek yoghurt",
+                "source": "name",
+            }
+        },
+    )
+    api.on("POST", SWAPS_PATH, status=201, body=SWAP_CONFIRMED_BODY)
+    res = run(
+        "recipe",
+        "swap-confirm",
+        "Tomato Egg Stir-Fry",
+        "sour cream",
+        "Greek yoghurt",
+        "--ratio",
+        "1.2",
+    )
+    assert res.code == 0
+    assert api.last.url.path == SWAPS_PATH
+    assert api.last_json() == {"product_id": PRODUCT_ID_2, "ratio": 1.2}
+    assert "Confirmed swap: Greek yoghurt (ratio 1.2)" in res.out
+    assert SWAP_ID in res.out
+
+
+def test_recipe_swap_confirm_uuids_no_ratio_json(api: FakeApi, run: Runner) -> None:
+    api.on("POST", SWAPS_PATH, status=201, body={**SWAP_CONFIRMED_BODY, "ratio": 1})
+    res = run("recipe", "swap-confirm", RECIPE_ID, ING_ID_1, PRODUCT_ID_2)
+    assert res.code == 0
+    assert len(api.requests) == 1
+    assert api.last_json() == {"product_id": PRODUCT_ID_2}
+    assert res.json()["id"] == SWAP_ID
+
+
+@pytest.mark.parametrize("bad_ratio", ["0", "-1", "abc"])
+def test_recipe_swap_confirm_rejects_bad_ratio(
+    api: FakeApi, run: Runner, bad_ratio: str
+) -> None:
+    res = run(
+        "recipe",
+        "swap-confirm",
+        RECIPE_ID,
+        ING_ID_1,
+        PRODUCT_ID_2,
+        "--ratio",
+        bad_ratio,
+    )
+    assert res.code == 2
+    assert api.requests == []
+
+
+def test_recipe_swap_confirm_product_ambiguous_and_not_found(
+    api: FakeApi, run: Runner
+) -> None:
+    api.on(
+        "GET",
+        RESOLVE_PATH,
+        body={
+            "match": None,
+            "candidates": [
+                {
+                    "product_id": PRODUCT_ID_2,
+                    "name": "Greek yoghurt",
+                    "score": 0.85,
+                    "source": "name",
+                }
+            ],
+        },
+    )
+    res = run("recipe", "swap-confirm", RECIPE_ID, ING_ID_1, "yoghurt")
+    assert res.code == 4
+    assert res.json()["code"] == "ambiguous"
+
+    api.on("GET", RESOLVE_PATH, body={"match": None, "candidates": []})
+    res2 = run("recipe", "swap-confirm", RECIPE_ID, ING_ID_1, "unobtainium")
+    assert res2.code == 3
+    assert res2.json()["code"] == "not_found"
+
+
+def test_recipe_swap_forget_json_and_human(api: FakeApi, run: Runner) -> None:
+    api.on("DELETE", SWAP_DELETE_PATH, status=204)
+    res = run("recipe", "swap-forget", RECIPE_ID, ING_ID_1, SWAP_ID)
+    assert res.code == 0
+    assert api.last.method == "DELETE"
+    assert api.last.url.path == SWAP_DELETE_PATH
+    assert res.json() == {
+        "id": SWAP_ID,
+        "recipe_id": RECIPE_ID,
+        "ingredient_id": ING_ID_1,
+        "forgotten": True,
+    }
+
+
+def test_recipe_swap_forget_human_and_errors(
+    api: FakeApi, run: Runner, tty: None
+) -> None:
+    api.on("GET", RECIPES_PATH, body=[RECIPE_WITH_UUID_INGS])
+    api.on("GET", RECIPE_PATH, body=RECIPE_WITH_UUID_INGS)
+    api.on("DELETE", SWAP_DELETE_PATH, status=204)
+    res = run("recipe", "swap-forget", "Tomato Egg Stir-Fry", "sour cream", SWAP_ID)
+    assert res.code == 0
+    assert f"Forgot swap {SWAP_ID}" in res.out
+
+    bad = run("recipe", "swap-forget", RECIPE_ID, ING_ID_1, "not-a-uuid")
+    assert bad.code == 2
+
+    api.error("DELETE", SWAP_DELETE_PATH, 404, f"Recipe swap '{SWAP_ID}' not found")
+    missing = run("recipe", "swap-forget", RECIPE_ID, ING_ID_1, SWAP_ID)
+    assert missing.code == 3
+
+
+def test_recipe_cook_with_repeatable_swaps(
+    api: FakeApi, run: Runner, tty: None
+) -> None:
+    api.on("GET", RECIPE_PATH, body=RECIPE_WITH_UUID_INGS)
+    api.on(
+        "GET",
+        RESOLVE_PATH,
+        body={
+            "match": {
+                "product_id": PRODUCT_ID_2,
+                "name": "Greek yoghurt",
+                "source": "name",
+            }
+        },
+    )
+    swapped_cook = {
+        **COOK_RESULT,
+        "dry_run": True,
+        "deductions": [
+            {
+                **COOK_RESULT["deductions"][0],
+                "recipe_ingredient_id": ING_ID_1,
+                "product_id": PRODUCT_ID_2,
+                "product_name": "Greek yoghurt",
+                "swapped": True,
+            }
+        ],
+        "swaps": [
+            {"recipe_ingredient_id": ING_ID_1, "product_id": PRODUCT_ID_2, "ratio": 1},
+            {"recipe_ingredient_id": ING_ID_2, "product_id": PRODUCT_ID, "ratio": 1},
+        ],
+    }
+    api.on("POST", COOK_PATH, body=swapped_cook)
+    res = run(
+        "recipe",
+        "cook",
+        RECIPE_ID,
+        "--swap",
+        "sour cream=Greek yoghurt",
+        "--swap",
+        f"{ING_ID_2}={PRODUCT_ID}",
+        "--dry-run",
+    )
+    assert res.code == 0
+    assert api.last_json() == {
+        "dry_run": True,
+        "allow_partial": False,
+        "swaps": [
+            {"recipe_ingredient_id": ING_ID_1, "product_id": PRODUCT_ID_2},
+            {"recipe_ingredient_id": ING_ID_2, "product_id": PRODUCT_ID},
+        ],
+    }
+    assert "Greek yoghurt (swap)" in res.out
+
+
+@pytest.mark.parametrize("bad_swap", ["noequals", "=milk", "cream=", " = "])
+def test_recipe_cook_rejects_bad_swap_syntax(
+    api: FakeApi, run: Runner, bad_swap: str
+) -> None:
+    res = run("recipe", "cook", RECIPE_ID, "--swap", bad_swap)
+    assert res.code == 2
+    assert api.requests == []
+
+
+def test_recipe_cook_rejects_duplicate_swap_ingredient(
+    api: FakeApi, run: Runner
+) -> None:
+    res = run(
+        "recipe",
+        "cook",
+        RECIPE_ID,
+        "--swap",
+        f"{ING_ID_1}={PRODUCT_ID}",
+        "--swap",
+        f"{ING_ID_1}={PRODUCT_ID_2}",
+    )
+    assert res.code == 2
+    assert api.requests == []
+
+
+def test_recipe_can_cook_surfaces_cookable_with_swaps(
+    api: FakeApi, run: Runner, tty: None
+) -> None:
+    rows = [
+        {
+            **AVAILABILITY[0],
+            "cookable_with_swaps": True,
+            "swaps_needed_count": 0,
+        },
+        {
+            **AVAILABILITY[1],
+            "cookable": False,
+            "cookable_with_swaps": True,
+            "swaps_needed_count": 1,
+        },
+    ]
+    api.on("GET", COOKABLE_PATH, body=rows)
+    res = run("recipe", "can-cook")
+    assert res.code == 0
+    assert "WITH SWAPS" in res.out
+    # Exact COOKABLE status stays 'no' for Tomato Soup while WITH SWAPS shows 'yes (1 swap)'
+    soup_line = next(line for line in res.out.splitlines() if "Tomato Soup" in line)
+    assert "no" in soup_line
+    assert "yes (1 swap)" in soup_line

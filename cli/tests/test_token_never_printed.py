@@ -5,6 +5,9 @@ import pytest
 from conftest import ITEM_ID, PRODUCT_ID, RECEIPT_ID, RECIPE_ID, TOKEN, FakeApi, Runner
 from help_pages import HELP_PAGES
 
+INGREDIENT_ID = "11111111-2222-4333-8444-555555555555"
+SWAP_ID = "66666666-7777-4888-8999-aaaaaaaaaaaa"
+
 # A file guaranteed to exist and be readable, for `receipt upload`.
 UPLOAD_FILE = __file__
 
@@ -35,6 +38,11 @@ COMMANDS = [
     ["recipe", "can-cook", "--expiring"],
     ["recipe", "cook", RECIPE_ID, "--dry-run"],
     ["recipe", "cook", RECIPE_ID],
+    ["recipe", "cook", RECIPE_ID, "--swap", f"{INGREDIENT_ID}={PRODUCT_ID}"],
+    ["recipe", "swaps", RECIPE_ID, INGREDIENT_ID],
+    ["recipe", "swaps", RECIPE_ID, INGREDIENT_ID, "--suggest"],
+    ["recipe", "swap-confirm", RECIPE_ID, INGREDIENT_ID, PRODUCT_ID],
+    ["recipe", "swap-forget", RECIPE_ID, INGREDIENT_ID, SWAP_ID],
 ]
 
 ANSWERS = [
@@ -119,6 +127,31 @@ def ok(request: httpx.Request) -> httpx.Response:
                 "shortages": [],
             },
         )
+    if (
+        request.url.path
+        == f"/api/recipes/{RECIPE_ID}/ingredients/{INGREDIENT_ID}/swaps"
+    ):
+        if request.method == "POST":
+            return httpx.Response(
+                201,
+                json={
+                    "id": SWAP_ID,
+                    "recipe_ingredient_id": INGREDIENT_ID,
+                    "product_id": PRODUCT_ID,
+                    "product_name": "Greek yoghurt",
+                    "ratio": 1,
+                    "confirmed_at": "2026-12-21T18:00:00Z",
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "recipe_id": RECIPE_ID,
+                "ingredient_id": INGREDIENT_ID,
+                "ingredient_name": "sour cream",
+                "candidates": [],
+            },
+        )
     if request.method == "DELETE":
         return httpx.Response(204)
     return httpx.Response(200, json=[] if request.method == "GET" else {})
@@ -169,6 +202,12 @@ def test_no_token_in_output(
             "/api/receipts/scan",
             f"/api/receipts/{RECEIPT_ID}",
             f"/api/receipts/{RECEIPT_ID}/confirm",
+            "/api/recipes",
+            "/api/recipes/cookable",
+            f"/api/recipes/{RECIPE_ID}",
+            f"/api/recipes/{RECIPE_ID}/cook",
+            f"/api/recipes/{RECIPE_ID}/ingredients/{INGREDIENT_ID}/swaps",
+            f"/api/recipes/{RECIPE_ID}/ingredients/{INGREDIENT_ID}/swaps/{SWAP_ID}",
         ):
             if isinstance(response, httpx.Response) and path != "/api/health/live":
                 api.routes[(method, path)] = response
@@ -198,6 +237,17 @@ def test_no_token_in_help(run: Runner, argv: list[str]) -> None:
         [f"--token={TOKEN}", "stock", "add", "Milk", TOKEN],
         ["receipt", "status", TOKEN],
         ["receipt", "confirm", TOKEN, "--all-matched"],
+        ["recipe", "swap-forget", RECIPE_ID, INGREDIENT_ID, TOKEN],
+        [
+            "recipe",
+            "swap-confirm",
+            RECIPE_ID,
+            INGREDIENT_ID,
+            PRODUCT_ID,
+            "--ratio",
+            TOKEN,
+        ],
+        ["recipe", "cook", RECIPE_ID, "--swap", TOKEN],
     ],
 )
 def test_no_token_in_usage_errors(run: Runner, argv: list[str]) -> None:

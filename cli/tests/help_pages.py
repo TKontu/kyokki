@@ -43,6 +43,9 @@ HELP_PAGES: dict[str, list[str]] = {
     "recipe-show": ["recipe", "show", "-h"],
     "recipe-can-cook": ["recipe", "can-cook", "-h"],
     "recipe-cook": ["recipe", "cook", "-h"],
+    "recipe-swaps": ["recipe", "swaps", "-h"],
+    "recipe-swap-confirm": ["recipe", "swap-confirm", "-h"],
+    "recipe-swap-forget": ["recipe", "swap-forget", "-h"],
 }
 
 
