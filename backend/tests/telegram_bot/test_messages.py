@@ -133,8 +133,9 @@ class TestOtherTexts:
         text = messages.help_text()
         assert "PDF" in text
         assert "tiedostona" in text
-        for cmd in ("/lista", "/lisaa", "/ostettu", "/kaytetty", "/ohje"):
+        for cmd in ("/lista", "/lisaa", "/ostettu", "/kaytetty", "/peru", "/ohje"):
             assert cmd in text
+        assert "lisää maitoa ja leipää" in text
 
     def test_received_mentions_queue_position(self):
         assert "luetaan" in messages.received_text(0)
@@ -358,3 +359,52 @@ def test_gpu_waiting_finnish_months(month, expected_month):
     now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     start = datetime(2026 if month > 1 else 2027, month, 15, 10, 0, tzinfo=UTC)
     assert f"15. {expected_month} klo " in messages.gpu_waiting_text(start, now)
+
+
+class TestPlainMessageTexts:
+    def test_understood_add_formats_optional_amounts_and_units(self):
+        text = messages.understood_add_text(
+            [
+                ("maito", Decimal("2"), "l"),
+                ("kananmuna", Decimal("6"), "pcs"),
+                ("leipä", None, None),
+            ]
+        )
+        assert text == "Ymmärsin: lisää maito (2 l), kananmuna (6 kpl), leipä."
+
+    def test_understood_bought_and_list(self):
+        assert messages.understood_list_text() == "Ymmärsin: näytä ostoslista."
+        assert (
+            messages.understood_bought_text(["maito", "leipä"])
+            == "Ymmärsin: merkitse ostetuksi maito, leipä."
+        )
+
+    def test_plain_action_reply_respects_undo_and_limit(self):
+        reply = messages.plain_action_reply(
+            "Ymmärsin: lisää maito.", ["Lisätty maito."], can_undo=True
+        )
+        assert reply.startswith("Ymmärsin: lisää maito.")
+        assert "/peru" in reply
+
+        no_undo = messages.plain_action_reply(
+            "Ymmärsin: näytä ostoslista.", ["Ostoslista on tyhjä."], can_undo=False
+        )
+        assert "/peru" not in no_undo
+
+        huge = messages.plain_action_reply(
+            "Ymmärsin: lisää.", ["X" * 5000], can_undo=True
+        )
+        assert len(huge) <= messages.TELEGRAM_TEXT_LIMIT
+
+    def test_undo_unclear_and_unavailable_texts(self):
+        assert messages.undone_add_text(["Maito", "Leipä"]) == (
+            "Peruttu: poistettu listalta Maito, Leipä."
+        )
+        assert messages.undone_bought_text(["Maito"]) == (
+            "Peruttu: palautettu listalle Maito."
+        )
+        assert messages.nothing_to_undo_text() == "Ei peruttavaa muutosta."
+        assert "mitään ei muutettu" in messages.nl_unclear_text().lower()
+        assert "/ohje" in messages.nl_unclear_text()
+        assert "/lista" in messages.nl_unavailable_text()
+        assert "/lisaa" in messages.nl_unavailable_text()

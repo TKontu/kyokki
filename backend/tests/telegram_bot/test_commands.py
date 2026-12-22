@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.inventory_item import InventoryItem
+from app.models.product_display_name import ProductDisplayName
 from app.models.product_master import ProductMaster
 from app.models.product_name import ProductName
 from app.models.receipt import Receipt
@@ -17,6 +18,11 @@ from app.models.shopping_list_item import ShoppingListItem
 from app.telegram_bot import messages
 from app.telegram_bot.commands import NameAmount, UnknownUnit, parse_name_amount
 from app.telegram_bot.handlers import BotHandler
+from app.telegram_bot.nl_router import (
+    NLClassifierUnavailable,
+    ShoppingAddIntent,
+    ShoppingIntent,
+)
 
 from .conftest import FakeTelegram
 
@@ -49,6 +55,10 @@ def notifier() -> FakeNotifier:
     return FakeNotifier()
 
 
+async def _unclear_classifier(_text: str) -> ShoppingIntent:
+    return ShoppingIntent(action="unclear", reason="test")
+
+
 @pytest.fixture
 def handler(telegram, session_factory, notifier) -> BotHandler:
     return BotHandler(
@@ -56,6 +66,7 @@ def handler(telegram, session_factory, notifier) -> BotHandler:
         session_factory=session_factory,
         notifier=notifier,
         allowed_chat_ids=[ALLOWED],
+        nl_classifier=_unclear_classifier,
     )
 
 
@@ -200,11 +211,13 @@ class TestAccessAndHelp:
         for command in ("/lista", "/lisaa", "/ostettu", "/kaytetty", "/ohje"):
             assert command in messages.help_text()
 
-    async def test_plain_text_still_gets_the_help(self, handler, telegram, db):
-        await _say(handler, "list")
-        await _say(handler, "milk 2 l")
+    async def test_unclear_plain_text_asks_and_empty_text_gets_help(
+        self, handler, telegram, db
+    ):
+        await _say(handler, "   ")
+        await _say(handler, "onko sää hyvä?")
 
-        assert _replies(telegram) == [messages.help_text(), messages.help_text()]
+        assert _replies(telegram) == [messages.help_text(), messages.nl_unclear_text()]
         assert await _count(db, ShoppingListItem) == 0
 
     async def test_unknown_command_gets_the_help(self, handler, telegram):
@@ -683,3 +696,194 @@ class TestFinnishCommandAliases:
             messages.used_text("Suola", Decimal("5"), Decimal("3"), "tsp")
         ]
         assert "5 → 3 tl" in _replies(telegram)[0]
+
+
+class TestPlainFinnishShopping:
+    def _bot(self, telegram, session_factory, notifier, classifier) -> BotHandler:
+        return BotHandler(
+            client=telegram,
+            session_factory=session_factory,
+            notifier=notifier,
+            allowed_chat_ids=[ALLOWED],
+            nl_classifier=classifier,
+        )
+
+    async def test_plain_list_shows_understood_prefix_and_items(
+        self, telegram, session_factory, notifier, db
+    ):
+        await _row(db, "Maito", quantity="2", unit="l", priority="urgent")
+        await _row(db, "Leipä")
+
+        async def _classify(text: str) -> ShoppingIntent:
+            assert text == "mitä kauppalistalla on?"
+            return ShoppingIntent(action="list")
+
+        bot = self._bot(telegram, session_factory, notifier, _classify)
+        await _say(bot, "mitä kauppalistalla on?")
+
+        reply = _replies(telegram)[0]
+        assert reply.startswith("Ymmärsin: näytä ostoslista.")
+        assert "1. Maito — 2 l (kiireellinen)" in reply
+        assert "2. Leipä — 1 kpl" in reply
+        assert "/peru" not in reply
+
+    async def test_plain_multi_add_links_exact_key_and_undoes_via_peru_and_plain_peru(
+        self, telegram, session_factory, notifier, db, broadcast
+    ):
+        milk = await _product(db, "Maito", unit="dl")
+
+        async def _classify(text: str) -> ShoppingIntent:
+            if text == "lisää maitoa ja leipää":
+                return ShoppingIntent(
+                    action="add",
+                    items=[
+                        ShoppingAddIntent(name="maito", amount=2.0, unit="l"),
+                        ShoppingAddIntent(name="leipä"),
+                    ],
+                )
+            if text == "peru":
+                return ShoppingIntent(action="undo")
+            return ShoppingIntent(action="unclear")
+
+        bot = self._bot(telegram, session_factory, notifier, _classify)
+        await _say(bot, "lisää maitoa ja leipää")
+
+        reply = _replies(telegram)[0]
+        assert reply.startswith("Ymmärsin: lisää maito (2 l), leipä.")
+        assert "yhdistetty tuotteeseen" in reply
+        assert "ei yhdistetty tuotteeseen" in reply
+        assert "/peru" in reply
+
+        rows = await _rows(db)
+        assert len(rows) == 2
+        by_name = {r.name: r for r in rows}
+        assert by_name["Maito"].product_master_id == milk.id
+        # 2 l is stored in canonical dl (MVP-U1)
+        assert by_name["Maito"].quantity == Decimal("20.00")
+        assert by_name["Maito"].unit == "dl"
+        assert by_name["leipä"].product_master_id is None
+        # Free-text item must never create a new ProductMaster
+        assert await _count(db, ProductMaster) == 1
+        assert broadcast[1].await_count == 2
+        for call in broadcast[1].await_args_list:
+            assert call.kwargs["action"] == "created"
+
+        # Undo via /peru deletes both created rows and broadcasts deletions
+        await _say(bot, "/peru")
+        assert await _count(db, ShoppingListItem) == 0
+        assert _replies(telegram)[1].startswith("Peruttu: poistettu listalta")
+        assert broadcast[1].await_count == 4
+        deleted_actions = [
+            call.kwargs["action"] for call in broadcast[1].await_args_list[2:]
+        ]
+        assert deleted_actions == ["deleted", "deleted"]
+
+        # Second /peru has nothing left to undo
+        await _say(bot, "/peru")
+        assert _replies(telegram)[2] == messages.nothing_to_undo_text()
+
+        # Plain "peru" also undoes the last plain-message add
+        await _say(bot, "lisää maitoa ja leipää")
+        assert await _count(db, ShoppingListItem) == 2
+        await _say(bot, "peru")
+        assert await _count(db, ShoppingListItem) == 0
+        assert _replies(telegram)[-1].startswith("Peruttu: poistettu listalta")
+
+    async def test_plain_bought_matches_display_name_and_multi_items_and_undoes(
+        self, telegram, session_factory, notifier, db, broadcast
+    ):
+        milk_product = ProductMaster(
+            id=uuid4(),
+            canonical_name="Milk",
+            category="dairy",
+            storage_type="refrigerator",
+            default_shelf_life_days=7,
+            unit_type="volume",
+            default_unit="dl",
+        )
+        db.add(milk_product)
+        await db.flush()
+        db.add(
+            ProductDisplayName(
+                product_master_id=milk_product.id,
+                language="fi",
+                name="Maito",
+                source="cook",
+            )
+        )
+        milk_row = ShoppingListItem(
+            id=uuid4(),
+            product_master_id=milk_product.id,
+            name="Milk",
+            quantity=Decimal("2"),
+            unit="l",
+            priority="normal",
+            source="manual",
+            is_purchased=False,
+        )
+        bread_row = ShoppingListItem(
+            id=uuid4(),
+            name="Leipä",
+            quantity=Decimal("1"),
+            unit="pcs",
+            priority="normal",
+            source="manual",
+            is_purchased=False,
+        )
+        db.add_all([milk_row, bread_row])
+        await db.commit()
+
+        async def _classify(text: str) -> ShoppingIntent:
+            if text == "ostin maidon ja leivän":
+                return ShoppingIntent(action="bought", targets=["maito", "leipä"])
+            return ShoppingIntent(action="unclear")
+
+        bot = self._bot(telegram, session_factory, notifier, _classify)
+        await _say(bot, "ostin maidon ja leivän")
+
+        await db.refresh(milk_row)
+        await db.refresh(bread_row)
+        assert milk_row.is_purchased is True
+        assert bread_row.is_purchased is True
+
+        reply = _replies(telegram)[0]
+        assert reply.startswith("Ymmärsin: merkitse ostetuksi maito, leipä.")
+        assert messages.bought_text("Milk") in reply
+        assert messages.bought_text("Leipä") in reply
+        assert "/peru" in reply
+        assert broadcast[1].await_count == 2
+        assert all(
+            call.kwargs["action"] == "purchased" and call.kwargs["is_purchased"] is True
+            for call in broadcast[1].await_args_list
+        )
+
+        # /undo reverses both purchases and broadcasts is_purchased=False
+        await _say(bot, "/undo")
+        await db.refresh(milk_row)
+        await db.refresh(bread_row)
+        assert milk_row.is_purchased is False
+        assert bread_row.is_purchased is False
+        assert _replies(telegram)[1].startswith("Peruttu: palautettu listalle")
+        assert broadcast[1].await_count == 4
+        assert all(
+            call.kwargs["action"] == "purchased"
+            and call.kwargs["is_purchased"] is False
+            for call in broadcast[1].await_args_list[2:]
+        )
+
+    async def test_llm_unavailable_never_mutates_db(
+        self, telegram, session_factory, notifier, db, broadcast
+    ):
+        row = await _row(db, "Maito")
+
+        async def _broken(_text: str) -> ShoppingIntent:
+            raise NLClassifierUnavailable("timeout")
+
+        bot = self._bot(telegram, session_factory, notifier, _broken)
+        await _say(bot, "ostin maidon")
+
+        await db.refresh(row)
+        assert row.is_purchased is False
+        assert _replies(telegram) == [messages.nl_unavailable_text()]
+        broadcast[0].assert_not_awaited()
+        broadcast[1].assert_not_awaited()

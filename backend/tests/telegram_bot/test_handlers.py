@@ -11,6 +11,11 @@ from app.schemas.receipt import ReceiptStatus
 from app.telegram_bot import messages
 from app.telegram_bot.client import TelegramError
 from app.telegram_bot.handlers import BotHandler
+from app.telegram_bot.nl_router import (
+    NLClassifier,
+    NLClassifierUnavailable,
+    ShoppingIntent,
+)
 
 from .conftest import FakeTelegram
 
@@ -49,8 +54,15 @@ class FakeNotifier:
         return not self.watched
 
 
+async def _unclear_classifier(_text: str) -> ShoppingIntent:
+    return ShoppingIntent(action="unclear", reason="test")
+
+
 def _handler(
-    telegram: FakeTelegram, session_factory
+    telegram: FakeTelegram,
+    session_factory,
+    *,
+    nl_classifier: NLClassifier = _unclear_classifier,
 ) -> tuple[BotHandler, FakeNotifier]:
     notifier = FakeNotifier()
     handler = BotHandler(
@@ -58,6 +70,7 @@ def _handler(
         session_factory=session_factory,
         notifier=notifier,
         allowed_chat_ids=[ALLOWED],
+        nl_classifier=nl_classifier,
     )
     return handler, notifier
 
@@ -94,17 +107,34 @@ class TestAccess:
 
         assert telegram.sent == []
 
-    async def test_allowed_help_and_plain_text_get_the_help(self, session_factory):
+    async def test_allowed_help_and_empty_text_get_help_while_unclear_plain_text_asks(
+        self, session_factory
+    ):
         telegram = FakeTelegram()
         handler, _ = _handler(telegram, session_factory)
 
         await handler.handle_update(_update(ALLOWED, text="/help"))
+        await handler.handle_update(_update(ALLOWED, text="   "))
         await handler.handle_update(_update(ALLOWED, text="hello"))
 
         assert telegram.sent == [
             (ALLOWED, messages.help_text()),
             (ALLOWED, messages.help_text()),
+            (ALLOWED, messages.nl_unclear_text()),
         ]
+
+    async def test_plain_text_when_llm_unavailable_returns_fallback(
+        self, session_factory
+    ):
+        async def _broken(_text: str) -> ShoppingIntent:
+            raise NLClassifierUnavailable("gateway down")
+
+        telegram = FakeTelegram()
+        handler, _ = _handler(telegram, session_factory, nl_classifier=_broken)
+
+        await handler.handle_update(_update(ALLOWED, text="lisää maitoa"))
+
+        assert telegram.sent == [(ALLOWED, messages.nl_unavailable_text())]
 
 
 class TestFiles:
