@@ -1,4 +1,4 @@
-"""API endpoints for native recipes (RC1, RC3, RC4, RC6)."""
+"""API endpoints for native recipes (RC1, RC2, RC3, RC4, RC6)."""
 
 from decimal import Decimal
 from typing import Any
@@ -18,6 +18,8 @@ from app.schemas.recipe import (
     RecipeCookRequest,
     RecipeCookResponse,
     RecipeCreate,
+    RecipeImportRequest,
+    RecipeImportResponse,
     RecipeIngredientResponse,
     RecipeResponse,
     RecipeSwapIn,
@@ -28,6 +30,7 @@ from app.schemas.recipe import (
 from app.services import min_stock
 from app.services import recipe_availability as availability_service
 from app.services import recipe_cook as cook_service
+from app.services import recipe_import as import_service
 from app.services import recipe_swaps as swaps_service
 from app.services import recipes as recipe_service
 from app.services.broadcast_helpers import (
@@ -38,6 +41,7 @@ from app.services.broadcast_helpers import (
 router = APIRouter()
 
 COOK_ROUTE = "POST /api/recipes/{recipe_id}/cook"
+IMPORT_ROUTE = "POST /api/recipes/import"
 
 
 def _raise_http(exc: recipe_service.RecipeError) -> None:
@@ -86,6 +90,40 @@ async def create_recipe(
     except recipe_service.RecipeError as exc:
         _raise_http(exc)
         raise
+
+
+@router.post("/import", response_model=RecipeImportResponse)
+async def import_recipe(
+    body: RecipeImportRequest,
+    idempotency_key: str | None = IdempotencyKeyHeader,
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Import a recipe from schema.org JSON-LD or HowToCook Format 1 JSON (RC2)."""
+    claim = None if body.dry_run else claim_request(body, idempotency_key, IMPORT_ROUTE)
+    if (stored := await replayed(db, claim)) is not None:
+        return stored
+    try:
+        async with handle_integrity_errors():
+            result = await import_service.import_recipe(db, body, claim=claim)
+    except import_service.RecipeImportInvalidError as exc:
+        raise AgentError("invalid", str(exc)) from exc
+    except import_service.RecipeImportConflictError as exc:
+        raise AgentError("conflict", str(exc)) from exc
+    except recipe_service.RecipeError as exc:
+        _raise_http(exc)
+        raise
+
+    if (
+        not result.response.dry_run
+        and result.broadcast_action is not None
+        and result.response.recipe is not None
+    ):
+        await broadcast_recipe_update(
+            recipe_id=result.response.recipe.id,
+            action=result.broadcast_action,
+            recipe_name=result.response.recipe.name,
+        )
+    return result.response
 
 
 @router.get("/cookable", response_model=list[RecipeAvailabilityResponse])

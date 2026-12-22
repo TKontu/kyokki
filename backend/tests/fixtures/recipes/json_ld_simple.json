@@ -1,0 +1,37 @@
+{
+  "@context": "https://schema.org",
+  "@type": "Recipe",
+  "name": "Classic Tomato Pasta",
+  "description": "Quick weeknight tomato pasta with garlic and basil.",
+  "url": "https://example.org/recipes/classic-tomato-pasta",
+  "inLanguage": "en",
+  "recipeYield": "4 servings",
+  "prepTime": "PT10M",
+  "cookTime": "PT20M",
+  "totalTime": "PT30M",
+  "recipeCategory": "Dinner",
+  "recipeCuisine": "Italian",
+  "keywords": "pasta, quick, vegetarian",
+  "recipeIngredient": [
+    "400 g spaghetti",
+    "1/2 l tomato passata",
+    "2 tbsp olive oil",
+    "1-2 tsp salt",
+    "2 cloves garlic, minced",
+    "Fresh basil to taste"
+  ],
+  "recipeInstructions": [
+    {
+      "@type": "HowToStep",
+      "text": "Boil the spaghetti in salted water until al dente."
+    },
+    {
+      "@type": "HowToStep",
+      "text": "Saute the minced garlic in olive oil for 1 minute."
+    },
+    {
+      "@type": "HowToStep",
+      "text": "Add tomato passata and simmer for 15 minutes, then toss with pasta and basil."
+    }
+  ]
+}
