@@ -8,11 +8,11 @@ Logs the command and its outcome only, never the cook's text.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -34,6 +34,11 @@ from app.services.product_lookup import (
     product_for_request,
 )
 from app.telegram_bot import messages
+from app.telegram_bot.nl_router import (
+    MAX_NL_ITEMS,
+    ShoppingAddIntent,
+    ShoppingIntent,
+)
 
 logger = get_logger(__name__)
 
@@ -60,6 +65,8 @@ _COMMAND_ALIASES: dict[str, str] = {
     "/ostettu": "/bought",
     "/kaytetty": "/used",
     "/käytetty": "/used",
+    "/peru": "/undo",
+    "/peruuta": "/undo",
     "/ohje": "/help",
 }
 
@@ -125,17 +132,35 @@ class _LastList:
 
 
 @dataclass(frozen=True)
+class _UndoItem:
+    item_id: UUID
+    name: str
+
+
+@dataclass(frozen=True)
+class _LastUndo:
+    """Last mutating plain-message shopping action for one chat, reversible via /peru."""
+
+    kind: Literal["add", "bought"]
+    items: tuple[_UndoItem, ...]
+
+
+@dataclass(frozen=True)
 class _Reply:
     text: str
     outcome: str
 
 
 class Commands:
-    """Answers one slash command. Keeps each chat's last `/list` in memory only."""
+    """Answers slash commands and classified plain-text shopping intents.
+
+    Keeps each chat's last `/list` and last plain-message undo entry in memory only.
+    """
 
     def __init__(self, session_factory: SessionFactory):
         self.session_factory = session_factory
         self._last_lists: dict[int, _LastList] = {}
+        self._last_undos: dict[int, _LastUndo] = {}
 
     async def handle(self, chat_id: int, text: str) -> str:
         head, _, args = text.strip().partition(" ")
@@ -150,6 +175,8 @@ class Commands:
             reply = await self._bought(chat_id, args)
         elif canonical == "/used":
             reply = await self._used(args)
+        elif canonical == "/undo":
+            reply = await self._undo(chat_id)
         elif canonical in ("/help", "/start"):
             reply = _Reply(messages.help_text(), "help")
         else:
@@ -160,6 +187,30 @@ class Commands:
                 "command": command if reply.outcome != "unknown_command" else "unknown",
                 "outcome": reply.outcome,
             },
+        )
+        return reply.text
+
+    async def handle_plain(self, chat_id: int, intent: ShoppingIntent) -> str:
+        """Execute a validated plain-text shopping intent with Finnish feedback and undo."""
+        if intent.action == "list":
+            listed = await self._list(chat_id)
+            reply = _Reply(
+                messages.plain_action_reply(
+                    messages.understood_list_text(), [listed.text], can_undo=False
+                ),
+                listed.outcome,
+            )
+        elif intent.action == "add":
+            reply = await self._plain_add(chat_id, intent.items)
+        elif intent.action == "bought":
+            reply = await self._plain_bought(chat_id, intent.targets)
+        elif intent.action == "undo":
+            reply = await self._undo(chat_id)
+        else:
+            reply = _Reply(messages.nl_unclear_text(), "unclear")
+        logger.info(
+            "Telegram plain message",
+            extra={"action": intent.action, "outcome": reply.outcome},
         )
         return reply.text
 
@@ -223,60 +274,10 @@ class Commands:
         if not args:
             return _Reply(messages.bought_usage_text(), "usage")
         if _NUMBER.match(args):
-            return await self._bought_number(chat_id, int(args))
-        return await self._bought_name(chat_id, args)
-
-    async def _bought_number(self, chat_id: int, number: int) -> _Reply:
-        last = self._last_lists.get(chat_id)
-        if last is None:
-            return _Reply(messages.list_changed_text(), "no_list")
-        if not 1 <= number <= len(last.ids):
-            return _Reply(
-                messages.no_such_number_text(number, len(last.ids)), "out_of_range"
-            )
-        target = last.ids[number - 1]
-        if target in last.ticked:
-            return _Reply(messages.bought_text(last.names[number - 1]), "already")
-
-        async with self.session_factory() as db:
-            rows: list[Any] = await crud_shopping.get_all(db, limit=LIST_LIMIT)
-            if [row.id for row in rows] != last.still_open():
-                return _Reply(messages.list_changed_text(), "stale")
-            return await self._tick(db, chat_id, target)
-
-    async def _bought_name(self, chat_id: int, name: str) -> _Reply:
-        key = name.casefold()
-        async with self.session_factory() as db:
-            rows: list[Any] = await crud_shopping.get_all(db, limit=LIST_LIMIT)
-            matches = [row for row in rows if str(row.name).casefold() == key] or [
-                row for row in rows if key in str(row.name).casefold()
-            ]
-            if not matches:
-                return _Reply(messages.bought_not_found_text(name), "not_found")
-            if len(matches) > 1:
-                return _Reply(
-                    messages.bought_ambiguous_text([str(row.name) for row in matches]),
-                    "ambiguous",
-                )
-            return await self._tick(db, chat_id, matches[0].id)
-
-    async def _tick(self, db: AsyncSession, chat_id: int, item_id: UUID) -> _Reply:
-        item: Any = await shopping_generate.mark_purchased(db, item_id, purchased=True)
-        if item is None:
-            return _Reply(messages.list_changed_text(), "gone")
-        last = self._last_lists.get(chat_id)
-        if last is not None and item_id in last.ids:
-            last.ticked.add(item_id)
-        await broadcast_shopping_list_update(
-            shopping_list_item_id=item.id,
-            action="purchased",
-            name=item.name,
-            quantity=item.quantity,
-            unit=item.unit,
-            priority=item.priority,
-            is_purchased=item.is_purchased,
-        )
-        return _Reply(messages.bought_text(str(item.name)), "ticked")
+            reply, _ = await self._bought_number_with_item(chat_id, int(args))
+            return reply
+        reply, _ = await self._bought_name_with_item(chat_id, args)
+        return reply
 
     async def _used(self, args: str) -> _Reply:
         try:
@@ -345,6 +346,262 @@ class Commands:
             ),
             "consumed",
         )
+
+    async def _plain_add(
+        self, chat_id: int, items: Sequence[ShoppingAddIntent]
+    ) -> _Reply:
+        bounded = items[:MAX_NL_ITEMS]
+        if not bounded:
+            return _Reply(messages.nl_unclear_text(), "unclear")
+
+        understood_parts: list[tuple[str, Decimal | None, str | None]] = []
+        outcome_lines: list[str] = []
+        created_items: list[_UndoItem] = []
+
+        for entry in bounded:
+            amount = Decimal(str(entry.amount)) if entry.amount is not None else None
+            understood_parts.append((entry.name, amount, entry.unit))
+            async with self.session_factory() as db:
+                product: Any
+                try:
+                    product = await product_for_request(
+                        db, name=entry.name, product_id=None
+                    )
+                except (ProductNotFound, AmbiguousProduct):
+                    product = None
+                unit = entry.unit or (str(product.default_unit) if product else "pcs")
+                name = str(product.canonical_name) if product else entry.name
+                item_in = ha_service.shopping_add_item(name, amount or Decimal(1), unit)
+                if product is not None:
+                    item_in = item_in.model_copy(
+                        update={"product_master_id": product.id}
+                    )
+                created: Any = await shopping_generate.create_item(db, item_in)
+                snapshot = dict(
+                    shopping_list_item_id=created.id,
+                    name=created.name,
+                    quantity=created.quantity,
+                    unit=created.unit,
+                    priority=created.priority,
+                )
+
+            await broadcast_shopping_list_update(
+                action="created", is_purchased=False, **snapshot
+            )
+            created_items.append(
+                _UndoItem(
+                    item_id=snapshot["shopping_list_item_id"],
+                    name=str(snapshot["name"]),
+                )
+            )
+            outcome_lines.append(
+                messages.added_text(
+                    str(snapshot["name"]),
+                    Decimal(snapshot["quantity"]),
+                    str(snapshot["unit"]),
+                    linked=product is not None,
+                )
+            )
+
+        self._last_undos[chat_id] = _LastUndo(kind="add", items=tuple(created_items))
+        return _Reply(
+            messages.plain_action_reply(
+                messages.understood_add_text(understood_parts),
+                outcome_lines,
+                can_undo=True,
+            ),
+            "added",
+        )
+
+    async def _plain_bought(self, chat_id: int, targets: Sequence[str]) -> _Reply:
+        bounded = targets[:MAX_NL_ITEMS]
+        if not bounded:
+            return _Reply(messages.nl_unclear_text(), "unclear")
+
+        outcome_lines: list[str] = []
+        ticked_items: list[_UndoItem] = []
+
+        for target in bounded:
+            if _NUMBER.match(target):
+                reply, ticked = await self._bought_number_with_item(
+                    chat_id, int(target)
+                )
+            else:
+                reply, ticked = await self._bought_name_with_item(chat_id, target)
+            outcome_lines.append(reply.text)
+            if ticked is not None:
+                ticked_items.append(ticked)
+
+        if ticked_items:
+            self._last_undos[chat_id] = _LastUndo(
+                kind="bought", items=tuple(ticked_items)
+            )
+        return _Reply(
+            messages.plain_action_reply(
+                messages.understood_bought_text(bounded),
+                outcome_lines,
+                can_undo=bool(ticked_items),
+            ),
+            "ticked" if ticked_items else "no_match",
+        )
+
+    async def _bought_number_with_item(
+        self, chat_id: int, number: int
+    ) -> tuple[_Reply, _UndoItem | None]:
+        last = self._last_lists.get(chat_id)
+        if last is None:
+            return _Reply(messages.list_changed_text(), "no_list"), None
+        if not 1 <= number <= len(last.ids):
+            return (
+                _Reply(
+                    messages.no_such_number_text(number, len(last.ids)), "out_of_range"
+                ),
+                None,
+            )
+        target = last.ids[number - 1]
+        if target in last.ticked:
+            return _Reply(messages.bought_text(last.names[number - 1]), "already"), None
+
+        async with self.session_factory() as db:
+            rows: list[Any] = await crud_shopping.get_all(db, limit=LIST_LIMIT)
+            if [row.id for row in rows] != last.still_open():
+                return _Reply(messages.list_changed_text(), "stale"), None
+            return await self._tick_with_item(db, chat_id, target)
+
+    async def _bought_name_with_item(
+        self, chat_id: int, name: str
+    ) -> tuple[_Reply, _UndoItem | None]:
+        async with self.session_factory() as db:
+            rows: list[Any] = await crud_shopping.get_all(db, limit=LIST_LIMIT)
+            matches = _match_open_rows(rows, name)
+            if not matches:
+                return _Reply(messages.bought_not_found_text(name), "not_found"), None
+            if len(matches) > 1:
+                return (
+                    _Reply(
+                        messages.bought_ambiguous_text(
+                            [str(row.name) for row in matches]
+                        ),
+                        "ambiguous",
+                    ),
+                    None,
+                )
+            return await self._tick_with_item(db, chat_id, matches[0].id)
+
+    async def _tick_with_item(
+        self, db: AsyncSession, chat_id: int, item_id: UUID
+    ) -> tuple[_Reply, _UndoItem | None]:
+        item: Any = await shopping_generate.mark_purchased(db, item_id, purchased=True)
+        if item is None:
+            return _Reply(messages.list_changed_text(), "gone"), None
+        last = self._last_lists.get(chat_id)
+        if last is not None and item_id in last.ids:
+            last.ticked.add(item_id)
+        await broadcast_shopping_list_update(
+            shopping_list_item_id=item.id,
+            action="purchased",
+            name=item.name,
+            quantity=item.quantity,
+            unit=item.unit,
+            priority=item.priority,
+            is_purchased=item.is_purchased,
+        )
+        return (
+            _Reply(messages.bought_text(str(item.name)), "ticked"),
+            _UndoItem(item_id=item.id, name=str(item.name)),
+        )
+
+    async def _undo(self, chat_id: int) -> _Reply:
+        last = self._last_undos.pop(chat_id, None)
+        if last is None:
+            return _Reply(messages.nothing_to_undo_text(), "nothing_to_undo")
+
+        undone_names: list[str] = []
+        if last.kind == "add":
+            for entry in last.items:
+                snapshot: dict[str, Any] | None = None
+                async with self.session_factory() as db:
+                    item: Any = await crud_shopping.get(db, id=entry.item_id)
+                    if item is None:
+                        continue
+                    snapshot = dict(
+                        shopping_list_item_id=item.id,
+                        name=item.name,
+                        quantity=item.quantity,
+                        unit=item.unit,
+                        priority=item.priority,
+                    )
+                    await db.delete(item)
+                    await db.commit()
+                if snapshot is not None:
+                    await broadcast_shopping_list_update(
+                        action="deleted", is_purchased=None, **snapshot
+                    )
+                    undone_names.append(str(snapshot["name"]))
+            if not undone_names:
+                return _Reply(messages.nothing_to_undo_text(), "already_gone")
+            return _Reply(messages.undone_add_text(undone_names), "undone_add")
+
+        for entry in last.items:
+            snapshot = None
+            async with self.session_factory() as db:
+                item = await shopping_generate.mark_purchased(
+                    db, entry.item_id, purchased=False
+                )
+                if item is None:
+                    continue
+                snapshot = dict(
+                    shopping_list_item_id=item.id,
+                    name=item.name,
+                    quantity=item.quantity,
+                    unit=item.unit,
+                    priority=item.priority,
+                )
+            if snapshot is not None:
+                last_list = self._last_lists.get(chat_id)
+                if last_list is not None:
+                    last_list.ticked.discard(entry.item_id)
+                await broadcast_shopping_list_update(
+                    action="purchased", is_purchased=False, **snapshot
+                )
+                undone_names.append(str(snapshot["name"]))
+        if not undone_names:
+            return _Reply(messages.nothing_to_undo_text(), "already_gone")
+        return _Reply(messages.undone_bought_text(undone_names), "undone_bought")
+
+
+def _row_match_names(row: Any) -> list[str]:
+    names = [str(row.name)]
+    product = getattr(row, "product_master", None)
+    if product is not None:
+        canonical = getattr(product, "canonical_name", None)
+        if isinstance(canonical, str) and canonical.strip():
+            names.append(canonical)
+        display_names = getattr(product, "display_names", None)
+        if isinstance(display_names, dict):
+            for value in display_names.values():
+                if isinstance(value, str) and value.strip():
+                    names.append(value)
+    return names
+
+
+def _match_open_rows(rows: Sequence[Any], target: str) -> list[Any]:
+    """Match an open shopping row by exact or substring name, including linked product names."""
+    key = target.strip().casefold()
+    if not key:
+        return []
+    exact = [
+        row
+        for row in rows
+        if any(candidate.casefold() == key for candidate in _row_match_names(row))
+    ]
+    if exact:
+        return exact
+    return [
+        row
+        for row in rows
+        if any(key in candidate.casefold() for candidate in _row_match_names(row))
+    ]
 
 
 def _ambiguous(name: str, exc: AmbiguousProduct) -> _Reply:

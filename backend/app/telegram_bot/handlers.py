@@ -5,9 +5,12 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 from uuid import UUID
 
+import httpx
+
 from app.core.logging import get_logger
 from app.schemas.receipt import ReceiptResponse
-from app.services import receipt_queue
+from app.services import gpuqueue, receipt_queue
+from app.services.llm_http import LLMAuthError
 from app.services.receipt_ingest import (
     ALLOWED_CONTENT_TYPES,
     UnsupportedReceiptType,
@@ -16,6 +19,11 @@ from app.services.receipt_ingest import (
 from app.telegram_bot import messages
 from app.telegram_bot.client import MAX_FILE_BYTES, TelegramError
 from app.telegram_bot.commands import Commands, SessionFactory
+from app.telegram_bot.nl_router import (
+    NLClassifier,
+    NLClassifierUnavailable,
+    classify_shopping_message,
+)
 
 logger = get_logger(__name__)
 
@@ -51,12 +59,14 @@ class BotHandler:
         session_factory: SessionFactory,
         notifier: Notifier,
         allowed_chat_ids: Iterable[int],
+        nl_classifier: NLClassifier | None = None,
     ):
         self.client = client
         self.session_factory = session_factory
         self.notifier = notifier
         self.allowed_chat_ids = frozenset(allowed_chat_ids)
         self.commands = Commands(session_factory)
+        self.nl_classifier: NLClassifier = nl_classifier or classify_shopping_message
 
     async def handle_update(self, update: dict[str, Any]) -> None:
         message = update.get("message")
@@ -80,15 +90,31 @@ class BotHandler:
 
         incoming = _incoming_file(message)
         if incoming is None:
-            # Slash commands only (CL3); plain text keeps the help reply
-            reply = (
-                await self.commands.handle(chat_id, text)
-                if text.startswith("/")
-                else messages.help_text()
-            )
+            if not text:
+                reply = messages.help_text()
+            elif text.startswith("/"):
+                reply = await self.commands.handle(chat_id, text)
+            else:
+                reply = await self._handle_plain_text(chat_id, text)
             await self.client.send_message(chat_id, reply)
             return
         await self._receive(chat_id, incoming)
+
+    async def _handle_plain_text(self, chat_id: int, text: str) -> str:
+        try:
+            intent = await self.nl_classifier(text)
+        except (
+            NLClassifierUnavailable,
+            LLMAuthError,
+            gpuqueue.GpuQueueError,
+            httpx.HTTPError,
+        ) as exc:
+            logger.warning(
+                "Telegram NL classification unavailable",
+                extra={"chat_id": chat_id, "error_type": type(exc).__name__},
+            )
+            return messages.nl_unavailable_text()
+        return await self.commands.handle_plain(chat_id, intent)
 
     async def _receive(self, chat_id: int, incoming: _IncomingFile) -> None:
         if incoming.content_type not in ALLOWED_CONTENT_TYPES:

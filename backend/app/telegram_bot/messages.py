@@ -71,7 +71,11 @@ def help_text() -> str:
         "/lisaa <nimi> [määrä] [yksikkö] - lisää listalle, esim. /lisaa maito 2 l\n"
         "/ostettu <numero tai nimi> - merkitse rivi ostetuksi, esim. /ostettu 2\n"
         "/kaytetty <nimi> [määrä] [yksikkö] - kirjaa käytetyksi, esim. /kaytetty maito 2 dl\n"
-        "/ohje - tämä ohje"
+        "/peru - peruuta edellinen viestillä tehty ostoslistamuutos\n"
+        "/ohje - tämä ohje\n"
+        "\n"
+        "Voit myös kirjoittaa ostoslistasta suomeksi, esim. "
+        '"lisää maitoa ja leipää", "mitä kauppalistalla on?" tai "ostin maidon".'
     )
 
 
@@ -343,3 +347,72 @@ def insufficient_text(name: str, available: Decimal, unit: str) -> str:
 
 def invalid_consume_text(reason: str) -> str:
     return f"Mitään ei muutettu: {reason[:200]}"
+
+
+# Plain-message shopping replies & undo (MS2)
+
+
+def understood_list_text() -> str:
+    return "Ymmärsin: näytä ostoslista."
+
+
+def understood_add_text(
+    items: Sequence[tuple[str, Decimal | None, str | None]],
+) -> str:
+    parts: list[str] = []
+    for name, amount, unit in items:
+        label = _short(name)
+        if amount is not None and unit is not None:
+            parts.append(f"{label} ({amount_text(amount)} {unit_text(unit)})")
+        elif amount is not None:
+            parts.append(f"{label} ({amount_text(amount)})")
+        else:
+            parts.append(label)
+    return f"Ymmärsin: lisää {', '.join(parts)}."[:TELEGRAM_TEXT_LIMIT]
+
+
+def understood_bought_text(targets: Sequence[str]) -> str:
+    shown = ", ".join(_short(target) for target in targets)
+    return f"Ymmärsin: merkitse ostetuksi {shown}."[:TELEGRAM_TEXT_LIMIT]
+
+
+def plain_action_reply(
+    understood: str,
+    lines: Sequence[str],
+    *,
+    can_undo: bool,
+) -> str:
+    parts = [understood, *lines]
+    if can_undo:
+        parts.append("Voit perua komennolla /peru.")
+    return "\n".join(parts)[:TELEGRAM_TEXT_LIMIT]
+
+
+def undone_add_text(names: Sequence[str]) -> str:
+    shown = ", ".join(_short(name) for name in names)
+    return f"Peruttu: poistettu listalta {shown}."[:TELEGRAM_TEXT_LIMIT]
+
+
+def undone_bought_text(names: Sequence[str]) -> str:
+    shown = ", ".join(_short(name) for name in names)
+    return f"Peruttu: palautettu listalle {shown}."[:TELEGRAM_TEXT_LIMIT]
+
+
+def nothing_to_undo_text() -> str:
+    return "Ei peruttavaa muutosta."
+
+
+def nl_unclear_text() -> str:
+    return (
+        "En ollut varma, mitä tarkoitit, joten mitään ei muutettu.\n"
+        'Kokeile esimerkiksi "lisää maitoa ja leipää", '
+        '"mitä kauppalistalla on?" tai "ostin maidon", '
+        "tai katso komennot komennolla /ohje."
+    )
+
+
+def nl_unavailable_text() -> str:
+    return (
+        "Tavallisten viestien ymmärtäminen ei ole juuri nyt käytettävissä. "
+        "Komennot (/lista, /lisaa, /ostettu, /ohje) toimivat normaalisti."
+    )
