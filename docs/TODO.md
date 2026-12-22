@@ -69,7 +69,7 @@ Starts when Phase 1 is done. The three tracks touch mostly separate code, so the
 | RC5 | Missing recipe ingredients to the shopping list | M | merged (#251); not yet seen on the homelab |
 | MS1 | Telegram bot replies and commands in Finnish (all replies are English today) | S | merged (#244); not yet seen on the homelab |
 | MS2 | Plain messages about shopping: "lisää maitoa ja leipää", "mitä kauppalistalla on?", "ostin maidon" | M | merged (#267); not yet seen on the homelab |
-| MS3 | Plain questions about stock: "onko meillä maitoa?", "mikä vanhenee?" | M | ready (after MS2 #267) |
+| MS3 | Plain questions about stock: "onko meillä maitoa?", "mikä vanhenee?" | M | merged (#269); not yet seen on the homelab |
 | CL1 | Confirm a fully matched receipt from Telegram | M | after RV1, ruling D5 |
 | RC6, AG8 | Substitutions; recipe commands for the agent | M | merged (#256 RC6; #254 AG8, #258 AG8b swaps CLI/skill, #262 AG8c import CLI/skill); not yet seen on the homelab |
 
@@ -3181,4 +3181,4 @@ only from the fridge view; fridge-to-recipes entry stays part of later RC7 incre
 
 **Ticking a shopping item bought offers to add it to stock, never automatically (operator, 2026-12-22, D3 / SH1, #265)** — Ticking an item bought on `/shopping` never auto-adds to stock (a receipt would add the same food again). Instead it shows a dismissible inline offer while keeping the Undo toast, and bought rows expose an add-to-stock action opening the shared `AddItemSheet` pre-filled.
 
-**Telegram bot may use the local model for plain Finnish messages onto existing commands (operator, 2026-12-22, D4 / MS2–MS3, #267)** — Plain Finnish messages are classified via the local model into existing commands only (no arbitrary writes or product creation). The bot repeats what it understood in Finnish, applies changes with `/peru` undo, asks when unclear, and still resolves product names by exact key.
+**Telegram bot may use the local model for plain Finnish messages onto existing commands (operator, 2026-12-22, D4 / MS2–MS3, #267, #269)** — Plain Finnish messages are classified via the local model into existing commands only (no arbitrary writes or product creation). The bot repeats what it understood in Finnish, applies shopping changes with `/peru` undo, answers stock/expiring questions read-only, asks when unclear, and still resolves product names by exact key.
