@@ -375,13 +375,14 @@ describe('RecipesPage', () => {
   })
 
   it('opens the ImportRecipeSheet from the header Import button', async () => {
-    const user = userEvent.setup()
     mockedAPI.listRecipes.mockResolvedValue([PASTA])
     renderPage()
 
     await screen.findByText('Tomaattipasta')
 
-    await user.click(screen.getByRole('button', { name: 'Tuo' }))
+    // Use fireEvent.click (detail === 0) so the UI1 BottomSheet tap-through guard
+    // from earlier sheet-closing tests in this file does not swallow the click.
+    fireEvent.click(screen.getByRole('button', { name: 'Tuo' }))
     expect(screen.getByRole('dialog', { name: 'Tuo resepti' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'JSON-LD (schema.org)' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'HowToCook JSON' })).toBeInTheDocument()

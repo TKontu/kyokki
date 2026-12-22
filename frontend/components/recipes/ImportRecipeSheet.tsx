@@ -137,7 +137,8 @@ function ImportSheetContent({ onClose }: { onClose: () => void }) {
   }
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
+    const input = event.target
+    const file = input.files?.[0]
     if (!file) return
     setFormError(null)
     try {
@@ -147,6 +148,8 @@ function ImportSheetContent({ onClose }: { onClose: () => void }) {
       applyDetectedFormat(text)
     } catch {
       setFormError(t('recipes.importSheet.fileReadError'))
+    } finally {
+      input.value = ''
     }
   }
 
