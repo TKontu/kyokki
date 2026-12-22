@@ -109,9 +109,8 @@ Rules (operator, 2026-10-18):
   It can be forgotten. A cook (RC4) and a dry run deduct the swap's product.
 - **Availability stays honest**: RC3 reports swaps separately.
 
-### RC7 — iPad screens (frontend, owns `lib/i18n`) — initial screens (#247), availability UI (#250), cook/shopping UI (#255), and swaps/fridge entry (#259) merged; file import follows
-- Initial screens merged in #247 (`/recipes`, `/recipes/[id]`, `Reseptit` tab in `AppShell`, servings stepper, sections/steps/timers, explicit ingredient product linking, manual create/edit/delete, `recipe_update` live invalidation, Finnish/English i18n); availability badges and "Can cook now" / "Uses what's expiring" filters merged in #250; Cook dry-run sheet with Undo (`RC4`) and "Add missing to shopping" (`RC5`) merged in #255; swaps UI (`SwapIngredientSheet`, honest swap reporting, `CookRecipeSheet` swaps) and fridge-to-recipes entry merged in #259; not yet seen on the iPad.
-- Remaining increment: import from a file (`RC2`).
+### RC7 — iPad screens (frontend, owns `lib/i18n`) — merged (#247, #250, #255, #259, #263)
+- Initial screens merged in #247 (`/recipes`, `/recipes/[id]`, `Reseptit` tab in `AppShell`, servings stepper, sections/steps/timers, explicit ingredient product linking, manual create/edit/delete, `recipe_update` live invalidation, Finnish/English i18n); availability badges and "Can cook now" / "Uses what's expiring" filters merged in #250; Cook dry-run sheet with Undo (`RC4`) and "Add missing to shopping" (`RC5`) merged in #255; swaps UI (`SwapIngredientSheet`, honest swap reporting, `CookRecipeSheet` swaps) and fridge-to-recipes entry merged in #259; file/paste recipe import (`ImportRecipeSheet`, `json_ld` + `howtocook` auto-detect, dry-run preview, `conflict_edited` overwrite guard) merged in #263; not yet seen on the iPad.
 
 ### Agent surface
 The endpoints above are the agent's endpoints: AG1 scopes (`recipes:read`, `recipes:write`),
