@@ -15,6 +15,7 @@ import {
   useRecipe,
   useRecipeAvailability,
   useCreateRecipe,
+  useImportRecipe,
   useUpdateRecipe,
   useDeleteRecipe,
   useLinkIngredientProduct,
@@ -27,6 +28,7 @@ import type {
   Recipe,
   RecipeAvailability,
   RecipeCookResponse,
+  RecipeImportResponse,
   RecipeSwapListResponse,
 } from '@/types/recipe'
 
@@ -38,6 +40,7 @@ jest.mock('@/lib/api/recipes', () => ({
     getRecipe: jest.fn(),
     getRecipeAvailability: jest.fn(),
     createRecipe: jest.fn(),
+    importRecipe: jest.fn(),
     updateRecipe: jest.fn(),
     deleteRecipe: jest.fn(),
     linkIngredientProduct: jest.fn(),
@@ -353,6 +356,86 @@ describe('useRecipes hooks', () => {
       })
     })
     expect(mockedAPI.forgetIngredientSwap).toHaveBeenCalledWith('rec-1', 'ing-1', 'swap-1')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.all })
+  })
+
+  it('useImportRecipe skips invalidation on dry_run and unchanged, invalidates on create/update', async () => {
+    const basePreview: RecipeImportResponse['preview'] = {
+      name: 'Makaronilaatikko',
+      description: null,
+      servings: 4,
+      total_time_minutes: 60,
+      active_time_minutes: 20,
+      difficulty: 'easy',
+      tags: ['arki'],
+      source_url: null,
+      source_id: 'src-1',
+      source_hash: 'sha256:1',
+      language: 'fi',
+      sections: [],
+      steps: [],
+      ingredients: [],
+    }
+    const dryResponse: RecipeImportResponse = {
+      action: 'create',
+      dry_run: true,
+      recipe: null,
+      preview: basePreview,
+      unlinked_ingredients: [],
+      warnings: [],
+    }
+    const unchangedResponse: RecipeImportResponse = {
+      action: 'unchanged',
+      dry_run: false,
+      recipe: SAMPLE_RECIPE,
+      preview: basePreview,
+      unlinked_ingredients: [],
+      warnings: [],
+    }
+    const createdResponse: RecipeImportResponse = {
+      action: 'create',
+      dry_run: false,
+      recipe: SAMPLE_RECIPE,
+      preview: basePreview,
+      unlinked_ingredients: [],
+      warnings: [],
+    }
+
+    mockedAPI.importRecipe
+      .mockResolvedValueOnce(dryResponse)
+      .mockResolvedValueOnce(unchangedResponse)
+      .mockResolvedValueOnce(createdResponse)
+
+    const { queryClient, Wrapper } = createWrapper()
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries')
+
+    const { result } = renderHook(() => useImportRecipe(), { wrapper: Wrapper })
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        format: 'json_ld',
+        payload: { '@type': 'Recipe', name: 'Makaronilaatikko' },
+        dry_run: true,
+      })
+    })
+    expect(invalidate).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        format: 'json_ld',
+        payload: { '@type': 'Recipe', name: 'Makaronilaatikko' },
+        dry_run: false,
+      })
+    })
+    expect(invalidate).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        format: 'json_ld',
+        payload: { '@type': 'Recipe', name: 'Makaronilaatikko' },
+        dry_run: false,
+      })
+    })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.all })
   })
 })

@@ -18,6 +18,7 @@ import type {
   IngredientProductLinkRequest,
   RecipeCookRequest,
   RecipeCreate,
+  RecipeImportRequest,
   RecipeListParams,
   RecipeSwapIn,
   RecipeUpdate,
@@ -96,6 +97,25 @@ export function useCreateRecipe() {
     retry: false,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: recipeKeys.all })
+    },
+  })
+}
+
+/**
+ * Mutation: import a recipe (dry-run preview or save) via POST /api/recipes/import (RC2).
+ * Invalidates recipe queries only when a real import creates or updates a recipe.
+ */
+export function useImportRecipe() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    meta: { label: 'status.action.save' },
+    mutationFn: (body: RecipeImportRequest) => recipesAPI.importRecipe(body),
+    retry: false,
+    onSuccess: (result) => {
+      if (!result.dry_run && result.action !== 'unchanged') {
+        queryClient.invalidateQueries({ queryKey: recipeKeys.all })
+      }
     },
   })
 }

@@ -9,6 +9,7 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
+import { ImportRecipeSheet } from '@/components/recipes/ImportRecipeSheet'
 import { RecipeFormSheet } from '@/components/recipes/RecipeFormSheet'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
@@ -133,6 +134,7 @@ function RecipesPageContent() {
   )
   const [knownTags, setKnownTags] = useState<string[]>([])
   const [createOpen, setCreateOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
 
   useEffect(() => {
     setAvailabilityFilter(parseFilterParam(urlFilter))
@@ -207,9 +209,14 @@ function RecipesPageContent() {
         <h1 className="text-2xl font-bold text-ui-text dark:text-ui-dark-text">
           {t('recipes.title')}
         </h1>
-        <Button type="button" variant="primary" onClick={() => setCreateOpen(true)}>
-          {t('recipes.newRecipe')}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="secondary" onClick={() => setImportOpen(true)}>
+            {t('recipes.importRecipe')}
+          </Button>
+          <Button type="button" variant="primary" onClick={() => setCreateOpen(true)}>
+            {t('recipes.newRecipe')}
+          </Button>
+        </div>
       </header>
 
       <div className="space-y-3">
@@ -365,6 +372,7 @@ function RecipesPageContent() {
       )}
 
       <RecipeFormSheet open={createOpen} onClose={() => setCreateOpen(false)} />
+      <ImportRecipeSheet open={importOpen} onClose={() => setImportOpen(false)} />
     </main>
   )
 }

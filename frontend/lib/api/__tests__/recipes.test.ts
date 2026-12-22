@@ -10,6 +10,7 @@ import recipesAPI, {
   getRecipe,
   getRecipeAvailability,
   createRecipe,
+  importRecipe,
   updateRecipe,
   deleteRecipe,
   linkIngredientProduct,
@@ -22,6 +23,7 @@ import type {
   Recipe,
   RecipeAvailability,
   RecipeCookResponse,
+  RecipeImportResponse,
   RecipeIngredient,
   RecipeSwapListResponse,
   RecipeSwapOut,
@@ -449,5 +451,79 @@ describe('recipesAPI', () => {
     await forgetIngredientSwap('rec-1', 'ing-1', 'swap-1')
     expect(called).toBe(true)
     expect(recipesAPI.forgetIngredientSwap).toBe(forgetIngredientSwap)
+  })
+
+  it('imports a recipe via POST /recipes/import (dry-run and real import)', async () => {
+    const previewResponse: RecipeImportResponse = {
+      action: 'create',
+      dry_run: true,
+      recipe: null,
+      preview: {
+        name: 'Tomato Pasta',
+        description: 'Quick weeknight pasta',
+        servings: 4,
+        total_time_minutes: 25,
+        active_time_minutes: 15,
+        difficulty: 'easy',
+        tags: ['pasta'],
+        source_url: 'https://example.com/pasta',
+        source_id: 'https://example.com/pasta',
+        source_hash: 'sha256:abc',
+        language: 'fi',
+        sections: [],
+        steps: [
+          {
+            order: 0,
+            section_order: null,
+            text: 'Boil the pasta',
+            timer_min_seconds: 480,
+            timer_max_seconds: null,
+            completion_criterion: null,
+          },
+        ],
+        ingredients: [
+          {
+            order: 0,
+            section_order: null,
+            name: 'Penne',
+            amount: 400,
+            unit: 'g',
+            note: null,
+            optional: false,
+            product_master_id: null,
+            product_name: null,
+            link_source: null,
+          },
+        ],
+      },
+      unlinked_ingredients: ['Penne'],
+      warnings: [],
+    }
+
+    let seenBody: unknown
+    server.use(
+      http.post(`${API_URL}/recipes/import`, async ({ request }) => {
+        seenBody = await request.json()
+        return HttpResponse.json(previewResponse)
+      })
+    )
+
+    const result = await importRecipe({
+      format: 'json_ld',
+      payload: { '@type': 'Recipe', name: 'Tomato Pasta' },
+      dry_run: true,
+      source_url: 'https://example.com/pasta',
+      force: false,
+    })
+
+    expect(seenBody).toEqual({
+      format: 'json_ld',
+      payload: { '@type': 'Recipe', name: 'Tomato Pasta' },
+      dry_run: true,
+      source_url: 'https://example.com/pasta',
+      force: false,
+    })
+    expect(result).toEqual(previewResponse)
+    expect(recipesAPI.importRecipe).toBe(importRecipe)
   })
 })

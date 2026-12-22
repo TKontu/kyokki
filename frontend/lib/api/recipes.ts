@@ -13,6 +13,8 @@ import type {
   RecipeCookRequest,
   RecipeCookResponse,
   RecipeCreate,
+  RecipeImportRequest,
+  RecipeImportResponse,
   RecipeIngredient,
   RecipeListParams,
   RecipeSwapIn,
@@ -40,6 +42,11 @@ export async function getRecipe(id: string, servings?: number): Promise<Recipe> 
 /** Create a new recipe with sections, steps, and auto-linked ingredients. */
 export async function createRecipe(data: RecipeCreate): Promise<Recipe> {
   return apiClient.post<Recipe>('/recipes', data)
+}
+
+/** Import a recipe from schema.org JSON-LD or HowToCook Format 1 JSON (RC2). */
+export async function importRecipe(body: RecipeImportRequest): Promise<RecipeImportResponse> {
+  return apiClient.post<RecipeImportResponse>('/recipes/import', body)
 }
 
 /** Update recipe metadata and optionally replace sections, steps, or ingredients. */
@@ -139,6 +146,7 @@ const recipesAPI = {
   getRecipe,
   getRecipeAvailability,
   createRecipe,
+  importRecipe,
   updateRecipe,
   deleteRecipe,
   linkIngredientProduct,
