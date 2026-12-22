@@ -19,6 +19,7 @@ from kyokki.api import USAGE, Api, CliError
 LOCATIONS = ["main_fridge", "freezer", "pantry"]
 PRIORITIES = ["urgent", "normal", "low"]
 EXPORT_FORMATS = ["text", "markdown"]
+IMPORT_FORMATS = ["auto", "json_ld", "howtocook"]
 UNITS_HELP = (
     "dl, tsp, tbsp, g, pcs (l, ml, kg and the like are converted by the server)"
 )
@@ -1316,6 +1317,57 @@ def add_recipe_commands(top: "argparse._SubParsersAction[Parser]") -> None:
         help="confirmed swap id (UUID), from kyokki recipe swaps",
     )
     add_connection_options(swap_forget, top=False)
+
+    import_cmd = leaf(
+        recipe,
+        "import",
+        summary="import a recipe from JSON-LD or HowToCook Format 1 JSON",
+        description="Import a recipe from a local JSON file (or - for stdin) in\n"
+        "schema.org JSON-LD or HowToCook Format 1 format. Import never creates\n"
+        "products; unlinked ingredients are reported so they can be linked\n"
+        "later. Use --dry-run first to preview the import. Re-importing a\n"
+        "recipe that was edited in Kyokki exits 6 (conflict) unless --force is\n"
+        "passed. --source-url attaches metadata only; the CLI never fetches URLs.",
+        examples=[
+            "kyokki recipe import recipe.json --dry-run",
+            "kyokki recipe import recipe.json --source-url https://example.com/recipe",
+            "kyokki recipe import - --format howtocook --dry-run",
+        ],
+        handler=commands.recipe_import,
+    )
+    import_cmd.add_argument(
+        "file",
+        metavar="FILE",
+        help="path to a JSON file, or - to read from stdin",
+    )
+    import_cmd.add_argument(
+        "--format",
+        choices=IMPORT_FORMATS,
+        default="auto",
+        help="input format: auto, json_ld, or howtocook (default: auto)",
+    )
+    import_cmd.add_argument(
+        "--source-url",
+        metavar="URL",
+        help="source URL metadata to attach (the CLI never fetches URLs)",
+    )
+    import_cmd.add_argument(
+        "--source-hash",
+        metavar="HASH",
+        help="override content hash metadata for re-import deduplication",
+    )
+    import_cmd.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="preview the import without saving; change nothing (no Idempotency-Key)",
+    )
+    import_cmd.add_argument(
+        "--force",
+        action="store_true",
+        help="overwrite a previously imported recipe that was edited in Kyokki",
+    )
+    add_idempotency_option(import_cmd)
+    add_connection_options(import_cmd, top=False)
 
 
 # --- running ------------------------------------------------------------------

@@ -5,8 +5,10 @@ terminal. The CLI picks one; the handler never prints.
 """
 
 import argparse
+import json
 import mimetypes
 import re
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -1470,3 +1472,106 @@ def recipe_swap_forget(ctx: Context) -> Outcome:
         return f"Forgot swap {a.swap_id}"
 
     return Outcome(document, human)
+
+
+def _read_import_text(file_arg: str) -> str:
+    if file_arg == "-":
+        try:
+            return sys.stdin.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise usage_error(f"cannot read stdin: {exc}") from None
+    path = Path(file_arg)
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise usage_error(f"cannot read {file_arg!r}: {exc}") from None
+
+
+def _detect_import_format(parsed: Any) -> str:
+    if isinstance(parsed, dict):
+        fmt_val = parsed.get("format")
+        is_howtocook = (
+            not isinstance(fmt_val, bool) and fmt_val == 1 and "ingredients" in parsed
+        )
+        is_json_ld = any(k in parsed for k in ("@type", "@graph", "@context"))
+        if is_howtocook and not is_json_ld:
+            return "howtocook"
+        if is_json_ld and not is_howtocook:
+            return "json_ld"
+    elif isinstance(parsed, list) and any(
+        isinstance(item, dict)
+        and any(k in item for k in ("@type", "@graph", "@context"))
+        for item in parsed
+    ):
+        return "json_ld"
+    raise usage_error(
+        "cannot detect recipe import format; pass --format json_ld or "
+        "--format howtocook"
+    )
+
+
+def recipe_import(ctx: Context) -> Outcome:
+    a = ctx.args
+    raw = _read_import_text(a.file)
+    source_label = "stdin" if a.file == "-" else repr(a.file)
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise usage_error(f"invalid JSON in {source_label}: {exc}") from None
+
+    fmt = _detect_import_format(parsed) if a.format == "auto" else a.format
+    payload: dict[str, Any] | str = parsed if isinstance(parsed, dict) else raw
+    answer = ctx.api.import_recipe(
+        fmt=fmt,
+        payload=payload,
+        dry_run=a.dry_run,
+        source_url=a.source_url,
+        source_hash=a.source_hash,
+        force=a.force,
+        idempotency_key=None if a.dry_run else ctx.idempotency_key,
+    )
+    result = answer.body
+
+    def human() -> str:
+        action = str(result.get("action", ""))
+        dry = bool(result.get("dry_run"))
+        recipe = result.get("recipe") or {}
+        preview = result.get("preview") or {}
+        name = str(recipe.get("name") or preview.get("name") or "")
+        verb = "Would import" if dry else "Imported"
+        lines = [f"{verb} ({action}): {name}"]
+        if recipe.get("id"):
+            lines.append(f"id: {recipe['id']}")
+        servings = (
+            recipe.get("servings")
+            if recipe.get("servings") is not None
+            else preview.get("servings")
+        )
+        ingredients = (
+            recipe.get("ingredients") if recipe else preview.get("ingredients")
+        ) or []
+        steps = (recipe.get("steps") if recipe else preview.get("steps")) or []
+        summary_parts: list[str] = []
+        if servings is not None:
+            summary_parts.append(f"{output.number(servings)} servings")
+        ing_count = len(ingredients)
+        step_count = len(steps)
+        summary_parts.append(f"{ing_count} ingredient{'s' if ing_count != 1 else ''}")
+        summary_parts.append(f"{step_count} step{'s' if step_count != 1 else ''}")
+        lines.append(", ".join(summary_parts))
+        if dry and action == "conflict_edited":
+            lines.append("note: recipe was edited in Kyokki; pass --force to overwrite")
+        unlinked = result.get("unlinked_ingredients") or []
+        if unlinked:
+            lines.append(
+                f"unlinked ingredients ({len(unlinked)}): "
+                + ", ".join(str(u) for u in unlinked)
+            )
+        warnings = result.get("warnings") or []
+        if warnings:
+            lines.append("warnings:")
+            for warning in warnings:
+                lines.append(f"  - {warning}")
+        return "\n".join(lines)
+
+    return Outcome(result, human, answer.replayed)

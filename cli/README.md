@@ -47,6 +47,7 @@ character is refused with exit 2 before anything is sent, without repeating it.
 | `kyokki recipe swaps RECIPE INGREDIENT [--suggest]` | List ranked substitution candidates for a recipe ingredient (`--suggest` adds model suggestions) |
 | `kyokki recipe swap-confirm RECIPE INGREDIENT PRODUCT [--ratio RATIO]` | Remember a confirmed swap for a recipe ingredient (never modifies product links) |
 | `kyokki recipe swap-forget RECIPE INGREDIENT SWAP_ID` | Forget a previously confirmed swap |
+| `kyokki recipe import FILE [--format auto\|json_ld\|howtocook] [--source-url URL] [--source-hash HASH] [--dry-run] [--force]` | Import a recipe from JSON-LD or HowToCook Format 1 JSON (file or `-` for stdin; never creates products) |
 
 A NAME that looks like a UUID is sent as a product id (`stock` commands). Units are `dl`,
 `tsp`, `tbsp`, `g` and `pcs`; the server converts `l`, `kg` and the like on write.
@@ -125,6 +126,7 @@ The recipe commands call `/api/recipes`:
 | `recipe swaps` | `GET /api/recipes/{ID}/ingredients/{IID}/swaps?suggest=false\|true` | 3 (no matching recipe or ingredient), 4 (ambiguous recipe or ingredient name) |
 | `recipe swap-confirm` | `POST /api/recipes/{ID}/ingredients/{IID}/swaps` `{product_id, ratio?}` | 3 (unknown recipe/ingredient/product), 4 (ambiguous recipe/ingredient/product) |
 | `recipe swap-forget` | `DELETE /api/recipes/{ID}/ingredients/{IID}/swaps/{SWAP_ID}` | 3 (no matching recipe, ingredient, or swap), 4 (ambiguous recipe or ingredient name) |
+| `recipe import` | `POST /api/recipes/import` `{format, payload, dry_run, force, source_url?, source_hash?}` | 2 (unreadable file, invalid JSON, ambiguous format, or 400 invalid), 6 (edited recipe conflict without `--force`, or reused key) |
 
 ## Output
 
@@ -136,9 +138,9 @@ When a name is ambiguous the candidates are printed in both modes.
 Where the CLI adds to or builds the document itself:
 
 - `stock add`, `stock consume`, `stock discard`, `product name add`, `shopping add`,
-  `shopping done`, `shopping remove`, `shopping generate` and `recipe cook` add
-  `"replayed": true|false`: true when the server replayed the answer to an earlier
-  request with the same Idempotency-Key instead of applying the change again.
+  `shopping done`, `shopping remove`, `shopping generate`, `recipe cook` and `recipe
+  import` add `"replayed": true|false`: true when the server replayed the answer to an
+  earlier request with the same Idempotency-Key instead of applying the change again.
 - `shopping remove` answers 204 with no body; the JSON is `{"id": ..., "removed":
   true, "replayed": ...}`.
 - `recipe swap-forget` answers 204 with no body; the JSON is `{"id": ..., "recipe_id":
@@ -176,7 +178,7 @@ the current UTC minute, so re-running the same command within the minute, with o
 without those flags, does not add or consume twice. `--idempotency-key KEY` sets one
 explicitly. A dry run sends none. The keyed mutations are `stock add`, `stock
 consume`, `stock discard`, `product name add`, `shopping add`, `shopping done`,
-`shopping remove`, `shopping generate` and `recipe cook`; `shopping done ID` and
+`shopping remove`, `shopping generate`, `recipe cook` and `recipe import`; `shopping done ID` and
 `shopping done ID --undo` are different command lines, so they get different keys. Neither `receipt
 upload` nor `receipt confirm` sends one (see above): upload is deduplicated by the
 server's own content hash instead, and confirm has no Idempotency-Key support at all.

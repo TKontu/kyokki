@@ -1,5 +1,8 @@
 """The token appears in no output: any command, any error, any help page."""
 
+import json
+from pathlib import Path
+
 import httpx
 import pytest
 from conftest import ITEM_ID, PRODUCT_ID, RECEIPT_ID, RECIPE_ID, TOKEN, FakeApi, Runner
@@ -248,6 +251,8 @@ def test_no_token_in_help(run: Runner, argv: list[str]) -> None:
             TOKEN,
         ],
         ["recipe", "cook", RECIPE_ID, "--swap", TOKEN],
+        ["recipe", "import", "--format", TOKEN, UPLOAD_FILE],
+        ["recipe", "import", UPLOAD_FILE, "--source-url", TOKEN],
     ],
 )
 def test_no_token_in_usage_errors(run: Runner, argv: list[str]) -> None:
@@ -357,3 +362,50 @@ def test_a_short_token_is_masked_too(
     result = run("stock", "list", "--location", short)
     assert result.code == 2
     assert short not in result.out + result.err
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry-run"])
+@pytest.mark.parametrize("answer", ANSWERS, ids=[a[0] for a in ANSWERS])
+@pytest.mark.parametrize("token_flag", [False, True], ids=["env", "flag"])
+def test_no_token_in_recipe_import_output(
+    api: FakeApi,
+    run: Runner,
+    mode: bool,
+    tmp_path: Path,
+    dry_run: bool,
+    answer: tuple[str, object],
+    token_flag: bool,
+) -> None:
+    payload_file = tmp_path / "recipe.json"
+    payload_file.write_text(
+        json.dumps({"@type": "Recipe", "name": "Test"}), encoding="utf-8"
+    )
+    _, response = answer
+    if response == "down":
+        api.down = True
+    elif isinstance(response, httpx.Response):
+        api.routes[("POST", "/api/recipes/import")] = response
+    else:
+        api.on(
+            "POST",
+            "/api/recipes/import",
+            body={
+                "action": "create",
+                "dry_run": dry_run,
+                "recipe": None,
+                "preview": {
+                    "name": f"Test {TOKEN}",
+                    "servings": 2,
+                    "steps": [],
+                    "ingredients": [],
+                },
+                "unlinked_ingredients": [],
+                "warnings": [f"echo {TOKEN}"],
+            },
+        )
+    extra = ["--token", TOKEN] if token_flag else []
+    cmd = ["recipe", "import", str(payload_file)]
+    if dry_run:
+        cmd.append("--dry-run")
+    result = run(*extra, *cmd, "--verbose")
+    assert_clean(result.out, result.err)

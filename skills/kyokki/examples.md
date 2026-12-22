@@ -140,6 +140,31 @@ kyokki recipe swap-confirm "Tomato Egg Stir-Fry" "sour cream" "Greek yoghurt" --
 kyokki recipe swap-forget "Tomato Egg Stir-Fry" "sour cream" 5c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
 ```
 
+### 8c. "Import this recipe JSON file." (dry-run first)
+
+Always dry-run first so the user sees the action (`create` / `update` / `unchanged` /
+`conflict_edited`), ingredient/step counts, `unlinked_ingredients`, and warnings.
+Import never creates products, and `--source-url` attaches metadata only (the CLI never
+fetches URLs):
+
+```
+kyokki recipe import /path/to/recipe.json --source-url https://example.com/recipe --dry-run
+```
+
+Once they confirm, import it for real:
+
+```
+kyokki recipe import /path/to/recipe.json --source-url https://example.com/recipe
+```
+
+If the dry run shows `conflict_edited` (or a real import exits 6 because the recipe was
+edited in Kyokki), only pass `--force` after the user explicitly asks to overwrite their
+edits:
+
+```
+kyokki recipe import /path/to/recipe.json --force
+```
+
 ## 9. "Make a shopping list for the tomato egg stir-fry and low stock."
 
 Combine recipe shortages with low-stock restocking and dry-run first:
