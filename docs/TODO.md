@@ -64,15 +64,15 @@ Starts when Phase 1 is done. The three tracks touch mostly separate code, so the
 | ID | What | Size | Status |
 | --- | --- | --- | --- |
 | RC1 | Recipe model and API (`recipes_TODO.md`; holds the round's migration lane) | L | merged (#245); not yet seen on the homelab |
-| RC2-RC4 | Recipe import, what can be cooked now, cook with undo | L | RC3 (#248) and RC4 (#252) merged (not yet seen on the homelab); RC2 next |
-| RC7 | Recipes on the iPad, in Finnish from the start | L | initial UI (#247), availability/cookable filters (#250), and cook dry-run + undo + shopping gaps (#255) merged (not yet seen on the iPad); swaps, import, and fridge-to-recipes entry follow |
+| RC2-RC4 | Recipe import, what can be cooked now, cook with undo | L | RC2 (#260), RC3 (#248), and RC4 (#252) merged (not yet seen on the homelab) |
+| RC7 | Recipes on the iPad, in Finnish from the start | L | initial UI (#247), availability/cookable filters (#250), cook dry-run + undo + shopping gaps (#255), and swaps UI + fridge-to-recipes entry (#259) merged (not yet seen on the iPad); file import follows |
 | SH1 | Ticking an item bought offers to add it to stock | M | ruling D3 |
 | RC5 | Missing recipe ingredients to the shopping list | M | merged (#251); not yet seen on the homelab |
 | MS1 | Telegram bot replies and commands in Finnish (all replies are English today) | S | merged (#244); not yet seen on the homelab |
 | MS2 | Plain messages about shopping: "lisää maitoa ja leipää", "mitä kauppalistalla on?", "ostin maidon" | M | ruling D4; after MS1 |
 | MS3 | Plain questions about stock: "onko meillä maitoa?", "mikä vanhenee?" | M | after MS2 |
 | CL1 | Confirm a fully matched receipt from Telegram | M | after RV1, ruling D5 |
-| RC6, AG8 | Substitutions; recipe commands for the agent | M | merged (#256 RC6, #254 AG8); not yet seen on the homelab |
+| RC6, AG8 | Substitutions; recipe commands for the agent | M | merged (#256 RC6, #254 AG8, #258 AG8b swaps CLI/skill); not yet seen on the homelab; CLI recipe import follows |
 
 **Already there:** the shopping screen, generate from low stock and run-out, restock ticks items bought,
 and the bot's `/list`, `/add`, `/bought` and `/used`.
