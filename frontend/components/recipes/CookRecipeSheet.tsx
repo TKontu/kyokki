@@ -9,7 +9,7 @@
  * sheet, and surfaces a toast with an Undo action backed by general undo (`useUndo`).
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Badge from '@/components/ui/Badge'
 import BottomSheet from '@/components/ui/BottomSheet'
 import Button from '@/components/ui/Button'
@@ -19,7 +19,13 @@ import { useUndo } from '@/hooks/useUndo'
 import { newIdempotencyKey } from '@/lib/api/shopping'
 import { useErrorText } from '@/lib/errorText'
 import { formatDate, formatNumber, unitLabel, useT } from '@/lib/i18n'
-import type { CookShortageReason, RecipeCookResponse } from '@/types/recipe'
+import type {
+  CookShortageReason,
+  RecipeAvailability,
+  RecipeCookRequest,
+  RecipeCookResponse,
+  RecipeCookSwapIn,
+} from '@/types/recipe'
 
 export interface CookRecipeSheetProps {
   open: boolean
@@ -27,7 +33,17 @@ export interface CookRecipeSheetProps {
   recipeId: string
   recipeName: string
   servings: number
+  availability?: RecipeAvailability
   expiryByIngredientId?: Map<string, string | null>
+}
+
+interface EligibleSwap {
+  recipe_ingredient_id: string
+  ingredient_name: string
+  product_id: string
+  product_name: string
+  product_name_fi: string | null
+  ratio: number
 }
 
 function shortageReasonKey(reason: CookShortageReason): string {
@@ -48,6 +64,7 @@ interface CookSheetContentProps {
   recipeId: string
   recipeName: string
   servings: number
+  availability?: RecipeAvailability
   expiryByIngredientId?: Map<string, string | null>
   onUndoBatch: (batchId: string) => void
 }
@@ -57,6 +74,7 @@ function CookSheetContent({
   recipeId,
   recipeName,
   servings,
+  availability,
   expiryByIngredientId,
   onUndoBatch,
 }: CookSheetContentProps) {
@@ -69,11 +87,42 @@ function CookSheetContent({
   const runPreviewRef = useRef(previewMutation.mutate)
   runPreviewRef.current = previewMutation.mutate
 
+  const eligibleSwaps = useMemo<EligibleSwap[]>(() => {
+    const items: EligibleSwap[] = []
+    for (const ing of availability?.ingredients ?? []) {
+      if (ing.status === 'available') continue
+      const firstInStock = (ing.confirmed_swaps ?? []).find((s) => s.in_stock)
+      if (!firstInStock) continue
+      items.push({
+        recipe_ingredient_id: ing.ingredient_id,
+        ingredient_name: ing.name,
+        product_id: firstInStock.product_id,
+        product_name: firstInStock.product_name,
+        product_name_fi: firstInStock.product_name_fi,
+        ratio: firstInStock.ratio,
+      })
+    }
+    return items
+  }, [availability])
+
+  const [disabledSwapIds, setDisabledSwapIds] = useState<Set<string>>(() => new Set())
   const [preview, setPreview] = useState<RecipeCookResponse | null>(null)
   const [previewError, setPreviewError] = useState<unknown>(null)
   const [allowPartial, setAllowPartial] = useState(false)
   const confirmKeyRef = useRef<string | null>(null)
   const requestIdRef = useRef(0)
+
+  const activeSwaps = useMemo<RecipeCookSwapIn[]>(
+    () =>
+      eligibleSwaps
+        .filter((swap) => !disabledSwapIds.has(swap.recipe_ingredient_id))
+        .map((swap) => ({
+          recipe_ingredient_id: swap.recipe_ingredient_id,
+          product_id: swap.product_id,
+          ratio: swap.ratio,
+        })),
+    [eligibleSwaps, disabledSwapIds]
+  )
 
   const loadPreview = useCallback(() => {
     requestIdRef.current += 1
@@ -83,10 +132,19 @@ function CookSheetContent({
     setPreviewError(null)
     setAllowPartial(false)
 
+    const body: RecipeCookRequest = {
+      servings,
+      dry_run: true,
+      allow_partial: false,
+    }
+    if (activeSwaps.length > 0) {
+      body.swaps = activeSwaps
+    }
+
     runPreviewRef.current(
       {
         id: recipeId,
-        body: { servings, dry_run: true, allow_partial: false },
+        body,
       },
       {
         onSuccess: (data) => {
@@ -99,7 +157,7 @@ function CookSheetContent({
         },
       }
     )
-  }, [recipeId, servings])
+  }, [recipeId, servings, activeSwaps])
 
   useEffect(() => {
     loadPreview()
@@ -107,6 +165,18 @@ function CookSheetContent({
       requestIdRef.current += 1
     }
   }, [loadPreview])
+
+  const toggleSwap = (ingredientId: string) => {
+    setDisabledSwapIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(ingredientId)) {
+        next.delete(ingredientId)
+      } else {
+        next.add(ingredientId)
+      }
+      return next
+    })
+  }
 
   const requiredShortages = preview?.shortages.filter((s) => !s.optional) ?? []
   const hasRequiredShortages = requiredShortages.length > 0
@@ -120,14 +190,19 @@ function CookSheetContent({
     if (!canConfirm) return
     const idempotencyKey = confirmKeyRef.current ?? (confirmKeyRef.current = newIdempotencyKey())
 
+    const body: RecipeCookRequest = {
+      servings,
+      dry_run: false,
+      allow_partial: hasRequiredShortages ? allowPartial : false,
+    }
+    if (activeSwaps.length > 0) {
+      body.swaps = activeSwaps
+    }
+
     try {
       const result = await confirmMutation.mutateAsync({
         id: recipeId,
-        body: {
-          servings,
-          dry_run: false,
-          allow_partial: hasRequiredShortages ? allowPartial : false,
-        },
+        body,
         idempotencyKey,
       })
       confirmKeyRef.current = null
@@ -190,6 +265,51 @@ function CookSheetContent({
           })}
         </p>
 
+        {/* Active confirmed swaps for short/missing ingredients */}
+        {eligibleSwaps.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-ui-text-secondary dark:text-ui-dark-text-secondary">
+              {t('recipes.cookSheet.swapsHeading')}
+            </h3>
+            <ul className="divide-y divide-ui-border rounded-ui border border-ui-border px-3 dark:divide-ui-dark-border dark:border-ui-dark-border">
+              {eligibleSwaps.map((swap) => {
+                const checked = !disabledSwapIds.has(swap.recipe_ingredient_id)
+                const productLabel =
+                  language === 'fi' && swap.product_name_fi
+                    ? swap.product_name_fi
+                    : swap.product_name
+                return (
+                  <li key={swap.recipe_ingredient_id} className="py-2">
+                    <label className="flex min-h-touch cursor-pointer items-center justify-between gap-2 text-sm text-ui-text dark:text-ui-dark-text">
+                      <span className="flex items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSwap(swap.recipe_ingredient_id)}
+                          className="h-5 w-5 rounded border-ui-border text-primary-600 focus:ring-primary-500"
+                        />
+                        <span>
+                          {t('recipes.cookSheet.swapToggleLabel', {
+                            ingredient: swap.ingredient_name,
+                            product: productLabel,
+                          })}
+                        </span>
+                      </span>
+                      {swap.ratio !== 1 && (
+                        <Badge variant="info" size="sm">
+                          {t('recipes.cookSheet.swapRatio', {
+                            ratio: formatNumber(swap.ratio, language),
+                          })}
+                        </Badge>
+                      )}
+                    </label>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        )}
+
         {previewMutation.isPending && !preview && (
           <p className="py-6 text-center text-sm text-ui-text-secondary dark:text-ui-dark-text-secondary">
             {t('recipes.cookSheet.loading')}
@@ -235,9 +355,16 @@ function CookSheetContent({
                         className="flex flex-wrap items-center justify-between gap-2 py-2.5"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-base font-medium text-ui-text dark:text-ui-dark-text">
-                            {deduction.product_name}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-base font-medium text-ui-text dark:text-ui-dark-text">
+                              {deduction.product_name}
+                            </p>
+                            {deduction.swapped && (
+                              <Badge variant="info" size="sm">
+                                {t('recipes.cookSheet.swappedBadge')}
+                              </Badge>
+                            )}
+                          </div>
                           {expiry && (
                             <p className="text-xs text-ui-text-secondary dark:text-ui-dark-text-secondary">
                               {t('recipes.cookSheet.expiry', {
@@ -360,6 +487,7 @@ export function CookRecipeSheet(props: CookRecipeSheetProps) {
       recipeId={props.recipeId}
       recipeName={props.recipeName}
       servings={props.servings}
+      availability={props.availability}
       expiryByIngredientId={props.expiryByIngredientId}
       onUndoBatch={handleUndoBatch}
     />

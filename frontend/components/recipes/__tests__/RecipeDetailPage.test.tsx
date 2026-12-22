@@ -35,6 +35,9 @@ jest.mock('@/lib/api/recipes', () => ({
     deleteRecipe: jest.fn(),
     linkIngredientProduct: jest.fn(),
     cookRecipe: jest.fn(),
+    getIngredientSwaps: jest.fn(),
+    confirmIngredientSwap: jest.fn(),
+    forgetIngredientSwap: jest.fn(),
   },
 }))
 
@@ -824,5 +827,173 @@ describe('RecipeDetailPage', () => {
     expect(within(dialog).getByText('Cook recipe')).toBeInTheDocument()
     expect(await within(dialog).findByText('No stock items will be deducted.')).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Confirm cook' })).toBeEnabled()
+  })
+
+  it('shows honest cookable_with_swaps badge, opens Swap sheet on short ingredients, and passes confirmed swaps into CookRecipeSheet', async () => {
+    const user = userEvent.setup()
+    mockedRecipes.getRecipe.mockResolvedValue(RECIPE)
+    mockedRecipes.getRecipeAvailability.mockResolvedValue({
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      scaled_servings: null,
+      cookable: false,
+      available_ratio: 0.5,
+      required_count: 2,
+      available_count: 1,
+      partial_count: 0,
+      missing_count: 1,
+      unlinked_count: 0,
+      expiring_score: 0,
+      cookable_with_swaps: true,
+      swaps_needed_count: 1,
+      ingredients: [
+        {
+          ingredient_id: 'ing-1',
+          name: 'Tomaattimurska',
+          optional: false,
+          status: 'missing',
+          required_amount: 400,
+          unit: 'g',
+          available_amount: 0,
+          shortage_amount: 400,
+          unit_mismatch: false,
+          product_id: 'prod-1',
+          product_name: 'Crushed Tomatoes',
+          link_source: 'exact_key',
+          earliest_expiry: null,
+          confirmed_swaps: [
+            {
+              swap_id: 'swap-1',
+              product_id: 'prod-passata',
+              product_name: 'Tomato Passata',
+              product_name_fi: 'Tomaattipyree',
+              ratio: 1,
+              in_stock: true,
+              available_amount: 500,
+              unit: 'g',
+              covers_requirement: true,
+              earliest_expiry_date: '2026-10-12',
+            },
+          ],
+        },
+        {
+          ingredient_id: 'ing-2',
+          name: 'Penne',
+          optional: false,
+          status: 'available',
+          required_amount: 300,
+          unit: 'g',
+          available_amount: 500,
+          shortage_amount: null,
+          unit_mismatch: false,
+          product_id: 'prod-2',
+          product_name: 'Penne',
+          link_source: 'exact_key',
+          earliest_expiry: '2026-10-10',
+          confirmed_swaps: [],
+        },
+      ],
+    })
+    mockedRecipes.getIngredientSwaps.mockResolvedValue({
+      recipe_id: 'rec-1',
+      ingredient_id: 'ing-1',
+      ingredient_name: 'Tomaattimurska',
+      candidates: [],
+    })
+
+    const swappedDryRun: RecipeCookResponse = {
+      session_id: null,
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      dry_run: true,
+      batch_id: null,
+      deductions: [
+        {
+          recipe_ingredient_id: 'ing-1',
+          ingredient_name: 'Tomaattimurska',
+          inventory_item_id: 'inv-passata',
+          product_id: 'prod-passata',
+          product_name: 'Tomaattipyree',
+          amount: 400,
+          unit: 'g',
+          remaining: 100,
+          status: 'partial',
+          swapped: true,
+        },
+      ],
+      shortages: [],
+      swaps: [{ recipe_ingredient_id: 'ing-1', product_id: 'prod-passata', ratio: 1 }],
+      cooked_at: null,
+    }
+    mockedRecipes.cookRecipe
+      .mockResolvedValueOnce(swappedDryRun)
+      .mockResolvedValueOnce({
+        ...swappedDryRun,
+        session_id: 'sess-swap-1',
+        dry_run: false,
+        batch_id: 'batch-swap-1',
+        cooked_at: '2026-10-01T12:10:00Z',
+      })
+
+    renderDetail()
+
+    // Exact-link availability badge stays untouched alongside honest cookable_with_swaps badge
+    expect(await screen.findByText('1/2 saatavilla')).toBeInTheDocument()
+    expect(screen.getByText('Valmistettavissa 1 vaihdolla')).toBeInTheDocument()
+    // Confirmed swap shown clearly beneath the ingredient
+    expect(screen.getByText('Vaihto: Tomaattipyree')).toBeInTheDocument()
+
+    // Only the missing ingredient gets the Swap… button (not available Penne)
+    const swapButtons = screen.getAllByRole('button', { name: 'Vaihda…' })
+    expect(swapButtons).toHaveLength(1)
+
+    // Opening Swap… calls getIngredientSwaps with suggest=false
+    fireEvent.click(swapButtons[0])
+    const swapDialog = await screen.findByRole('dialog')
+    expect(within(swapDialog).getByText('Korvaa ainesosa')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(mockedRecipes.getIngredientSwaps).toHaveBeenCalledWith('rec-1', 'ing-1', {
+        suggest: false,
+      })
+    )
+    await user.click(within(swapDialog).getByRole('button', { name: 'Sulje' }))
+
+    // Opening Cook passes confirmed swaps on dry-run and confirm
+    fireEvent.click(screen.getByRole('button', { name: 'Valmista' }))
+    const cookDialog = await screen.findByRole('dialog')
+
+    await waitFor(() =>
+      expect(mockedRecipes.cookRecipe).toHaveBeenCalledWith(
+        'rec-1',
+        {
+          servings: 4,
+          dry_run: true,
+          allow_partial: false,
+          swaps: [{ recipe_ingredient_id: 'ing-1', product_id: 'prod-passata', ratio: 1 }],
+        },
+        { idempotencyKey: undefined }
+      )
+    )
+    expect(within(cookDialog).getByText('Käytettävät vaihdot')).toBeInTheDocument()
+    expect(
+      within(cookDialog).getByRole('checkbox', { name: 'Tomaattimurska → Tomaattipyree' })
+    ).toBeChecked()
+    expect(await within(cookDialog).findByText('Vaihto')).toBeInTheDocument()
+
+    await user.click(within(cookDialog).getByRole('button', { name: 'Vahvista valmistus' }))
+    await waitFor(() =>
+      expect(mockedRecipes.cookRecipe).toHaveBeenLastCalledWith(
+        'rec-1',
+        {
+          servings: 4,
+          dry_run: false,
+          allow_partial: false,
+          swaps: [{ recipe_ingredient_id: 'ing-1', product_id: 'prod-passata', ratio: 1 }],
+        },
+        { idempotencyKey: 'mock-idempotency-key' }
+      )
+    )
   })
 })

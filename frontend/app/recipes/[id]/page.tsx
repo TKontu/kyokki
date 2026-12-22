@@ -12,6 +12,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { CookRecipeSheet } from '@/components/recipes/CookRecipeSheet'
 import { IngredientLinkSheet } from '@/components/recipes/IngredientLinkSheet'
 import { RecipeFormSheet } from '@/components/recipes/RecipeFormSheet'
+import { SwapIngredientSheet } from '@/components/recipes/SwapIngredientSheet'
 import { formatTimerRange, groupBySection } from '@/components/recipes/recipeFormatting'
 import Badge from '@/components/ui/Badge'
 import BottomSheet from '@/components/ui/BottomSheet'
@@ -40,6 +41,7 @@ export default function RecipeDetailPage() {
   const [editOpen, setEditOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [linkingIngredient, setLinkingIngredient] = useState<RecipeIngredient | null>(null)
+  const [swappingIngredient, setSwappingIngredient] = useState<RecipeIngredient | null>(null)
   const shoppingKeyRef = useRef<{ servings: number; key: string } | null>(null)
 
   const baseQuery = useRecipe(recipeId)
@@ -297,6 +299,13 @@ export default function RecipeDetailPage() {
                   })}
                 </Badge>
               ) : null}
+              {!availability.cookable && availability.cookable_with_swaps && (
+                <Badge variant="info" size="md">
+                  {t('recipes.availability.cookableWithSwaps', {
+                    count: availability.swaps_needed_count ?? 1,
+                  })}
+                </Badge>
+              )}
               {availability.partial_count > 0 && (
                 <Badge variant="warning" size="sm">
                   {t('recipes.availability.partialCount', { count: availability.partial_count })}
@@ -359,6 +368,10 @@ export default function RecipeDetailPage() {
                         ? `${formatNumber(ing.amount, language)}${ing.unit ? ` ${unitLabel(ing.unit, t)}` : ''}`
                         : null
                     const ingAvail = availabilityByIngredientId.get(ing.id)
+                    const confirmedSwaps = ingAvail?.confirmed_swaps ?? []
+                    const showSwapAction =
+                      (ingAvail !== undefined && ingAvail.status !== 'available') ||
+                      confirmedSwaps.length > 0
                     const shortageText =
                       ingAvail && ingAvail.shortage_amount !== null
                         ? `${formatNumber(ingAvail.shortage_amount, language)}${ingAvail.unit ? ` ${unitLabel(ingAvail.unit, t)}` : ''}`
@@ -388,6 +401,34 @@ export default function RecipeDetailPage() {
                             <p className="text-sm text-ui-text-secondary dark:text-ui-dark-text-secondary">
                               {ing.note}
                             </p>
+                          )}
+                          {confirmedSwaps.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                              {confirmedSwaps.map((swap) => {
+                                const swapName =
+                                  language === 'fi' && swap.product_name_fi
+                                    ? swap.product_name_fi
+                                    : swap.product_name
+                                const swapLabel =
+                                  swap.ratio !== 1
+                                    ? t('recipes.detail.confirmedSwapWithRatio', {
+                                        name: swapName,
+                                        ratio: formatNumber(swap.ratio, language),
+                                      })
+                                    : t('recipes.detail.confirmedSwap', { name: swapName })
+                                return (
+                                  <Badge
+                                    key={swap.swap_id}
+                                    variant={swap.in_stock ? 'info' : 'default'}
+                                    size="sm"
+                                  >
+                                    {swap.in_stock
+                                      ? swapLabel
+                                      : `${swapLabel} · ${t('recipes.detail.swapOutOfStock')}`}
+                                  </Badge>
+                                )
+                              })}
+                            </div>
                           )}
                         </div>
 
@@ -421,6 +462,16 @@ export default function RecipeDetailPage() {
                                 </Badge>
                               )}
                             </>
+                          )}
+                          {showSwapAction && (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setSwappingIngredient(ing)}
+                            >
+                              {t('recipes.detail.swap')}
+                            </Button>
                           )}
                           {ing.product_id ? (
                             <>
@@ -533,7 +584,15 @@ export default function RecipeDetailPage() {
         recipeId={recipe.id}
         recipeName={recipe.name}
         servings={currentServings}
+        availability={availability}
         expiryByIngredientId={expiryByIngredientId}
+      />
+
+      <SwapIngredientSheet
+        open={swappingIngredient !== null}
+        onClose={() => setSwappingIngredient(null)}
+        recipeId={recipe.id}
+        ingredient={swappingIngredient}
       />
 
       <IngredientLinkSheet

@@ -19,8 +19,16 @@ import {
   useDeleteRecipe,
   useLinkIngredientProduct,
   useCookRecipe,
+  useIngredientSwaps,
+  useConfirmIngredientSwap,
+  useForgetIngredientSwap,
 } from '../useRecipes'
-import type { Recipe, RecipeAvailability, RecipeCookResponse } from '@/types/recipe'
+import type {
+  Recipe,
+  RecipeAvailability,
+  RecipeCookResponse,
+  RecipeSwapListResponse,
+} from '@/types/recipe'
 
 jest.mock('@/lib/api/recipes', () => ({
   __esModule: true,
@@ -34,6 +42,9 @@ jest.mock('@/lib/api/recipes', () => ({
     deleteRecipe: jest.fn(),
     linkIngredientProduct: jest.fn(),
     cookRecipe: jest.fn(),
+    getIngredientSwaps: jest.fn(),
+    confirmIngredientSwap: jest.fn(),
+    forgetIngredientSwap: jest.fn(),
   },
 }))
 
@@ -269,5 +280,79 @@ describe('useRecipes hooks', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.all })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: inventoryKeys.all })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: consumptionLogKeys.all })
+  })
+
+  it('useIngredientSwaps passes suggest=false by default and suggest=true when requested', async () => {
+    const sampleSwaps: RecipeSwapListResponse = {
+      recipe_id: 'rec-1',
+      ingredient_id: 'ing-1',
+      ingredient_name: 'Kermaviili',
+      candidates: [],
+    }
+    mockedAPI.getIngredientSwaps.mockResolvedValue(sampleSwaps)
+    const { Wrapper } = createWrapper()
+
+    const { result: base } = renderHook(() => useIngredientSwaps('rec-1', 'ing-1'), {
+      wrapper: Wrapper,
+    })
+    await waitFor(() => expect(base.current.isSuccess).toBe(true))
+    expect(mockedAPI.getIngredientSwaps).toHaveBeenCalledWith('rec-1', 'ing-1', {
+      suggest: false,
+    })
+
+    const { result: ai } = renderHook(
+      () => useIngredientSwaps('rec-1', 'ing-1', { suggest: true }),
+      { wrapper: Wrapper }
+    )
+    await waitFor(() => expect(ai.current.isSuccess).toBe(true))
+    expect(mockedAPI.getIngredientSwaps).toHaveBeenCalledWith('rec-1', 'ing-1', {
+      suggest: true,
+    })
+  })
+
+  it('useConfirmIngredientSwap and useForgetIngredientSwap invalidate recipeKeys.all', async () => {
+    mockedAPI.confirmIngredientSwap.mockResolvedValue({
+      id: 'swap-1',
+      recipe_ingredient_id: 'ing-1',
+      product_id: 'prod-2',
+      product_name: 'Crème fraîche',
+      product_name_fi: 'Ranskankerma',
+      ratio: 1,
+      confirmed_at: '2026-10-01T12:00:00Z',
+    })
+    mockedAPI.forgetIngredientSwap.mockResolvedValue(undefined)
+
+    const { queryClient, Wrapper } = createWrapper()
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries')
+
+    const { result: confirm } = renderHook(() => useConfirmIngredientSwap(), {
+      wrapper: Wrapper,
+    })
+    await act(async () => {
+      await confirm.current.mutateAsync({
+        recipeId: 'rec-1',
+        ingredientId: 'ing-1',
+        body: { product_id: 'prod-2', ratio: 1 },
+      })
+    })
+    expect(mockedAPI.confirmIngredientSwap).toHaveBeenCalledWith('rec-1', 'ing-1', {
+      product_id: 'prod-2',
+      ratio: 1,
+    })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.all })
+
+    invalidate.mockClear()
+    const { result: forget } = renderHook(() => useForgetIngredientSwap(), {
+      wrapper: Wrapper,
+    })
+    await act(async () => {
+      await forget.current.mutateAsync({
+        recipeId: 'rec-1',
+        ingredientId: 'ing-1',
+        swapId: 'swap-1',
+      })
+    })
+    expect(mockedAPI.forgetIngredientSwap).toHaveBeenCalledWith('rec-1', 'ing-1', 'swap-1')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: recipeKeys.all })
   })
 })

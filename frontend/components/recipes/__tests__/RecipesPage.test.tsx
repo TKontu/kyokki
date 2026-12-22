@@ -12,6 +12,11 @@ import recipesAPI from '@/lib/api/recipes'
 import RecipesPage from '@/app/recipes/page'
 import type { Recipe, RecipeAvailability } from '@/types/recipe'
 
+let mockSearch = ''
+jest.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(mockSearch),
+}))
+
 jest.mock('@/lib/api/recipes', () => ({
   __esModule: true,
   default: {
@@ -101,6 +106,7 @@ function renderPage() {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockSearch = ''
   mockedAPI.listCookableRecipes.mockResolvedValue([])
   window.localStorage.setItem(LANGUAGE_KEY, 'fi')
 })
@@ -301,5 +307,67 @@ describe('RecipesPage', () => {
     )
     const headings = screen.getAllByRole('heading', { level: 2 }).map((el) => el.textContent)
     expect(headings).toEqual(['Lohikeitto', 'Tomaattipasta'])
+  })
+
+  it('honours initial ?filter=cookable and ?filter=expiring query params and shows honest cookable_with_swaps badge', async () => {
+    const pastaAvailability: RecipeAvailability = {
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      scaled_servings: null,
+      cookable: true,
+      available_ratio: 1,
+      required_count: 2,
+      available_count: 2,
+      partial_count: 0,
+      missing_count: 0,
+      unlinked_count: 0,
+      expiring_score: 0,
+      cookable_with_swaps: false,
+      swaps_needed_count: 0,
+      ingredients: [],
+    }
+    const soupAvailability: RecipeAvailability = {
+      recipe_id: 'rec-2',
+      recipe_name: 'Lohikeitto',
+      servings: 4,
+      scaled_servings: null,
+      cookable: false,
+      available_ratio: 0.75,
+      required_count: 4,
+      available_count: 3,
+      partial_count: 0,
+      missing_count: 1,
+      unlinked_count: 0,
+      expiring_score: 0.85,
+      cookable_with_swaps: true,
+      swaps_needed_count: 1,
+      ingredients: [],
+    }
+
+    mockedAPI.listRecipes.mockResolvedValue([PASTA, SOUP])
+    mockedAPI.listCookableRecipes.mockResolvedValue([pastaAvailability, soupAvailability])
+
+    // Landing from Fridge ("Mitä tänään?") opens directly on cookable filter
+    mockSearch = 'filter=cookable'
+    const first = renderPage()
+    expect(await screen.findByText('Tomaattipasta')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Voi kokata nyt' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.queryByText('Lohikeitto')).not.toBeInTheDocument()
+    first.unmount()
+
+    // Landing with ?filter=expiring shows expiring recipe with honest secondary swap badge
+    mockSearch = 'filter=expiring'
+    renderPage()
+    expect(await screen.findByText('Lohikeitto')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Käyttää vanhenevia' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.getByText('3/4 saatavilla')).toBeInTheDocument()
+    expect(screen.getByText('Valmistettavissa 1 vaihdolla')).toBeInTheDocument()
   })
 })

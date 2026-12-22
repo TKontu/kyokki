@@ -15,6 +15,9 @@ import type {
   RecipeCreate,
   RecipeIngredient,
   RecipeListParams,
+  RecipeSwapIn,
+  RecipeSwapListResponse,
+  RecipeSwapOut,
   RecipeUpdate,
 } from '@/types/recipe'
 
@@ -95,6 +98,41 @@ export async function cookRecipe(
   })
 }
 
+/** List ranked substitution candidates for one recipe ingredient (RC6). */
+export async function getIngredientSwaps(
+  recipeId: string,
+  ingredientId: string,
+  options?: { suggest?: boolean }
+): Promise<RecipeSwapListResponse> {
+  return apiClient.get<RecipeSwapListResponse>(
+    `/recipes/${recipeId}/ingredients/${ingredientId}/swaps`,
+    { suggest: Boolean(options?.suggest) }
+  )
+}
+
+/** Confirm (upsert) a swap for one recipe ingredient without modifying product links (RC6). */
+export async function confirmIngredientSwap(
+  recipeId: string,
+  ingredientId: string,
+  body: RecipeSwapIn
+): Promise<RecipeSwapOut> {
+  return apiClient.post<RecipeSwapOut>(
+    `/recipes/${recipeId}/ingredients/${ingredientId}/swaps`,
+    body
+  )
+}
+
+/** Forget a previously confirmed swap for one recipe ingredient (RC6). */
+export async function forgetIngredientSwap(
+  recipeId: string,
+  ingredientId: string,
+  swapId: string
+): Promise<void> {
+  return apiClient.delete<void>(
+    `/recipes/${recipeId}/ingredients/${ingredientId}/swaps/${swapId}`
+  )
+}
+
 const recipesAPI = {
   listRecipes,
   listCookableRecipes,
@@ -105,6 +143,9 @@ const recipesAPI = {
   deleteRecipe,
   linkIngredientProduct,
   cookRecipe,
+  getIngredientSwaps,
+  confirmIngredientSwap,
+  forgetIngredientSwap,
 }
 
 export default recipesAPI

@@ -19,6 +19,7 @@ import type {
   RecipeCookRequest,
   RecipeCreate,
   RecipeListParams,
+  RecipeSwapIn,
   RecipeUpdate,
 } from '@/types/recipe'
 
@@ -34,6 +35,9 @@ export const recipeKeys = {
   availabilities: () => [...recipeKeys.all, 'availability'] as const,
   availability: (id: string, servings?: number) =>
     [...recipeKeys.availabilities(), id, servings ?? null] as const,
+  swaps: () => [...recipeKeys.all, 'swaps'] as const,
+  ingredientSwaps: (recipeId: string, ingredientId: string, suggest = false) =>
+    [...recipeKeys.swaps(), recipeId, ingredientId, suggest] as const,
 }
 
 /** Query: list recipes with optional search (`q`), `tag`, and `product_id` filters. */
@@ -171,6 +175,67 @@ export function useCookRecipe() {
       queryClient.invalidateQueries({ queryKey: recipeKeys.all })
       queryClient.invalidateQueries({ queryKey: inventoryKeys.all })
       queryClient.invalidateQueries({ queryKey: consumptionLogKeys.all })
+    },
+  })
+}
+
+/** Query: ranked swap candidates for one recipe ingredient (RC6). */
+export function useIngredientSwaps(
+  recipeId: string | null,
+  ingredientId: string | null,
+  options?: { suggest?: boolean; enabled?: boolean }
+) {
+  const suggest = Boolean(options?.suggest)
+  return useQuery({
+    queryKey: recipeKeys.ingredientSwaps(recipeId ?? '', ingredientId ?? '', suggest),
+    queryFn: () =>
+      recipesAPI.getIngredientSwaps(recipeId as string, ingredientId as string, { suggest }),
+    enabled: Boolean(recipeId && ingredientId) && (options?.enabled ?? true),
+    staleTime: suggest ? 0 : 30_000,
+    retry: false,
+  })
+}
+
+/** Mutation: confirm (upsert) a swap for one recipe ingredient (RC6). */
+export function useConfirmIngredientSwap() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    meta: { label: 'status.action.save' },
+    mutationFn: ({
+      recipeId,
+      ingredientId,
+      body,
+    }: {
+      recipeId: string
+      ingredientId: string
+      body: RecipeSwapIn
+    }) => recipesAPI.confirmIngredientSwap(recipeId, ingredientId, body),
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: recipeKeys.all })
+    },
+  })
+}
+
+/** Mutation: forget a previously confirmed swap for one recipe ingredient (RC6). */
+export function useForgetIngredientSwap() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    meta: { label: 'status.action.delete' },
+    mutationFn: ({
+      recipeId,
+      ingredientId,
+      swapId,
+    }: {
+      recipeId: string
+      ingredientId: string
+      swapId: string
+    }) => recipesAPI.forgetIngredientSwap(recipeId, ingredientId, swapId),
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: recipeKeys.all })
     },
   })
 }

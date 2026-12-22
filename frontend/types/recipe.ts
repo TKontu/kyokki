@@ -152,6 +152,21 @@ export type IngredientAvailabilityStatus = 'available' | 'partial' | 'missing' |
 
 export type CookableStrategy = 'all' | 'expiring'
 
+export type RecipeSwapSource = 'confirmed' | 'neighbour' | 'same_category' | 'model'
+
+export interface ConfirmedSwapAvailability {
+  swap_id: string
+  product_id: string
+  product_name: string
+  product_name_fi: string | null
+  ratio: number
+  in_stock: boolean
+  available_amount: number | null
+  unit: string | null
+  covers_requirement: boolean
+  earliest_expiry_date: string | null
+}
+
 export interface RecipeIngredientAvailability {
   ingredient_id: string
   name: string
@@ -166,6 +181,7 @@ export interface RecipeIngredientAvailability {
   product_name: string | null
   link_source: LinkSource | null
   earliest_expiry: string | null
+  confirmed_swaps?: ConfirmedSwapAvailability[]
 }
 
 export interface RecipeAvailability {
@@ -181,7 +197,44 @@ export interface RecipeAvailability {
   missing_count: number
   unlinked_count: number
   expiring_score: number
+  cookable_with_swaps?: boolean
+  swaps_needed_count?: number
   ingredients: RecipeIngredientAvailability[]
+}
+
+export interface RecipeSwapIn {
+  product_id: string
+  ratio?: number
+}
+
+export interface RecipeSwapOut {
+  id: string
+  recipe_ingredient_id: string
+  product_id: string
+  product_name: string
+  product_name_fi: string | null
+  ratio: number
+  confirmed_at: string
+}
+
+export interface RecipeSwapCandidateOut {
+  product_id: string
+  product_name: string
+  product_name_fi: string | null
+  category_name: string | null
+  source: RecipeSwapSource
+  swap_id: string | null
+  ratio: number
+  in_stock: boolean
+  earliest_expiry_date: string | null
+  reason: string | null
+}
+
+export interface RecipeSwapListResponse {
+  recipe_id: string
+  ingredient_id: string
+  ingredient_name: string
+  candidates: RecipeSwapCandidateOut[]
 }
 
 export interface CookableRecipesParams {
