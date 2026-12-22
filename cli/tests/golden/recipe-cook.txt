@@ -1,4 +1,5 @@
-usage: kyokki recipe cook [-h] [--servings N] [--dry-run] [--allow-partial]
+usage: kyokki recipe cook [-h] [--servings N] [--swap INGREDIENT=PRODUCT]
+                          [--dry-run] [--allow-partial]
                           [--idempotency-key KEY] [--url URL] [--token TOKEN]
                           [--json] [--verbose]
                           RECIPE
@@ -6,7 +7,8 @@ usage: kyokki recipe cook [-h] [--servings N] [--dry-run] [--allow-partial]
 Cook a recipe by UUID or unique name, deducting linked ingredients
 FEFO. Use --dry-run first to preview deductions and shortages without
 changing stock. Without --allow-partial, any required shortage returns
-exit 6 (conflict) with the shortages listed.
+exit 6 (conflict) with the shortages listed. Repeat --swap
+INGREDIENT=PRODUCT to substitute an ingredient for this cook only.
 
 positional arguments:
   RECIPE                recipe name or id (UUID)
@@ -14,6 +16,9 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --servings N          cook N servings instead of the recipe's default
+  --swap INGREDIENT=PRODUCT
+                        substitute INGREDIENT with PRODUCT for this cook only
+                        (name or UUID); repeatable
   --dry-run             preview deductions and shortages; change nothing (no
                         Idempotency-Key)
   --allow-partial       deduct available stock even when some ingredients are
@@ -35,7 +40,7 @@ connection and output:
 examples:
   kyokki recipe cook 'Tomato Egg Stir-Fry' --servings 2 --dry-run
   kyokki recipe cook 'Tomato Egg Stir-Fry' --servings 2
-  kyokki recipe cook 'Tomato Egg Stir-Fry' --allow-partial
+  kyokki recipe cook 'Tomato Egg Stir-Fry' --swap 'sour cream'='Greek yoghurt' --dry-run
 
 exit codes:
   0 ok

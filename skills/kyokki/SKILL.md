@@ -190,8 +190,22 @@ kyokki recipe cook "Tomato Egg Stir-Fry" --servings 2
   ask, or pass the recipe UUID.
 - Exit 6 on `recipe cook` means required ingredients are short (unless `--allow-partial`
   is explicitly requested).
-- **Swaps only when the user asks.** Do not suggest or apply ingredient substitutions
-  unless the user explicitly asks for swaps.
+- **Swaps only when the user asks.** Do not query, suggest, or apply ingredient
+  substitutions unless the user explicitly asks for swaps, and only pass `--suggest`
+  (model suggestions) when the user explicitly asks for AI/extra swap ideas.
+
+When the user asks for a swap, list ranked candidates (confirmed swaps first, then
+in-stock neighbours and same-category products), dry-run `cook --swap` before cooking,
+and only remember a swap with `swap-confirm` once the user confirms (it never changes
+the ingredient's product link):
+
+```
+kyokki recipe swaps "Tomato Egg Stir-Fry" "sour cream"
+kyokki recipe swaps "Tomato Egg Stir-Fry" "sour cream" --suggest
+kyokki recipe cook "Tomato Egg Stir-Fry" --swap "sour cream=Greek yoghurt" --dry-run
+kyokki recipe swap-confirm "Tomato Egg Stir-Fry" "sour cream" "Greek yoghurt" --ratio 1
+kyokki recipe swap-forget "Tomato Egg Stir-Fry" "sour cream" 5c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+```
 
 ## Units and conversions
 

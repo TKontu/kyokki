@@ -146,6 +146,23 @@ def receipt_id(text: str) -> str:
     return text
 
 
+def swap_id(text: str) -> str:
+    if not commands.looks_like_uuid(text):
+        raise argparse.ArgumentTypeError(
+            f"not a swap id (a UUID): {text!r}; find it with kyokki recipe swaps"
+        )
+    return text
+
+
+def cook_swap(text: str) -> tuple[str, str]:
+    ingredient, sep, product = text.partition("=")
+    ingredient = ingredient.strip()
+    product = product.strip()
+    if not sep or not ingredient or not product:
+        raise argparse.ArgumentTypeError(f"expected INGREDIENT=PRODUCT, got {text!r}")
+    return ingredient, product
+
+
 def _line_number(text: str) -> int:
     try:
         return int(text)
@@ -1159,11 +1176,12 @@ def add_recipe_commands(top: "argparse._SubParsersAction[Parser]") -> None:
         description="Cook a recipe by UUID or unique name, deducting linked ingredients\n"
         "FEFO. Use --dry-run first to preview deductions and shortages without\n"
         "changing stock. Without --allow-partial, any required shortage returns\n"
-        "exit 6 (conflict) with the shortages listed.",
+        "exit 6 (conflict) with the shortages listed. Repeat --swap\n"
+        "INGREDIENT=PRODUCT to substitute an ingredient for this cook only.",
         examples=[
             "kyokki recipe cook 'Tomato Egg Stir-Fry' --servings 2 --dry-run",
             "kyokki recipe cook 'Tomato Egg Stir-Fry' --servings 2",
-            "kyokki recipe cook 'Tomato Egg Stir-Fry' --allow-partial",
+            "kyokki recipe cook 'Tomato Egg Stir-Fry' --swap 'sour cream'='Greek yoghurt' --dry-run",
         ],
         handler=commands.recipe_cook,
     )
@@ -1173,6 +1191,16 @@ def add_recipe_commands(top: "argparse._SubParsersAction[Parser]") -> None:
         type=positive_number,
         metavar="N",
         help="cook N servings instead of the recipe's default",
+    )
+    cook.add_argument(
+        "--swap",
+        dest="swaps",
+        action="append",
+        type=cook_swap,
+        default=[],
+        metavar="INGREDIENT=PRODUCT",
+        help="substitute INGREDIENT with PRODUCT for this cook only (name or UUID); "
+        "repeatable",
     )
     cook.add_argument(
         "--dry-run",
@@ -1186,6 +1214,98 @@ def add_recipe_commands(top: "argparse._SubParsersAction[Parser]") -> None:
     )
     add_idempotency_option(cook)
     add_connection_options(cook, top=False)
+
+    swaps = leaf(
+        recipe,
+        "swaps",
+        summary="list substitution candidates for a recipe ingredient",
+        description="List ranked substitution candidates for INGREDIENT in RECIPE (by\n"
+        "UUID or name). Confirmed swaps appear first, followed by in-stock\n"
+        "neighbours and same-category products. Only call this when the user\n"
+        "asks for swaps; --suggest additionally asks the model for in-stock\n"
+        "suggestions.",
+        examples=[
+            "kyokki recipe swaps 'Tomato Egg Stir-Fry' eggs",
+            "kyokki recipe swaps 'Tomato Egg Stir-Fry' 'spring onion' --suggest",
+        ],
+        handler=commands.recipe_swaps,
+    )
+    swaps.add_argument("recipe", metavar="RECIPE", help="recipe name or id (UUID)")
+    swaps.add_argument(
+        "ingredient",
+        metavar="INGREDIENT",
+        help="recipe ingredient name or id (UUID)",
+    )
+    swaps.add_argument(
+        "--suggest",
+        action="store_true",
+        help="also ask the model for in-stock swap suggestions (default: off)",
+    )
+    add_connection_options(swaps, top=False)
+
+    swap_confirm = leaf(
+        recipe,
+        "swap-confirm",
+        summary="remember a confirmed swap for a recipe ingredient",
+        description="Confirm (or update) a substitution of PRODUCT for INGREDIENT in\n"
+        "RECIPE without changing the ingredient's product link. RECIPE,\n"
+        "INGREDIENT and PRODUCT may be UUIDs or names.",
+        examples=[
+            "kyokki recipe swap-confirm 'Tomato Egg Stir-Fry' 'sour cream' 'Greek yoghurt'",
+            "kyokki recipe swap-confirm 'Tomato Egg Stir-Fry' 'heavy cream' 'oat cream' --ratio 1.2",
+        ],
+        handler=commands.recipe_swap_confirm,
+    )
+    swap_confirm.add_argument(
+        "recipe", metavar="RECIPE", help="recipe name or id (UUID)"
+    )
+    swap_confirm.add_argument(
+        "ingredient",
+        metavar="INGREDIENT",
+        help="recipe ingredient name or id (UUID)",
+    )
+    swap_confirm.add_argument(
+        "product",
+        metavar="PRODUCT",
+        help="substitute product name or id (UUID)",
+    )
+    swap_confirm.add_argument(
+        "--ratio",
+        type=positive_number,
+        metavar="RATIO",
+        help="amount multiplier above 0 (default: 1)",
+    )
+    add_connection_options(swap_confirm, top=False)
+
+    swap_forget = leaf(
+        recipe,
+        "swap-forget",
+        summary="forget a previously confirmed swap",
+        description="Delete a previously confirmed swap SWAP_ID from INGREDIENT in\n"
+        "RECIPE. Find SWAP_ID with kyokki recipe swaps.",
+        examples=[
+            "kyokki recipe swap-forget 'Tomato Egg Stir-Fry' eggs "
+            "5c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+            "kyokki recipe swap-forget 'Tomato Egg Stir-Fry' eggs "
+            "5c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f --json",
+        ],
+        handler=commands.recipe_swap_forget,
+    )
+    swap_forget.add_argument(
+        "recipe", metavar="RECIPE", help="recipe name or id (UUID)"
+    )
+    swap_forget.add_argument(
+        "ingredient",
+        metavar="INGREDIENT",
+        help="recipe ingredient name or id (UUID)",
+    )
+    swap_forget.add_argument(
+        "swap_id",
+        type=swap_id,
+        metavar="SWAP_ID",
+        help="confirmed swap id (UUID), from kyokki recipe swaps",
+    )
+    add_connection_options(swap_forget, top=False)
 
 
 # --- running ------------------------------------------------------------------
@@ -1212,6 +1332,8 @@ def report(error: CliError, as_json: bool) -> None:
         candidates = detail["candidates"]
         if candidates and "recipe_id" in candidates[0]:
             print(commands.recipe_candidates_table(candidates))
+        elif candidates and "ingredient_id" in candidates[0]:
+            print(commands.ingredient_candidates_table(candidates))
         else:
             print(commands.candidates_table(candidates))
     message = f"error: {error}"
