@@ -1,0 +1,62 @@
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "@id": "https://example.fi/reseptit/lohikeitto#webpage",
+      "name": "Lohikeitto"
+    },
+    {
+      "@type": ["Recipe", "CreativeWork"],
+      "@id": "https://example.fi/reseptit/lohikeitto#recipe",
+      "name": "Perinteinen lohikeitto",
+      "description": "Kermainen suomalainen lohikeitto.",
+      "url": "https://example.fi/reseptit/lohikeitto",
+      "inLanguage": "fi",
+      "recipeYield": ["4 annosta", "4"],
+      "prepTime": "PT15M",
+      "cookTime": "PT25M",
+      "recipeCategory": ["Keitot", "Arkiruoka"],
+      "recipeCuisine": "Finnish",
+      "keywords": ["lohi", "keitto"],
+      "recipeIngredient": [
+        "0,5 kg lohifileetä",
+        "2 dl kuohukermaa",
+        "1 rkl voita",
+        "1 tl suolaa",
+        "4 kpl perunaa",
+        "1/2 dl tilliä (hienonnettuna)"
+      ],
+      "recipeInstructions": [
+        {
+          "@type": "HowToSection",
+          "name": "Pohja",
+          "itemListElement": [
+            {
+              "@type": "HowToStep",
+              "text": "Kuori ja kuutioi perunat."
+            },
+            {
+              "@type": "HowToStep",
+              "text": "Kuullota perunat voissa kattilassa."
+            }
+          ]
+        },
+        {
+          "@type": "HowToSection",
+          "name": "Viimeistely",
+          "itemListElement": [
+            {
+              "@type": "HowToStep",
+              "text": "Lisää lohikuutiot ja kuohukerma, hauduta kypsäksi."
+            },
+            {
+              "@type": "HowToStep",
+              "text": "Mausta suolalla ja tillillä."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

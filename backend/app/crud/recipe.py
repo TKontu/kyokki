@@ -35,6 +35,18 @@ async def get_recipe(db: AsyncSession, recipe_id: UUID) -> Recipe | None:
     return result.scalars().first()
 
 
+async def get_recipe_by_source_id(
+    db: AsyncSession, source_id: str, *, source: str = "import"
+) -> Recipe | None:
+    """Fetch an imported recipe by its upstream ``source_id``."""
+    result = await db.execute(
+        select(Recipe)
+        .options(*_recipe_load_options())
+        .where(Recipe.source == source, Recipe.source_id == source_id)
+    )
+    return result.scalars().first()
+
+
 async def list_recipes(
     db: AsyncSession,
     *,

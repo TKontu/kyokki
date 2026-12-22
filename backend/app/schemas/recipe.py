@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -420,3 +420,81 @@ class RecipeSwapListResponse(BaseModel):
     ingredient_id: UUID
     ingredient_name: str
     candidates: list[RecipeSwapCandidateOut] = Field(default_factory=list)
+
+
+RecipeImportFormat = Literal["json_ld", "howtocook"]
+RecipeImportAction = Literal["create", "update", "unchanged", "conflict_edited"]
+
+
+class RecipeImportRequest(BaseModel):
+    """Request schema for POST /api/recipes/import (RC2)."""
+
+    format: RecipeImportFormat
+    payload: dict[str, Any] | str
+    dry_run: bool = False
+    source_url: str | None = None
+    source_hash: str | None = None
+    force: bool = False
+
+
+class RecipeImportSectionPreview(BaseModel):
+    """Parsed section in a recipe import preview."""
+
+    order: int
+    name: str
+
+
+class RecipeImportStepPreview(BaseModel):
+    """Parsed step in a recipe import preview."""
+
+    order: int
+    section_order: int | None = None
+    text: str
+    timer_min_seconds: int | None = None
+    timer_max_seconds: int | None = None
+    completion_criterion: str | None = None
+
+
+class RecipeImportIngredientPreview(BaseModel):
+    """Parsed ingredient with exact-key (or preserved cook) product link in a preview."""
+
+    order: int
+    section_order: int | None = None
+    name: str
+    amount: JsonDecimal | None = None
+    unit: str | None = None
+    note: str | None = None
+    optional: bool = False
+    product_master_id: UUID | None = None
+    product_name: str | None = None
+    link_source: LinkSource | None = None
+
+
+class RecipeImportPreview(BaseModel):
+    """Parsed recipe representation returned for both dry-run and real imports."""
+
+    name: str
+    description: str | None = None
+    servings: JsonDecimal
+    total_time_minutes: int | None = None
+    active_time_minutes: int | None = None
+    difficulty: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    source_url: str | None = None
+    source_id: str | None = None
+    source_hash: str | None = None
+    language: str = "en"
+    sections: list[RecipeImportSectionPreview] = Field(default_factory=list)
+    steps: list[RecipeImportStepPreview] = Field(default_factory=list)
+    ingredients: list[RecipeImportIngredientPreview] = Field(default_factory=list)
+
+
+class RecipeImportResponse(BaseModel):
+    """Response schema for POST /api/recipes/import (RC2)."""
+
+    action: RecipeImportAction
+    dry_run: bool
+    recipe: RecipeResponse | None = None
+    preview: RecipeImportPreview
+    unlinked_ingredients: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
