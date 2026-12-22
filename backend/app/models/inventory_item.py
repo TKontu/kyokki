@@ -66,6 +66,11 @@ class InventoryItem(Base):
         String, nullable=False, default="calculated"
     )  # scanned, calculated, manual, frozen - schemas.inventory_item.ExpirySource
     opened_date = Column(Date, nullable=True)
+    # Freezer thaw tracking (SL2): when the item entered the freezer and what expiry it
+    # had beforehand, so a same-day unfreeze restores the old date and a later thaw caps it.
+    frozen_at = Column(Date, nullable=True)
+    pre_freeze_expiry_date = Column(Date, nullable=True)
+    pre_freeze_expiry_source = Column(String, nullable=True)
 
     # Tracking
     batch_number = Column(String, nullable=True)  # From GS1 DataMatrix
