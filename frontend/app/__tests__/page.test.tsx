@@ -47,7 +47,11 @@ describe('Home Page', () => {
 
     const title = screen.getByRole('heading', { level: 1, name: 'Kyokki' })
     expect(title).toHaveClass('sr-only')
-    // Undo and + Add stay on the page, not in the app's bar
+    // Compact recipes entry, Undo and + Add stay on the page, not in the app's bar
+    expect(screen.getByRole('link', { name: 'What can I cook?' })).toHaveAttribute(
+      'href',
+      '/recipes?filter=cookable'
+    )
     expect(screen.getByRole('button', { name: '+ Add' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Undo/ })).toBeInTheDocument()
     await screen.findByText(/no items found/i)
@@ -73,12 +77,16 @@ describe('Home Page', () => {
   describe('display language (Post-MVP frontier item 13, phase 2)', () => {
     afterEach(() => window.localStorage.clear())
 
-    it('reads "+ Add" in Finnish', async () => {
+    it('reads "+ Add" and "What can I cook?" in Finnish', async () => {
       window.localStorage.setItem(LANGUAGE_KEY, 'fi')
       mockApi()
       render(<Home />, { wrapper })
 
       expect(screen.getByRole('button', { name: '+ Lisää' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Mitä tänään?' })).toHaveAttribute(
+        'href',
+        '/recipes?filter=cookable'
+      )
       await screen.findByText(/Ei tuotteita/)
     })
   })

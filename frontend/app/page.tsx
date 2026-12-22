@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { ClearExpiredSheet, FridgeView, QuickAddSheet, UndoButton } from '@/components/inventory'
 import { ReceiptsBanner } from '@/components/receipts'
 import Button from '@/components/ui/Button'
@@ -26,9 +27,15 @@ export default function Home() {
     // The fridge stands on a light beige wall (Q29); the token turns warm dark in the dark theme
     <div className="flex min-h-0 flex-1 flex-col bg-fridge-scene">
       {/* No visible title (Q20): the app's bar already says where this is, and the height goes
-          to the fridge. Undo and + Add keep their full touch size in a slim row. */}
-      <header className="flex items-center justify-end gap-3 px-4 pt-2">
+          to the fridge. Compact recipes entry, Undo, and + Add share one slim touch row. */}
+      <header className="flex items-center justify-end gap-2 px-4 pt-2 sm:gap-3">
         <h1 className="sr-only">Kyokki</h1>
+        <Link
+          href="/recipes?filter=cookable"
+          className="mr-auto inline-flex min-h-touch items-center justify-center rounded-ui border border-ui-border bg-white px-3 text-sm font-medium text-ui-text shadow-ui-xs transition-all duration-ui hover:bg-ui-bg-secondary active:bg-ui-bg-tertiary focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:border-ui-dark-border dark:bg-ui-dark-bg dark:text-ui-dark-text dark:shadow-ui-dark-xs dark:hover:bg-ui-dark-bg-secondary dark:active:bg-ui-dark-bg-tertiary no-select"
+        >
+          {t('home.whatToCook')}
+        </Link>
         <UndoButton />
         <Button onClick={() => setAdding(true)}>{t('home.add')}</Button>
       </header>

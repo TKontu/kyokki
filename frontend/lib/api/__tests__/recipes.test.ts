@@ -14,12 +14,17 @@ import recipesAPI, {
   deleteRecipe,
   linkIngredientProduct,
   cookRecipe,
+  getIngredientSwaps,
+  confirmIngredientSwap,
+  forgetIngredientSwap,
 } from '../recipes'
 import type {
   Recipe,
   RecipeAvailability,
   RecipeCookResponse,
   RecipeIngredient,
+  RecipeSwapListResponse,
+  RecipeSwapOut,
 } from '@/types/recipe'
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
@@ -363,5 +368,86 @@ describe('recipesAPI', () => {
     expect(body).toEqual({ servings: 6, dry_run: false, allow_partial: true })
     expect(header).toBe('cook-key-1')
     expect(result.batch_id).toBe('batch-1')
+  })
+
+  it('lists ingredient swap candidates with suggest=false by default and suggest=true on request', async () => {
+    const swapList: RecipeSwapListResponse = {
+      recipe_id: 'rec-1',
+      ingredient_id: 'ing-1',
+      ingredient_name: 'Sour cream',
+      candidates: [
+        {
+          product_id: 'prod-2',
+          product_name: 'Crème fraîche',
+          product_name_fi: 'Ranskankerma',
+          category_name: 'Dairy',
+          source: 'neighbour',
+          swap_id: null,
+          ratio: 1,
+          in_stock: true,
+          earliest_expiry_date: '2026-10-08',
+          reason: null,
+        },
+      ],
+    }
+
+    const seenSuggest: (string | null)[] = []
+    server.use(
+      http.get(`${API_URL}/recipes/rec-1/ingredients/ing-1/swaps`, ({ request }) => {
+        seenSuggest.push(new URL(request.url).searchParams.get('suggest'))
+        return HttpResponse.json(swapList)
+      })
+    )
+
+    const defaultRes = await getIngredientSwaps('rec-1', 'ing-1')
+    const suggestRes = await getIngredientSwaps('rec-1', 'ing-1', { suggest: true })
+
+    expect(defaultRes).toEqual(swapList)
+    expect(suggestRes).toEqual(swapList)
+    expect(seenSuggest).toEqual(['false', 'true'])
+    expect(recipesAPI.getIngredientSwaps).toBe(getIngredientSwaps)
+  })
+
+  it('confirms a swap via POST /recipes/:id/ingredients/:iid/swaps', async () => {
+    const confirmed: RecipeSwapOut = {
+      id: 'swap-1',
+      recipe_ingredient_id: 'ing-1',
+      product_id: 'prod-2',
+      product_name: 'Crème fraîche',
+      product_name_fi: 'Ranskankerma',
+      ratio: 1.5,
+      confirmed_at: '2026-10-01T12:00:00Z',
+    }
+
+    let body: unknown
+    server.use(
+      http.post(`${API_URL}/recipes/rec-1/ingredients/ing-1/swaps`, async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json(confirmed, { status: 201 })
+      })
+    )
+
+    const result = await confirmIngredientSwap('rec-1', 'ing-1', {
+      product_id: 'prod-2',
+      ratio: 1.5,
+    })
+
+    expect(body).toEqual({ product_id: 'prod-2', ratio: 1.5 })
+    expect(result).toEqual(confirmed)
+    expect(recipesAPI.confirmIngredientSwap).toBe(confirmIngredientSwap)
+  })
+
+  it('forgets a confirmed swap via DELETE /recipes/:id/ingredients/:iid/swaps/:swapId', async () => {
+    let called = false
+    server.use(
+      http.delete(`${API_URL}/recipes/rec-1/ingredients/ing-1/swaps/swap-1`, () => {
+        called = true
+        return new HttpResponse(null, { status: 204 })
+      })
+    )
+
+    await forgetIngredientSwap('rec-1', 'ing-1', 'swap-1')
+    expect(called).toBe(true)
+    expect(recipesAPI.forgetIngredientSwap).toBe(forgetIngredientSwap)
   })
 })

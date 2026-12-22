@@ -6,8 +6,9 @@
  * (`?tag=`), clean empty state, and manual recipe creation.
  */
 
-import React, { useMemo, useState } from 'react'
+import React, { Suspense, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { RecipeFormSheet } from '@/components/recipes/RecipeFormSheet'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
@@ -22,6 +23,11 @@ import { formatNumber, useT } from '@/lib/i18n'
 import type { Recipe, RecipeAvailability, RecipeListParams } from '@/types/recipe'
 
 type AvailabilityFilter = 'all' | 'cookable' | 'expiring'
+
+function parseFilterParam(value: string | null): AvailabilityFilter {
+  if (value === 'cookable' || value === 'expiring') return value
+  return 'all'
+}
 
 function RecipeCard({
   recipe,
@@ -67,6 +73,13 @@ function RecipeCard({
                   })}
                 </Badge>
               ) : null}
+              {!availability.cookable && availability.cookable_with_swaps && (
+                <Badge variant="info" size="sm">
+                  {t('recipes.availability.cookableWithSwaps', {
+                    count: availability.swaps_needed_count ?? 1,
+                  })}
+                </Badge>
+              )}
               {availability.expiring_score > 0 && (
                 <Badge variant="warning" size="sm">
                   {t('recipes.availability.usesExpiring')}
@@ -108,14 +121,22 @@ function RecipeCard({
   )
 }
 
-export default function RecipesPage() {
+function RecipesPageContent() {
   const { t } = useT()
   const errorText = useErrorText()
+  const searchParams = useSearchParams()
+  const urlFilter = searchParams.get('filter')
   const [search, setSearch] = useState('')
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
-  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>('all')
+  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>(() =>
+    parseFilterParam(urlFilter)
+  )
   const [knownTags, setKnownTags] = useState<string[]>([])
   const [createOpen, setCreateOpen] = useState(false)
+
+  useEffect(() => {
+    setAvailabilityFilter(parseFilterParam(urlFilter))
+  }, [urlFilter])
 
   const debouncedSearch = useDebouncedValue(search.trim(), SEARCH_DEBOUNCE_MS)
 
@@ -345,5 +366,15 @@ export default function RecipesPage() {
 
       <RecipeFormSheet open={createOpen} onClose={() => setCreateOpen(false)} />
     </main>
+  )
+}
+
+export default function RecipesPage() {
+  // `useSearchParams` (the `?filter=` query param from the fridge entry) opts the page out of
+  // static rendering unless wrapped in a Suspense boundary.
+  return (
+    <Suspense fallback={null}>
+      <RecipesPageContent />
+    </Suspense>
   )
 }
