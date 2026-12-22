@@ -46,6 +46,7 @@ HELP_PAGES: dict[str, list[str]] = {
     "recipe-swaps": ["recipe", "swaps", "-h"],
     "recipe-swap-confirm": ["recipe", "swap-confirm", "-h"],
     "recipe-swap-forget": ["recipe", "swap-forget", "-h"],
+    "recipe-import": ["recipe", "import", "-h"],
 }
 
 

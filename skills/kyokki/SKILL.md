@@ -207,6 +207,23 @@ kyokki recipe swap-confirm "Tomato Egg Stir-Fry" "sour cream" "Greek yoghurt" --
 kyokki recipe swap-forget "Tomato Egg Stir-Fry" "sour cream" 5c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
 ```
 
+Import a recipe from a local schema.org JSON-LD or HowToCook Format 1 JSON file (or
+`-` for stdin). Always `--dry-run` first so the user sees the parsed recipe,
+`unlinked_ingredients`, and any warnings before saving:
+
+```
+kyokki recipe import recipe.json --dry-run
+kyokki recipe import recipe.json --source-url https://example.com/recipe
+```
+
+- **Import never creates products.** Unlinked ingredients are reported in
+  `unlinked_ingredients` so they can be linked later; do not auto-create products for
+  them without resolving first.
+- `--source-url` is metadata only — the CLI never fetches URLs.
+- Re-importing a recipe that was edited in Kyokki reports `conflict_edited` on
+  `--dry-run` and exits 6 on a real import. Only pass `--force` when the user
+  explicitly asks to overwrite their edited recipe.
+
 ## Units and conversions
 
 `dl`, `tsp`, `tbsp`, `g`, `pcs`. Give amounts in whatever unit the person used; the

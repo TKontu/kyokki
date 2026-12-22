@@ -15,6 +15,7 @@ commands:
     swaps         list substitution candidates for a recipe ingredient
     swap-confirm  remember a confirmed swap for a recipe ingredient
     swap-forget   forget a previously confirmed swap
+    import        import a recipe from JSON-LD or HowToCook Format 1 JSON
 
 examples:
   kyokki recipe search pasta

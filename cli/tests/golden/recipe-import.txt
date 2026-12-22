@@ -1,0 +1,58 @@
+usage: kyokki recipe import [-h] [--format {auto,json_ld,howtocook}]
+                            [--source-url URL] [--source-hash HASH]
+                            [--dry-run] [--force] [--idempotency-key KEY]
+                            [--url URL] [--token TOKEN] [--json] [--verbose]
+                            FILE
+
+Import a recipe from a local JSON file (or - for stdin) in
+schema.org JSON-LD or HowToCook Format 1 format. Import never creates
+products; unlinked ingredients are reported so they can be linked
+later. Use --dry-run first to preview the import. Re-importing a
+recipe that was edited in Kyokki exits 6 (conflict) unless --force is
+passed. --source-url attaches metadata only; the CLI never fetches URLs.
+
+positional arguments:
+  FILE                  path to a JSON file, or - to read from stdin
+
+options:
+  -h, --help            show this help message and exit
+  --format {auto,json_ld,howtocook}
+                        input format: auto, json_ld, or howtocook (default:
+                        auto)
+  --source-url URL      source URL metadata to attach (the CLI never fetches
+                        URLs)
+  --source-hash HASH    override content hash metadata for re-import
+                        deduplication
+  --dry-run             preview the import without saving; change nothing (no
+                        Idempotency-Key)
+  --force               overwrite a previously imported recipe that was edited
+                        in Kyokki
+  --idempotency-key KEY
+                        retry key (at most 255 characters); default: SHA-256
+                        of this command line and the UTC minute, so a retry
+                        within the minute is safe
+
+connection and output:
+  --url URL             Kyokki base URL, e.g. http://kyokki.lan:17300
+                        (default: $KYOKKI_URL)
+  --token TOKEN         API token, sent as a Bearer header and never printed
+                        (default: $KYOKKI_TOKEN)
+  --json                print JSON: the API's answer, or an error's detail
+                        object (the default when stdout is not a terminal)
+  --verbose             log each request and its status to stderr
+
+examples:
+  kyokki recipe import recipe.json --dry-run
+  kyokki recipe import recipe.json --source-url https://example.com/recipe
+  kyokki recipe import - --format howtocook --dry-run
+
+exit codes:
+  0 ok
+  1 error: cannot reach the server, a 5xx, an answer that is not the expected
+    JSON, or a change sent that got no answer (it may have been applied)
+  2 usage: bad arguments, or the API rejected the request (400 invalid, 422)
+  3 not found: nothing matches the name, or no product has the id
+  4 ambiguous name: the candidates are printed on stdout
+  5 insufficient stock
+  6 conflict: the name belongs to another product, or a reused Idempotency-Key
+  7 auth: missing or unknown token (401), or a read token on a write (403)

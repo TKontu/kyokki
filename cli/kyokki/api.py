@@ -396,6 +396,35 @@ class Api:
             f"/api/recipes/{recipe_id}/ingredients/{ingredient_id}/swaps/{swap_id}",
         )
 
+    def import_recipe(
+        self,
+        *,
+        fmt: str,
+        payload: dict[str, Any] | str,
+        dry_run: bool = False,
+        source_url: str | None = None,
+        source_hash: str | None = None,
+        force: bool = False,
+        idempotency_key: str | None = None,
+    ) -> Answer:
+        body: dict[str, Any] = {
+            "format": fmt,
+            "payload": payload,
+            "dry_run": dry_run,
+            "force": force,
+        }
+        if source_url is not None:
+            body["source_url"] = source_url
+        if source_hash is not None:
+            body["source_hash"] = source_hash
+        return self.request(
+            "POST",
+            "/api/recipes/import",
+            body=body,
+            idempotency_key=None if dry_run else idempotency_key,
+            expect=dict,
+        )
+
     def shopping_generate(
         self,
         sources: list[str | dict[str, Any]],

@@ -1,6 +1,8 @@
 """Recipe commands and `shopping generate --from recipe:...`."""
 
+import io
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -960,3 +962,288 @@ def test_recipe_can_cook_surfaces_cookable_with_swaps(
     soup_line = next(line for line in res.out.splitlines() if "Tomato Soup" in line)
     assert "no" in soup_line
     assert "yes (1 swap)" in soup_line
+
+
+# --- recipe import ------------------------------------------------------------
+
+IMPORT_PATH = "/api/recipes/import"
+
+JSON_LD_SAMPLE: dict[str, Any] = {
+    "@context": "https://schema.org",
+    "@type": "Recipe",
+    "name": "Tomato Egg Stir-Fry",
+    "recipeYield": "2 servings",
+    "recipeIngredient": ["4 eggs", "2 tomatoes"],
+    "recipeInstructions": ["Beat the eggs.", "Stir-fry tomatoes and eggs."],
+}
+
+HOWTOCOOK_SAMPLE: dict[str, Any] = {
+    "format": 1,
+    "name": "Tomato Egg Stir-Fry",
+    "servings": 2,
+    "ingredients": [{"name": "eggs", "amount": 4, "unit": "pcs"}],
+    "steps": [{"text": "Beat the eggs."}],
+}
+
+IMPORT_PREVIEW: dict[str, Any] = {
+    "name": "Tomato Egg Stir-Fry",
+    "description": None,
+    "servings": 2,
+    "total_time_minutes": 15,
+    "active_time_minutes": None,
+    "difficulty": None,
+    "tags": ["quick"],
+    "source_url": "https://example.com/recipe",
+    "source_id": "https://example.com/recipe",
+    "source_hash": "abc123",
+    "language": "en",
+    "sections": [],
+    "steps": [
+        {"order": 1, "section_order": None, "text": "Beat the eggs."},
+        {"order": 2, "section_order": None, "text": "Stir-fry tomatoes and eggs."},
+    ],
+    "ingredients": [
+        {
+            "order": 1,
+            "section_order": None,
+            "name": "eggs",
+            "amount": 4,
+            "unit": "pcs",
+            "note": None,
+            "optional": False,
+            "product_master_id": PRODUCT_ID,
+            "product_name": "Eggs",
+            "link_source": "exact",
+        },
+        {
+            "order": 2,
+            "section_order": None,
+            "name": "spring onion",
+            "amount": 1,
+            "unit": "pcs",
+            "note": None,
+            "optional": False,
+            "product_master_id": None,
+            "product_name": None,
+            "link_source": None,
+        },
+    ],
+}
+
+IMPORT_CREATED_RESPONSE: dict[str, Any] = {
+    "action": "create",
+    "dry_run": False,
+    "recipe": STIR_FRY,
+    "preview": IMPORT_PREVIEW,
+    "unlinked_ingredients": ["spring onion"],
+    "warnings": ["Non-DEC-1 unit 'pinch' kept as note"],
+}
+
+
+def test_recipe_import_auto_detects_json_ld_and_howtocook(
+    api: FakeApi, run: Runner, tmp_path: Path
+) -> None:
+    json_ld_file = tmp_path / "ld.json"
+    json_ld_file.write_text(json.dumps(JSON_LD_SAMPLE), encoding="utf-8")
+    api.on("POST", IMPORT_PATH, body=IMPORT_CREATED_RESPONSE)
+
+    res = run(
+        "recipe",
+        "import",
+        str(json_ld_file),
+        "--source-url",
+        "https://example.com/recipe",
+        "--source-hash",
+        "h1",
+    )
+    assert res.code == 0
+    assert api.last.url.path == IMPORT_PATH
+    assert len(api.last.headers["Idempotency-Key"]) == 64
+    assert api.last_json() == {
+        "format": "json_ld",
+        "payload": JSON_LD_SAMPLE,
+        "dry_run": False,
+        "force": False,
+        "source_url": "https://example.com/recipe",
+        "source_hash": "h1",
+    }
+    assert res.json() == {**IMPORT_CREATED_RESPONSE, "replayed": False}
+
+    htc_file = tmp_path / "htc.json"
+    htc_file.write_text(json.dumps(HOWTOCOOK_SAMPLE), encoding="utf-8")
+    res2 = run("recipe", "import", str(htc_file))
+    assert res2.code == 0
+    assert api.last_json() == {
+        "format": "howtocook",
+        "payload": HOWTOCOOK_SAMPLE,
+        "dry_run": False,
+        "force": False,
+    }
+
+
+def test_recipe_import_stdin_and_explicit_format(
+    api: FakeApi, run: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api.on("POST", IMPORT_PATH, body={**IMPORT_CREATED_RESPONSE, "dry_run": True})
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"name": "Plain"})))
+
+    res = run("recipe", "import", "-", "--format", "howtocook", "--dry-run")
+    assert res.code == 0
+    assert "Idempotency-Key" not in api.last.headers
+    assert api.last_json() == {
+        "format": "howtocook",
+        "payload": {"name": "Plain"},
+        "dry_run": True,
+        "force": False,
+    }
+
+
+def test_recipe_import_json_ld_array_auto_detected(
+    api: FakeApi, run: Runner, tmp_path: Path
+) -> None:
+    raw = json.dumps([JSON_LD_SAMPLE])
+    path = tmp_path / "ld_array.json"
+    path.write_text(raw, encoding="utf-8")
+    api.on("POST", IMPORT_PATH, body={**IMPORT_CREATED_RESPONSE, "dry_run": True})
+
+    res = run("recipe", "import", str(path), "--dry-run")
+    assert res.code == 0
+    assert api.last_json() == {
+        "format": "json_ld",
+        "payload": raw,
+        "dry_run": True,
+        "force": False,
+    }
+
+
+def test_recipe_import_force_and_idempotency_key_replay(
+    api: FakeApi, run: Runner, tmp_path: Path
+) -> None:
+    path = tmp_path / "ld.json"
+    path.write_text(json.dumps(JSON_LD_SAMPLE), encoding="utf-8")
+    updated = {**IMPORT_CREATED_RESPONSE, "action": "update"}
+    api.on("POST", IMPORT_PATH, body=updated, headers={"Idempotent-Replayed": "true"})
+
+    res = run(
+        "recipe",
+        "import",
+        str(path),
+        "--force",
+        "--idempotency-key",
+        "imp-key-1",
+    )
+    assert res.code == 0
+    assert api.last.headers["Idempotency-Key"] == "imp-key-1"
+    assert api.last_json()["force"] is True
+    assert res.json()["replayed"] is True
+    assert "replayed" in res.err
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"name": "Mystery"},
+        {"format": True, "ingredients": []},
+        {"format": 2, "ingredients": []},
+        {"format": 1, "ingredients": [], "@context": "https://schema.org"},
+        [1, 2, 3],
+    ],
+    ids=["plain", "bool-format", "wrong-format-ver", "ambiguous-both", "non-ld-list"],
+)
+def test_recipe_import_auto_format_ambiguous_exits_2(
+    api: FakeApi, run: Runner, tmp_path: Path, payload: Any
+) -> None:
+    path = tmp_path / "ambig.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    res = run("recipe", "import", str(path))
+    assert res.code == 2
+    assert api.requests == []
+    msg = res.json()["message"]
+    assert "--format json_ld" in msg
+    assert "--format howtocook" in msg
+
+
+def test_recipe_import_missing_file_and_invalid_json_exit_2(
+    api: FakeApi, run: Runner, tmp_path: Path
+) -> None:
+    missing = run("recipe", "import", str(tmp_path / "nope.json"))
+    assert missing.code == 2
+    assert api.requests == []
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    invalid = run("recipe", "import", str(bad))
+    assert invalid.code == 2
+    assert api.requests == []
+
+
+def test_recipe_import_error_status_mapping(
+    api: FakeApi, run: Runner, tmp_path: Path
+) -> None:
+    path = tmp_path / "ld.json"
+    path.write_text(json.dumps(JSON_LD_SAMPLE), encoding="utf-8")
+
+    api.error("POST", IMPORT_PATH, 400, {"code": "invalid", "message": "Missing name"})
+    assert run("recipe", "import", str(path)).code == 2
+
+    api.error(
+        "POST",
+        IMPORT_PATH,
+        409,
+        {"code": "conflict", "message": "Recipe was edited in Kyokki"},
+    )
+    assert run("recipe", "import", str(path)).code == 6
+
+    api.error("POST", IMPORT_PATH, 401, {"code": "auth", "message": "Unauthorized"})
+    assert run("recipe", "import", str(path)).code == 7
+
+    api.error("POST", IMPORT_PATH, 403, {"code": "auth", "message": "Read-only token"})
+    assert run("recipe", "import", str(path)).code == 7
+
+
+def test_recipe_import_timeout_real_vs_dry_run(
+    api: FakeApi, run: Runner, tmp_path: Path
+) -> None:
+    path = tmp_path / "ld.json"
+    path.write_text(json.dumps(JSON_LD_SAMPLE), encoding="utf-8")
+    api.routes[("POST", IMPORT_PATH)] = _times_out
+
+    real = run("recipe", "import", str(path))
+    assert real.code == 1
+    assert real.json()["code"] == "unknown_outcome"
+    assert "--idempotency-key" in real.json()["retry"]
+
+    dry = run("recipe", "import", str(path), "--dry-run")
+    assert dry.code == 1
+    assert dry.json()["code"] == "connection"
+
+
+def test_recipe_import_human_output_create_and_dry_run_conflict(
+    api: FakeApi, run: Runner, tmp_path: Path, tty: None
+) -> None:
+    path = tmp_path / "ld.json"
+    path.write_text(json.dumps(JSON_LD_SAMPLE), encoding="utf-8")
+
+    api.on("POST", IMPORT_PATH, body=IMPORT_CREATED_RESPONSE)
+    res = run("recipe", "import", str(path))
+    assert res.code == 0
+    assert "Imported (create): Tomato Egg Stir-Fry" in res.out
+    assert f"id: {RECIPE_ID}" in res.out
+    assert "2 servings, 2 ingredients, 2 steps" in res.out
+    assert "unlinked ingredients (1): spring onion" in res.out
+    assert "Non-DEC-1 unit 'pinch' kept as note" in res.out
+
+    conflict_dry = {
+        "action": "conflict_edited",
+        "dry_run": True,
+        "recipe": None,
+        "preview": IMPORT_PREVIEW,
+        "unlinked_ingredients": [],
+        "warnings": [],
+    }
+    api.on("POST", IMPORT_PATH, body=conflict_dry)
+    res2 = run("recipe", "import", str(path), "--dry-run")
+    assert res2.code == 0
+    assert "Would import (conflict_edited): Tomato Egg Stir-Fry" in res2.out
+    assert "id:" not in res2.out
+    assert "--force" in res2.out
