@@ -2311,15 +2311,15 @@ class TestCorrectedDatesTeachTheProduct:
         item = await self._add(
             client,
             **mince,
-            location="main_fridge",
+            location="freezer",
             purchase_date=str(self.TODAY - timedelta(days=90)),
         )
         product_id = item["product_master_id"]
         url = f"/api/inventory/{item['id']}"
-        frozen = (await client.patch(url, json={"location": "freezer"})).json()
-        assert frozen["expiry_source"] == "frozen"
+        assert item["expiry_source"] == "frozen"
         thawed = (await client.patch(url, json={"location": "main_fridge"})).json()
         assert thawed["expiry_source"] == "frozen"
+        assert thawed["expiry_date"] == str(self.TODAY + timedelta(days=3))
         before = await self._product(seeded_db, product_id)
         days, source = before.default_shelf_life_days, before.shelf_life_source
 

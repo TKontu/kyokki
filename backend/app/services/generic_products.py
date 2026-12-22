@@ -331,10 +331,16 @@ def build_inventory_item(
     quantity, unit = quantity_for_product(
         product, quantity, unit or str(product.default_unit)
     )
+    frozen_at: date | None = None
+    pre_freeze_expiry_date: date | None = None
+    pre_freeze_expiry_source: str | None = None
     if expiry_date is not None:
         expiry, source = expiry_date, "manual"
     elif frozen_days is not None:
         expiry, source = purchase_date + timedelta(days=frozen_days), "frozen"
+        frozen_at = purchase_date
+        pre_freeze_expiry_date = sealed_expiry(product, purchase_date)
+        pre_freeze_expiry_source = "calculated"
     else:
         expiry = sealed_expiry(product, purchase_date)
         source = "calculated"
@@ -348,6 +354,9 @@ def build_inventory_item(
         purchase_date=purchase_date,
         expiry_date=expiry,
         expiry_source=source,
+        frozen_at=frozen_at,
+        pre_freeze_expiry_date=pre_freeze_expiry_date,
+        pre_freeze_expiry_source=pre_freeze_expiry_source,
         location=location or location_for_storage(str(product.storage_type)),
         join_source=join_source,
         join_key=join_key[:JOIN_KEY_MAX_LENGTH] if join_key else None,

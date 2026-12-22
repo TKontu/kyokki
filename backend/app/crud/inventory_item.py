@@ -41,6 +41,9 @@ SNAPSHOT_FIELDS = (
     "opened_date",
     "expiry_date",
     "expiry_source",
+    "frozen_at",
+    "pre_freeze_expiry_date",
+    "pre_freeze_expiry_source",
     "location",
     "consumed_at",
 )
@@ -69,6 +72,9 @@ def apply_snapshot(item: InventoryItem, values: dict[str, Any]) -> None:
     row.opened_date = _parse_date(values["opened_date"])
     row.expiry_date = _parse_date(values["expiry_date"])
     row.expiry_source = values["expiry_source"]
+    row.frozen_at = _parse_date(values.get("frozen_at"))
+    row.pre_freeze_expiry_date = _parse_date(values.get("pre_freeze_expiry_date"))
+    row.pre_freeze_expiry_source = values.get("pre_freeze_expiry_source")
     row.location = values["location"]
     consumed_at = values["consumed_at"]
     row.consumed_at = datetime.fromisoformat(consumed_at) if consumed_at else None
@@ -248,8 +254,11 @@ def frozen_shelf_life(product: ProductMaster, category: Category | None) -> int 
     return None if days is None else int(days)
 
 
+THAW_EXPIRY_CAP_DAYS = 3
+
+
 def _start_frozen_clock(item: InventoryItem, update_data: dict[str, Any]) -> None:
-    """Re-date an item that is going into the freezer (Q12, DEC-10).
+    """Re-date an item that is going into the freezer (Q12, DEC-10, SL2).
 
     Counted from today rather than from `purchase_date`, because what matters is when it
     went in: mince frozen on the day it was bought and mince frozen on its last good day
@@ -259,18 +268,62 @@ def _start_frozen_clock(item: InventoryItem, update_data: dict[str, Any]) -> Non
     shelf-life correction re-dates `calculated` stock (Q12's other half), and thawing the
     clock again every time the catalog learned something would undo this immediately.
 
+    Records `frozen_at` and the prior `expiry_date`/`expiry_source` before overwriting them
+    so a same-day move back out of the freezer can restore the original date (SL2).
+
     With no figure on the product or its category (`frozen_shelf_life`), nothing happens
-    at all - there is no useful answer for a frozen bottle of squash, and inventing one is
-    worse than leaving the date alone.
+    to the expiry date - there is no useful answer for a frozen bottle of squash, and
+    inventing one is worse than leaving the date alone - though any stale pre-freeze
+    fields from an earlier cycle are still cleared.
     """
+    row: Any = item
+    update_data["frozen_at"] = None
+    update_data["pre_freeze_expiry_date"] = None
+    update_data["pre_freeze_expiry_source"] = None
+
     product = item.product_master
     if product is None:
         return
     frozen_days = frozen_shelf_life(product, product.category_rel)
     if frozen_days is None:
         return
+    update_data["frozen_at"] = date.today()
+    update_data["pre_freeze_expiry_date"] = row.expiry_date
+    update_data["pre_freeze_expiry_source"] = str(row.expiry_source)
     update_data["expiry_date"] = date.today() + timedelta(days=frozen_days)
     update_data["expiry_source"] = "frozen"
+
+
+def _leave_frozen_clock(item: InventoryItem, update_data: dict[str, Any]) -> None:
+    """Re-date an item leaving the freezer (SL2).
+
+    Always clears the freezer-tracking fields. If the cook supplied an explicit
+    `expiry_date` in the same PATCH, their date wins. Otherwise:
+    - Same-day move back (`frozen_at == today` and `pre_freeze_expiry_date` recorded):
+      restore the pre-freeze expiry date and source.
+    - Thawed (different day, or legacy frozen item without `frozen_at`/`pre_freeze_*`):
+      cap expiry at `today + 3 days` without extending a shorter date, keeping
+      `expiry_source = "frozen"` when capped so later shelf-life recomputation never
+      pushes a thawed item's date back out and manual edits never teach shelf life.
+    """
+    row: Any = item
+    update_data["frozen_at"] = None
+    update_data["pre_freeze_expiry_date"] = None
+    update_data["pre_freeze_expiry_source"] = None
+
+    if "expiry_date" in update_data:
+        return
+
+    today = date.today()
+    if row.frozen_at == today and row.pre_freeze_expiry_date is not None:
+        update_data["expiry_date"] = row.pre_freeze_expiry_date
+        update_data["expiry_source"] = str(row.pre_freeze_expiry_source or "calculated")
+        return
+
+    thaw_cap = today + timedelta(days=THAW_EXPIRY_CAP_DAYS)
+    if row.expiry_date > thaw_cap:
+        update_data["expiry_date"] = thaw_cap
+        update_data["expiry_source"] = "frozen"
 
 
 def _event_for(current: str, update_data: dict[str, Any]) -> ItemEvent:
@@ -411,6 +464,15 @@ async def update_inventory_item(
         # Putting it in the freezer restarts the clock on a longer one (Q12, DEC-10). Only
         # when the cook did not also name a date: theirs wins, as it does everywhere else.
         _start_frozen_clock(db_item, update_data)
+
+    if (
+        row.location == "freezer"
+        and "location" in update_data
+        and update_data["location"] != "freezer"
+    ):
+        # Taking it out of the freezer restores the prior date on the same day, or caps
+        # expiry to at most 3 days when thawed later (SL2). Always clears tracking fields.
+        _leave_frozen_clock(db_item, update_data)
 
     for field, value in update_data.items():
         setattr(db_item, field, value)
