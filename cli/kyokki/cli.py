@@ -233,7 +233,17 @@ def generate_source(text: str) -> str | commands.RecipeSourceSpec:
 
 # --- the parser ---------------------------------------------------------------
 
-Formatter = argparse.RawDescriptionHelpFormatter
+
+class Formatter(argparse.RawDescriptionHelpFormatter):
+    """Consistent subcommand help alignment across Python 3.12 patch releases."""
+
+    def add_argument(self, action: argparse.Action) -> None:
+        super().add_argument(action)
+        if action.help is not argparse.SUPPRESS:
+            for subaction in self._iter_indented_subactions(action):
+                length = len(self._format_action_invocation(subaction))
+                action_length = length + self._current_indent
+                self._action_max_length = max(self._action_max_length, action_length)
 
 
 class UsageError(Exception):

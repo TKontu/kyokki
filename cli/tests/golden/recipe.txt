@@ -4,19 +4,17 @@ Recipes in Kyokki: search, inspect ingredients and steps, see what
 you can cook from current stock, and cook a recipe (deducting stock).
 
 options:
-  -h, --help    show this help message and exit
+  -h, --help      show this help message and exit
 
 commands:
   COMMAND
-    search      search recipes by name or linked product
-    show        show a recipe's ingredients and steps
-    can-cook    rank recipes by what you have in stock
-    cook        cook a recipe and deduct its ingredients from stock
-    swaps       list substitution candidates for a recipe ingredient
-    swap-confirm
-                remember a confirmed swap for a recipe ingredient
-    swap-forget
-                forget a previously confirmed swap
+    search        search recipes by name or linked product
+    show          show a recipe's ingredients and steps
+    can-cook      rank recipes by what you have in stock
+    cook          cook a recipe and deduct its ingredients from stock
+    swaps         list substitution candidates for a recipe ingredient
+    swap-confirm  remember a confirmed swap for a recipe ingredient
+    swap-forget   forget a previously confirmed swap
 
 examples:
   kyokki recipe search pasta
