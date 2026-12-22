@@ -13,8 +13,10 @@ import RecipesPage from '@/app/recipes/page'
 import type { Recipe, RecipeAvailability } from '@/types/recipe'
 
 let mockSearch = ''
+const mockPush = jest.fn()
 jest.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(mockSearch),
+  useRouter: () => ({ push: mockPush }),
 }))
 
 jest.mock('@/lib/api/recipes', () => ({
@@ -25,6 +27,7 @@ jest.mock('@/lib/api/recipes', () => ({
     getRecipe: jest.fn(),
     getRecipeAvailability: jest.fn(),
     createRecipe: jest.fn(),
+    importRecipe: jest.fn(),
     updateRecipe: jest.fn(),
     deleteRecipe: jest.fn(),
     linkIngredientProduct: jest.fn(),
@@ -369,5 +372,19 @@ describe('RecipesPage', () => {
     )
     expect(screen.getByText('3/4 saatavilla')).toBeInTheDocument()
     expect(screen.getByText('Valmistettavissa 1 vaihdolla')).toBeInTheDocument()
+  })
+
+  it('opens the ImportRecipeSheet from the header Import button', async () => {
+    mockedAPI.listRecipes.mockResolvedValue([PASTA])
+    renderPage()
+
+    await screen.findByText('Tomaattipasta')
+
+    // Use fireEvent.click (detail === 0) so the UI1 BottomSheet tap-through guard
+    // from earlier sheet-closing tests in this file does not swallow the click.
+    fireEvent.click(screen.getByRole('button', { name: 'Tuo' }))
+    expect(screen.getByRole('dialog', { name: 'Tuo resepti' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'JSON-LD (schema.org)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'HowToCook JSON' })).toBeInTheDocument()
   })
 })

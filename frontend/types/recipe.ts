@@ -295,3 +295,69 @@ export interface RecipeCookResponse {
   swaps: RecipeCookSwapIn[]
   cooked_at: string | null
 }
+
+export type RecipeImportFormat = 'json_ld' | 'howtocook'
+
+export type RecipeImportAction = 'create' | 'update' | 'unchanged' | 'conflict_edited'
+
+export interface RecipeImportRequest {
+  format: RecipeImportFormat
+  payload: Record<string, unknown> | string
+  dry_run?: boolean
+  source_url?: string | null
+  source_hash?: string | null
+  force?: boolean
+}
+
+export interface RecipeImportSectionPreview {
+  order: number
+  name: string
+}
+
+export interface RecipeImportStepPreview {
+  order: number
+  section_order: number | null
+  text: string
+  timer_min_seconds: number | null
+  timer_max_seconds: number | null
+  completion_criterion: string | null
+}
+
+export interface RecipeImportIngredientPreview {
+  order: number
+  section_order: number | null
+  name: string
+  amount: number | null
+  unit: string | null
+  note: string | null
+  optional: boolean
+  product_master_id: string | null
+  product_name: string | null
+  link_source: LinkSource | null
+}
+
+export interface RecipeImportPreview {
+  name: string
+  description: string | null
+  servings: number
+  total_time_minutes: number | null
+  active_time_minutes: number | null
+  difficulty: string | null
+  tags: string[]
+  source_url: string | null
+  source_id: string | null
+  source_hash: string | null
+  language: string
+  sections: RecipeImportSectionPreview[]
+  steps: RecipeImportStepPreview[]
+  ingredients: RecipeImportIngredientPreview[]
+}
+
+export interface RecipeImportResponse {
+  action: RecipeImportAction
+  dry_run: boolean
+  recipe: Recipe | null
+  preview: RecipeImportPreview
+  unlinked_ingredients: string[]
+  warnings: string[]
+}
