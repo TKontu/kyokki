@@ -996,4 +996,120 @@ describe('RecipeDetailPage', () => {
       )
     )
   })
+
+  it('uses the active swap expiry date instead of original ingredient expiry for swapped partial ingredients in CookRecipeSheet', async () => {
+    mockedRecipes.getRecipe.mockResolvedValue(RECIPE)
+    mockedRecipes.getRecipeAvailability.mockResolvedValue({
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      scaled_servings: null,
+      cookable: false,
+      available_ratio: 0.5,
+      required_count: 2,
+      available_count: 1,
+      partial_count: 1,
+      missing_count: 0,
+      unlinked_count: 0,
+      expiring_score: 0,
+      cookable_with_swaps: true,
+      swaps_needed_count: 1,
+      ingredients: [
+        {
+          ingredient_id: 'ing-1',
+          name: 'Tomaattimurska',
+          optional: false,
+          status: 'partial',
+          required_amount: 400,
+          unit: 'g',
+          available_amount: 150,
+          shortage_amount: 250,
+          unit_mismatch: false,
+          product_id: 'prod-1',
+          product_name: 'Crushed Tomatoes',
+          link_source: 'exact_key',
+          earliest_expiry: '2026-10-03',
+          confirmed_swaps: [
+            {
+              swap_id: 'swap-1',
+              product_id: 'prod-passata',
+              product_name: 'Tomato Passata',
+              product_name_fi: 'Tomaattipyree',
+              ratio: 1,
+              in_stock: true,
+              available_amount: 500,
+              unit: 'g',
+              covers_requirement: true,
+              earliest_expiry_date: '2026-10-18',
+            },
+          ],
+        },
+        {
+          ingredient_id: 'ing-2',
+          name: 'Penne',
+          optional: false,
+          status: 'available',
+          required_amount: 300,
+          unit: 'g',
+          available_amount: 500,
+          shortage_amount: null,
+          unit_mismatch: false,
+          product_id: 'prod-2',
+          product_name: 'Penne',
+          link_source: 'exact_key',
+          earliest_expiry: '2026-10-10',
+          confirmed_swaps: [],
+        },
+      ],
+    })
+    mockedRecipes.cookRecipe.mockResolvedValue({
+      session_id: null,
+      recipe_id: 'rec-1',
+      recipe_name: 'Tomaattipasta',
+      servings: 4,
+      dry_run: true,
+      batch_id: null,
+      deductions: [
+        {
+          recipe_ingredient_id: 'ing-1',
+          ingredient_name: 'Tomaattimurska',
+          inventory_item_id: 'inv-passata',
+          product_id: 'prod-passata',
+          product_name: 'Tomaattipyree',
+          amount: 400,
+          unit: 'g',
+          remaining: 100,
+          status: 'partial',
+          swapped: true,
+        },
+        {
+          recipe_ingredient_id: 'ing-2',
+          ingredient_name: 'Penne',
+          inventory_item_id: 'inv-penne',
+          product_id: 'prod-2',
+          product_name: 'Penne',
+          amount: 300,
+          unit: 'g',
+          remaining: 200,
+          status: 'partial',
+          swapped: false,
+        },
+      ],
+      shortages: [],
+      swaps: [{ recipe_ingredient_id: 'ing-1', product_id: 'prod-passata', ratio: 1 }],
+      cooked_at: null,
+    })
+
+    renderDetail()
+    expect(await screen.findByText('Valmistettavissa 1 vaihdolla')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Valmista' }))
+    const cookDialog = await screen.findByRole('dialog')
+
+    // Swap's expiry (18. lokakuuta 2026) is shown, not the original partial ingredient's expiry (3. lokakuuta 2026)
+    expect(await within(cookDialog).findByText(/18\. lokakuuta 2026/)).toBeInTheDocument()
+    expect(within(cookDialog).queryByText(/3\. lokakuuta 2026/)).not.toBeInTheDocument()
+    // Non-swapped ingredient still uses its own expiry (10. lokakuuta 2026)
+    expect(within(cookDialog).getByText(/10\. lokakuuta 2026/)).toBeInTheDocument()
+  })
 })

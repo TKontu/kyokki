@@ -7,7 +7,7 @@
  * cook explicitly taps "Suggest with AI". Never modifies `recipe_ingredient.product_master_id`.
  */
 
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import Badge from '@/components/ui/Badge'
 import BottomSheet from '@/components/ui/BottomSheet'
 import Button from '@/components/ui/Button'
@@ -15,6 +15,7 @@ import {
   useConfirmIngredientSwap,
   useForgetIngredientSwap,
   useIngredientSwaps,
+  useSuggestIngredientSwaps,
 } from '@/hooks/useRecipes'
 import { useToast } from '@/hooks/useToast'
 import { useErrorText } from '@/lib/errorText'
@@ -72,12 +73,20 @@ export function SwapIngredientSheet({
   const errorText = useErrorText()
 
   const [suggestRequested, setSuggestRequested] = useState(false)
+  const [isSuggesting, setIsSuggesting] = useState(false)
+  const [modelCandidates, setModelCandidates] = useState<RecipeSwapCandidateOut[]>([])
+  const [suggestError, setSuggestError] = useState<unknown>(null)
   const [ratios, setRatios] = useState<Record<string, string>>({})
   const [ratioErrors, setRatioErrors] = useState<Record<string, boolean>>({})
+  const suggestRequestIdRef = useRef(0)
 
   useEffect(() => {
+    suggestRequestIdRef.current += 1
+    setSuggestRequested(false)
+    setIsSuggesting(false)
+    setModelCandidates([])
+    setSuggestError(null)
     if (open) {
-      setSuggestRequested(false)
       setRatios({})
       setRatioErrors({})
     }
@@ -89,20 +98,22 @@ export function SwapIngredientSheet({
     suggest: false,
     enabled: open && Boolean(ingredientId),
   })
-  const suggestQuery = useIngredientSwaps(recipeId, ingredientId, {
-    suggest: true,
-    enabled: open && Boolean(ingredientId) && suggestRequested,
-  })
 
+  const suggestMutation = useSuggestIngredientSwaps()
   const confirmMutation = useConfirmIngredientSwap()
   const forgetMutation = useForgetIngredientSwap()
 
   const candidates = useMemo(() => {
-    if (suggestRequested && suggestQuery.data) {
-      return suggestQuery.data.candidates
+    const baseCandidates = baseQuery.data?.candidates ?? []
+    if (modelCandidates.length === 0) {
+      return baseCandidates
     }
-    return baseQuery.data?.candidates ?? []
-  }, [suggestRequested, suggestQuery.data, baseQuery.data])
+    const baseProductIds = new Set(baseCandidates.map((c) => c.product_id))
+    const extraModelCandidates = modelCandidates.filter(
+      (c) => !baseProductIds.has(c.product_id)
+    )
+    return [...baseCandidates, ...extraModelCandidates]
+  }, [baseQuery.data, modelCandidates])
 
   const confirmedCandidates = useMemo(
     () => candidates.filter((c) => c.source === 'confirmed'),
@@ -110,10 +121,6 @@ export function SwapIngredientSheet({
   )
   const otherCandidates = useMemo(
     () => candidates.filter((c) => c.source !== 'confirmed'),
-    [candidates]
-  )
-  const modelCandidatesCount = useMemo(
-    () => candidates.filter((c) => c.source === 'model').length,
     [candidates]
   )
 
@@ -162,11 +169,26 @@ export function SwapIngredientSheet({
     }
   }
 
-  const handleSuggestWithAi = () => {
-    if (suggestRequested) {
-      suggestQuery.refetch()
-    } else {
-      setSuggestRequested(true)
+  const handleSuggestWithAi = async () => {
+    const requestId = suggestRequestIdRef.current + 1
+    suggestRequestIdRef.current = requestId
+    setSuggestRequested(true)
+    setIsSuggesting(true)
+    setSuggestError(null)
+    try {
+      const response = await suggestMutation.mutateAsync({
+        recipeId,
+        ingredientId: ingredient.id,
+      })
+      if (suggestRequestIdRef.current !== requestId) return
+      setModelCandidates(response.candidates.filter((c) => c.source === 'model'))
+    } catch (error) {
+      if (suggestRequestIdRef.current !== requestId) return
+      setSuggestError(error)
+    } finally {
+      if (suggestRequestIdRef.current === requestId) {
+        setIsSuggesting(false)
+      }
     }
   }
 
@@ -363,25 +385,25 @@ export function SwapIngredientSheet({
                 type="button"
                 variant="secondary"
                 size="md"
-                loading={suggestQuery.isFetching}
-                disabled={busy || suggestQuery.isFetching}
+                loading={isSuggesting}
+                disabled={busy || isSuggesting}
                 onClick={handleSuggestWithAi}
               >
-                {suggestQuery.isFetching
+                {isSuggesting
                   ? t('recipes.swapSheet.suggestLoading')
                   : t('recipes.swapSheet.suggestWithAi')}
               </Button>
 
-              {suggestRequested && suggestQuery.isError && (
+              {suggestRequested && suggestError !== null && (
                 <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-                  {errorText(suggestQuery.error, t('recipes.swapSheet.suggestError'))}
+                  {errorText(suggestError, t('recipes.swapSheet.suggestError'))}
                 </p>
               )}
 
               {suggestRequested &&
-                suggestQuery.isSuccess &&
-                !suggestQuery.isFetching &&
-                modelCandidatesCount === 0 && (
+                !isSuggesting &&
+                suggestError === null &&
+                modelCandidates.length === 0 && (
                   <p className="text-sm text-ui-text-secondary dark:text-ui-dark-text-secondary">
                     {t('recipes.swapSheet.suggestEmpty')}
                   </p>

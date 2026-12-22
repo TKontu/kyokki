@@ -196,6 +196,24 @@ export function useIngredientSwaps(
   })
 }
 
+/**
+ * Mutation: explicitly request LLM swap suggestions (`?suggest=true`) on user tap only (RC6).
+ * Kept out of the query cache so cache invalidations, SSE events, or window focus never
+ * trigger unsolicited LLM calls.
+ */
+export function useSuggestIngredientSwaps() {
+  return useMutation({
+    mutationFn: ({
+      recipeId,
+      ingredientId,
+    }: {
+      recipeId: string
+      ingredientId: string
+    }) => recipesAPI.getIngredientSwaps(recipeId, ingredientId, { suggest: true }),
+    retry: false,
+  })
+}
+
 /** Mutation: confirm (upsert) a swap for one recipe ingredient (RC6). */
 export function useConfirmIngredientSwap() {
   const queryClient = useQueryClient()

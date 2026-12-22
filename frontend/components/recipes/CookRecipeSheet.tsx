@@ -44,6 +44,7 @@ interface EligibleSwap {
   product_name: string
   product_name_fi: string | null
   ratio: number
+  earliest_expiry_date: string | null
 }
 
 function shortageReasonKey(reason: CookShortageReason): string {
@@ -100,6 +101,7 @@ function CookSheetContent({
         product_name: firstInStock.product_name,
         product_name_fi: firstInStock.product_name_fi,
         ratio: firstInStock.ratio,
+        earliest_expiry_date: firstInStock.earliest_expiry_date,
       })
     }
     return items
@@ -123,6 +125,16 @@ function CookSheetContent({
         })),
     [eligibleSwaps, disabledSwapIds]
   )
+
+  const swapExpiryByIngredientId = useMemo(() => {
+    const map = new Map<string, string | null>()
+    for (const swap of eligibleSwaps) {
+      if (!disabledSwapIds.has(swap.recipe_ingredient_id)) {
+        map.set(swap.recipe_ingredient_id, swap.earliest_expiry_date)
+      }
+    }
+    return map
+  }, [eligibleSwaps, disabledSwapIds])
 
   const loadPreview = useCallback(() => {
     requestIdRef.current += 1
@@ -344,7 +356,9 @@ function CookSheetContent({
               ) : (
                 <ul className="divide-y divide-ui-border rounded-ui border border-ui-border px-3 dark:divide-ui-dark-border dark:border-ui-dark-border">
                   {preview.deductions.map((deduction) => {
-                    const expiry = expiryByIngredientId?.get(deduction.recipe_ingredient_id) ?? null
+                    const expiry = deduction.swapped
+                      ? (swapExpiryByIngredientId.get(deduction.recipe_ingredient_id) ?? null)
+                      : (expiryByIngredientId?.get(deduction.recipe_ingredient_id) ?? null)
                     const amountText = `${formatNumber(deduction.amount, language)} ${unitLabel(
                       deduction.unit,
                       t

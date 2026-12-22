@@ -246,4 +246,114 @@ describe('SwapIngredientSheet', () => {
       await within(dialog).findByText('AI found no suitable in-stock swaps.')
     ).toBeInTheDocument()
   })
+
+  it('does not re-invoke suggest=true after confirming or forgetting a swap and deduplicates confirmed model candidates', async () => {
+    const user = userEvent.setup()
+    let oatConfirmed = false
+
+    mockedAPI.getIngredientSwaps.mockImplementation(async (_rid, _iid, options) => {
+      const confirmedOat = {
+        product_id: 'prod-oat-fraiche',
+        product_name: 'Oat fraiche',
+        product_name_fi: 'Kaurafraiche',
+        category_name: 'Plant-based',
+        source: 'confirmed' as const,
+        swap_id: 'swap-oat-1',
+        ratio: 1,
+        in_stock: true,
+        earliest_expiry_date: '2026-10-09',
+        reason: null,
+      }
+      if (options?.suggest) {
+        return {
+          ...BASE_SWAPS,
+          candidates: [
+            ...BASE_SWAPS.candidates,
+            {
+              product_id: 'prod-oat-fraiche',
+              product_name: 'Oat fraiche',
+              product_name_fi: 'Kaurafraiche',
+              category_name: 'Plant-based',
+              source: 'model',
+              swap_id: null,
+              ratio: 1,
+              in_stock: true,
+              earliest_expiry_date: '2026-10-09',
+              reason: 'Kermainen rakenne kastikkeeseen',
+            },
+          ],
+        }
+      }
+      return {
+        ...BASE_SWAPS,
+        candidates: oatConfirmed
+          ? [confirmedOat, ...BASE_SWAPS.candidates]
+          : BASE_SWAPS.candidates,
+      }
+    })
+    mockedAPI.confirmIngredientSwap.mockImplementation(async () => {
+      oatConfirmed = true
+      return {
+        id: 'swap-oat-1',
+        recipe_ingredient_id: 'ing-1',
+        product_id: 'prod-oat-fraiche',
+        product_name: 'Oat fraiche',
+        product_name_fi: 'Kaurafraiche',
+        ratio: 1,
+        confirmed_at: '2026-10-01T12:05:00Z',
+      }
+    })
+    mockedAPI.forgetIngredientSwap.mockImplementation(async () => {
+      oatConfirmed = false
+    })
+
+    renderSheet()
+
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('Ranskankerma')
+
+    // Explicitly request AI suggestions once
+    await user.click(within(dialog).getByRole('button', { name: 'Ehdota tekoälyllä' }))
+    expect(await within(dialog).findByText('Kaurafraiche')).toBeInTheDocument()
+
+    const suggestTrueCalls = () =>
+      mockedAPI.getIngredientSwaps.mock.calls.filter(([, , opts]) => opts?.suggest === true)
+    expect(suggestTrueCalls()).toHaveLength(1)
+
+    // Confirm the AI-suggested candidate (last "Vahvista vaihto" button)
+    const confirmButtons = within(dialog).getAllByRole('button', { name: 'Vahvista vaihto' })
+    await user.click(confirmButtons[confirmButtons.length - 1])
+
+    await waitFor(() =>
+      expect(mockedAPI.confirmIngredientSwap).toHaveBeenCalledWith('rec-1', 'ing-1', {
+        product_id: 'prod-oat-fraiche',
+        ratio: 1,
+      })
+    )
+    // Base query refetched and deduplicated Kaurafraiche into Confirmed swaps (only 1 instance)
+    await waitFor(() =>
+      expect(within(dialog).getAllByText('Kaurafraiche')).toHaveLength(1)
+    )
+    expect(within(dialog).queryByText('Tekoälyehdotus')).not.toBeInTheDocument()
+    expect(suggestTrueCalls()).toHaveLength(1)
+
+    // Forget a confirmed swap (invalidates recipeKeys.all again)
+    const forgetButtons = within(dialog).getAllByRole('button', { name: 'Unohda' })
+    await user.click(forgetButtons[0])
+    await waitFor(() =>
+      expect(mockedAPI.forgetIngredientSwap).toHaveBeenCalledWith(
+        'rec-1',
+        'ing-1',
+        'swap-oat-1'
+      )
+    )
+    await waitFor(() =>
+      expect(
+        mockedAPI.getIngredientSwaps.mock.calls.filter(([, , opts]) => opts?.suggest === false)
+          .length
+      ).toBeGreaterThanOrEqual(3)
+    )
+    // Still never re-invoked with suggest=true
+    expect(suggestTrueCalls()).toHaveLength(1)
+  })
 })
