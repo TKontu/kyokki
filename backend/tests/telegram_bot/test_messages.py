@@ -30,7 +30,7 @@ def _receipt(lines: list[dict], **overrides) -> ReceiptResponse:
     return ReceiptResponse.model_validate(data)
 
 
-def _line(name: str, matched: bool = False) -> dict:
+def _line(name: str, matched: bool = False, **extra) -> dict:
     return {
         "name": name,
         "quantity": 1,
@@ -38,6 +38,7 @@ def _line(name: str, matched: bool = False) -> dict:
         "category": "dairy",
         "product_id": str(uuid4()) if matched else None,
         "product_name": name.title() if matched else None,
+        **extra,
     }
 
 
@@ -119,6 +120,206 @@ class TestResultText:
         lines = [_line("X" * 500) for _ in range(40)]
         assert (
             len(messages.result_text(_receipt(lines))) <= messages.TELEGRAM_TEXT_LIMIT
+        )
+
+    def test_exact_key_matched_completed_receipt_is_telegram_confirmable(self):
+        receipt = _receipt(
+            [
+                _line(
+                    "MAITO",
+                    matched=True,
+                    resolution={
+                        "source": "alias",
+                        "verified": True,
+                        "suggestion": None,
+                    },
+                ),
+                _line(
+                    "LEIPÄ",
+                    matched=True,
+                    resolution={"source": "name", "verified": True, "suggestion": None},
+                ),
+                _line("MUOVIKASSI", matched=False, non_food=True),
+            ]
+        )
+
+        assert messages.is_telegram_confirmable(receipt) is True
+        text = messages.result_text(receipt)
+        assert "Uudet:" not in text
+        assert text.endswith(
+            "Kaikki rivit tunnistettu. Vahvista varastoon alta tai tarkista iPadilla."
+        )
+        assert messages.result_text(receipt, allow_telegram_confirm=False).endswith(
+            "Tarkista iPadilla."
+        )
+
+    def test_confirmed_receipt_ends_with_confirmed_line(self):
+        receipt = _receipt(
+            [
+                _line(
+                    "MAITO",
+                    matched=True,
+                    resolution={
+                        "source": "alias",
+                        "verified": True,
+                        "suggestion": None,
+                    },
+                )
+            ],
+            processing_status="confirmed",
+        )
+
+        assert messages.is_telegram_confirmable(receipt) is False
+        assert messages.result_text(receipt).endswith("Vahvistettu varastoon.")
+
+    @pytest.mark.parametrize(
+        ("label", "receipt_kwargs", "lines"),
+        [
+            (
+                "selected_match_source",
+                {},
+                [
+                    _line(
+                        "MAITO",
+                        matched=True,
+                        resolution={
+                            "source": "selected",
+                            "verified": False,
+                            "suggestion": None,
+                        },
+                    )
+                ],
+            ),
+            (
+                "missing_match_source",
+                {},
+                [_line("MAITO", matched=True)],
+            ),
+            (
+                "suggestion_present",
+                {},
+                [
+                    _line(
+                        "MAITO",
+                        matched=False,
+                        resolution={
+                            "source": "none",
+                            "verified": False,
+                            "suggestion": {
+                                "product_id": str(uuid4()),
+                                "product_name": "Maito",
+                                "reason": "selected",
+                            },
+                        },
+                    )
+                ],
+            ),
+            (
+                "unmatched_food_line",
+                {},
+                [
+                    _line(
+                        "MAITO",
+                        matched=True,
+                        resolution={
+                            "source": "alias",
+                            "verified": True,
+                            "suggestion": None,
+                        },
+                    ),
+                    _line("UUSI", matched=False),
+                ],
+            ),
+            (
+                "heuristic_method",
+                {
+                    "ocr_structured": {
+                        "method": "heuristic",
+                        "lines": [
+                            _line(
+                                "MAITO",
+                                matched=True,
+                                resolution={
+                                    "source": "alias",
+                                    "verified": True,
+                                    "suggestion": None,
+                                },
+                            )
+                        ],
+                    }
+                },
+                [
+                    _line(
+                        "MAITO",
+                        matched=True,
+                        resolution={
+                            "source": "alias",
+                            "verified": True,
+                            "suggestion": None,
+                        },
+                    )
+                ],
+            ),
+            (
+                "already_confirmed",
+                {"processing_status": "confirmed"},
+                [
+                    _line(
+                        "MAITO",
+                        matched=True,
+                        resolution={
+                            "source": "alias",
+                            "verified": True,
+                            "suggestion": None,
+                        },
+                    )
+                ],
+            ),
+            ("no_items", {}, []),
+            (
+                "non_food_only",
+                {},
+                [_line("MUOVIKASSI", matched=False, non_food=True)],
+            ),
+        ],
+    )
+    def test_is_telegram_confirmable_rejects_ineligible_receipts(
+        self, label, receipt_kwargs, lines
+    ):
+        receipt = _receipt(lines, **receipt_kwargs)
+        assert messages.is_telegram_confirmable(receipt) is False, label
+
+    def test_receipt_confirm_markup_and_confirmed_texts(self):
+        receipt_id = uuid4()
+        markup = messages.receipt_confirm_markup(receipt_id)
+        buttons = markup["inline_keyboard"][0]
+        assert buttons[0]["text"] == "Vahvista varastoon"
+        assert buttons[0]["callback_data"] == f"rc:{receipt_id.hex}"
+        assert len(buttons[0]["callback_data"].encode()) <= 64
+        assert buttons[1]["text"] == "Tarkista iPadilla"
+        assert buttons[1]["callback_data"] == f"rr:{receipt_id.hex}"
+        assert len(buttons[1]["callback_data"].encode()) <= 64
+
+        receipt = _receipt(
+            [
+                _line(
+                    "MAITO",
+                    matched=True,
+                    resolution={
+                        "source": "alias",
+                        "verified": True,
+                        "suggestion": None,
+                    },
+                )
+            ]
+        )
+        one = messages.receipt_confirmed_text(receipt, 1)
+        two = messages.receipt_confirmed_text(receipt, 2)
+        assert "Vahvistettu varastoon Telegramista (1 tuote lisätty)." in one
+        assert "Vahvistettu varastoon Telegramista (2 tuotetta lisätty)." in two
+        assert messages.callback_confirmed_text(1) == "Vahvistettu varastoon (1 tuote)."
+        assert (
+            messages.callback_confirmed_text(3) == "Vahvistettu varastoon (3 tuotetta)."
         )
 
 

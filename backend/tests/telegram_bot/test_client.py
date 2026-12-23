@@ -31,7 +31,7 @@ async def test_get_updates_sends_offset_and_timeout():
     assert seen["body"] == {
         "offset": 7,
         "timeout": 50,
-        "allowed_updates": ["message"],
+        "allowed_updates": ["message", "callback_query"],
     }
 
 
@@ -45,13 +45,56 @@ async def test_send_and_edit_message():
         return httpx.Response(200, json={"ok": True, "result": {"message_id": 42}})
 
     client = _client(handler)
+    markup = {"inline_keyboard": [[{"text": "OK", "callback_data": "rc:1"}]]}
     message_id = await client.send_message(chat_id=5, text="hello")
     await client.edit_message_text(chat_id=5, message_id=message_id, text="done")
+    await client.send_message(chat_id=5, text="with buttons", reply_markup=markup)
+    await client.edit_message_text(
+        chat_id=5,
+        message_id=message_id,
+        text="cleared",
+        reply_markup={"inline_keyboard": []},
+    )
 
     assert message_id == 42
     assert bodies == [
         ("sendMessage", {"chat_id": 5, "text": "hello"}),
         ("editMessageText", {"chat_id": 5, "message_id": 42, "text": "done"}),
+        (
+            "sendMessage",
+            {"chat_id": 5, "text": "with buttons", "reply_markup": markup},
+        ),
+        (
+            "editMessageText",
+            {
+                "chat_id": 5,
+                "message_id": 42,
+                "text": "cleared",
+                "reply_markup": {"inline_keyboard": []},
+            },
+        ),
+    ]
+
+
+async def test_answer_callback_query():
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(
+            (request.url.path.rsplit("/", 1)[-1], json.loads(request.content))
+        )
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    client = _client(handler)
+    await client.answer_callback_query("cb-1", text="Vahvistettu")
+    await client.answer_callback_query("cb-2")
+
+    assert bodies == [
+        (
+            "answerCallbackQuery",
+            {"callback_query_id": "cb-1", "text": "Vahvistettu"},
+        ),
+        ("answerCallbackQuery", {"callback_query_id": "cb-2"}),
     ]
 
 

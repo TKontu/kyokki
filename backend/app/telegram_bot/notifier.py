@@ -74,6 +74,13 @@ class Pending:
     shown: ShownWait | None = None
 
 
+@dataclass(frozen=True)
+class _ReceiptReply:
+    text: str | None
+    reply_markup: dict[str, Any] | None = None
+    is_queued: bool = False
+
+
 class ResultNotifier:
     def __init__(
         self,
@@ -122,18 +129,23 @@ class ResultNotifier:
                     Pending(chat_id=row.chat_id, message_id=row.message_id),
                 )
 
-    async def _text_for(self, receipt_id: UUID) -> tuple[str | None, bool]:
+    async def _text_for(self, receipt_id: UUID) -> _ReceiptReply:
         """The reply once the receipt is finished, else None and whether it is queued."""
         async with self.session_factory() as db:
             receipt = await db.get(Receipt, receipt_id, populate_existing=True)
             if receipt is None:
-                return messages.failure_text("the receipt was deleted"), False
+                return _ReceiptReply(
+                    text=messages.failure_text("the receipt was deleted")
+                )
             response = ReceiptResponse.model_validate(receipt)
+        reply_markup: dict[str, Any] | None = None
         if response.processing_status in (
             ReceiptStatus.COMPLETED,
             ReceiptStatus.CONFIRMED,
         ):
             text = messages.result_text(response)
+            if messages.is_telegram_confirmable(response):
+                reply_markup = messages.receipt_confirm_markup(receipt_id)
         elif response.processing_status == ReceiptStatus.FAILED:
             # The raw reason can carry gateway/model internals; it goes only to the log
             # (never the image), and the cook gets a short, generic sentence instead.
@@ -143,21 +155,37 @@ class ResultNotifier:
             )
             text = messages.failure_text(response.error)
         else:
-            return None, response.processing_status == ReceiptStatus.QUEUED
-        return messages.with_review_link(text, self.public_url, receipt_id), False
+            return _ReceiptReply(
+                text=None, is_queued=response.processing_status == ReceiptStatus.QUEUED
+            )
+        return _ReceiptReply(
+            text=messages.with_review_link(text, self.public_url, receipt_id),
+            reply_markup=reply_markup,
+        )
 
-    async def _reply(self, target: Pending, text: str) -> None:
+    async def _reply(
+        self,
+        target: Pending,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
         if target.message_id is None:
-            await self.client.send_message(target.chat_id, text)
+            await self.client.send_message(
+                target.chat_id, text, reply_markup=reply_markup
+            )
             return
         try:
-            await self.client.edit_message_text(target.chat_id, target.message_id, text)
+            await self.client.edit_message_text(
+                target.chat_id, target.message_id, text, reply_markup=reply_markup
+            )
         except TelegramError as exc:
             # The acknowledgement may be gone; send the result as a new message instead
             logger.warning(
                 "Could not edit the acknowledgement", extra={"error": str(exc)}
             )
-            await self.client.send_message(target.chat_id, text)
+            await self.client.send_message(
+                target.chat_id, text, reply_markup=reply_markup
+            )
 
     async def _show_wait(self, queued: list[Pending]) -> None:
         """Say on each queued receipt's acknowledgement that it waits for the GPU."""
@@ -193,19 +221,19 @@ class ResultNotifier:
         """Answer every finished receipt; returns how many messages were delivered."""
         await self._load()
         answered = 0
-        texts: dict[UUID, tuple[str | None, bool]] = {}
+        replies: dict[UUID, _ReceiptReply] = {}
         queued: list[Pending] = []
         for key, target in list(self.pending.items()):
             receipt_id = key[0]
-            if receipt_id not in texts:
-                texts[receipt_id] = await self._text_for(receipt_id)
-            text, is_queued = texts[receipt_id]
-            if text is None:
-                if is_queued:
+            if receipt_id not in replies:
+                replies[receipt_id] = await self._text_for(receipt_id)
+            reply = replies[receipt_id]
+            if reply.text is None:
+                if reply.is_queued:
                     queued.append(target)
                 continue
             try:
-                await self._reply(target, text)
+                await self._reply(target, reply.text, reply.reply_markup)
             except TelegramError as exc:
                 # Stays owed and is retried on the next poll; other chats still get theirs
                 logger.warning(

@@ -70,6 +70,7 @@ def _handler(
     session_factory,
     *,
     nl_classifier: NLClassifier = _unclear_classifier,
+    public_url: str | None = None,
 ) -> tuple[BotHandler, FakeNotifier]:
     notifier = FakeNotifier()
     handler = BotHandler(
@@ -78,6 +79,7 @@ def _handler(
         notifier=notifier,
         allowed_chat_ids=[ALLOWED],
         nl_classifier=nl_classifier,
+        public_url=public_url,
     )
     return handler, notifier
 
@@ -422,3 +424,496 @@ class TestPlainFinnishStockQuestions:
         ).scalar_one()
         assert product_count == 2
         assert inventory_count == 2
+
+
+def _callback_update(
+    chat_id: int,
+    data: str,
+    *,
+    callback_id: str = "cb-1",
+    message_id: int = 55,
+) -> dict:
+    return {
+        "update_id": 10,
+        "callback_query": {
+            "id": callback_id,
+            "data": data,
+            "message": {"message_id": message_id, "chat": {"id": chat_id}},
+        },
+    }
+
+
+class TestReceiptConfirmCallbacks:
+    async def test_confirm_callback_stocks_items_skips_non_food_and_closes_shopping_list(
+        self, session_factory, db_session, sample_category
+    ):
+        milk = ProductMaster(
+            id=uuid4(),
+            canonical_name="Maito",
+            category="dairy",
+            storage_type="refrigerator",
+            default_shelf_life_days=7,
+            unit_type="volume",
+            default_unit="dl",
+        )
+        db_session.add(milk)
+        await db_session.flush()
+        shopping_item = ShoppingListItem(
+            id=uuid4(),
+            product_master_id=milk.id,
+            name="Maito",
+            quantity=Decimal("10"),
+            unit="dl",
+            is_purchased=False,
+        )
+        db_session.add(shopping_item)
+
+        line_id = str(uuid4())
+        receipt = Receipt(
+            id=uuid4(),
+            image_path=f"data/receipts/{uuid4()}.pdf",
+            store_chain="s-group",
+            purchase_date=date(2026, 12, 20),
+            processing_status=ReceiptStatus.COMPLETED,
+            items_extracted=2,
+            items_matched=1,
+            ocr_structured={
+                "method": "text",
+                "lines": [
+                    {
+                        "line_id": line_id,
+                        "name": "VALIO KEVYTMAITO 1L",
+                        "generic_name": "Maito",
+                        "quantity": 10,
+                        "unit": "dl",
+                        "category": "dairy",
+                        "product_id": str(milk.id),
+                        "product_name": "Maito",
+                        "resolution": {
+                            "source": "alias",
+                            "verified": True,
+                            "suggestion": None,
+                        },
+                    },
+                    {
+                        "line_id": str(uuid4()),
+                        "name": "MUOVIKASSI",
+                        "quantity": 1,
+                        "unit": "pcs",
+                        "category": "other",
+                        "non_food": True,
+                    },
+                ],
+            },
+        )
+        db_session.add(receipt)
+        await db_session.commit()
+
+        telegram = FakeTelegram()
+        handler, _ = _handler(
+            telegram, session_factory, public_url="https://kyokki.example"
+        )
+
+        with (
+            patch(
+                "app.services.receipt_confirm.broadcast_inventory_update",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "app.services.min_stock.broadcast_shopping_list_update",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await handler.handle_update(
+                _callback_update(ALLOWED, f"rc:{receipt.id.hex}")
+            )
+
+        # Inventory created only for the food line
+        inv_items = (await db_session.execute(select(InventoryItem))).scalars().all()
+        assert len(inv_items) == 1
+        assert inv_items[0].product_master_id == milk.id
+        assert inv_items[0].current_quantity == Decimal("10")
+
+        # Receipt marked confirmed and non-food line marked
+        refreshed_receipt = await db_session.get(
+            Receipt, receipt.id, populate_existing=True
+        )
+        assert refreshed_receipt is not None
+        assert refreshed_receipt.processing_status == ReceiptStatus.CONFIRMED
+        assert (
+            refreshed_receipt.ocr_structured["lines"][1].get("confirmed_non_food")
+            is True
+        )
+
+        # Matching open shopping item closed (CL2)
+        refreshed_shop = await db_session.get(
+            ShoppingListItem, shopping_item.id, populate_existing=True
+        )
+        assert refreshed_shop is not None
+        assert refreshed_shop.is_purchased is True
+
+        # Callback answered and message edited without buttons + review link
+        assert telegram.answered_callbacks == [
+            ("cb-1", "Vahvistettu varastoon (1 tuote).")
+        ]
+        assert len(telegram.edited) == 1
+        assert telegram.edited[0][0] == ALLOWED
+        assert telegram.edited[0][1] == 55
+        assert (
+            "Vahvistettu varastoon Telegramista (1 tuote lisätty)."
+            in (telegram.edited[0][2])
+        )
+        assert telegram.edited[0][2].endswith(
+            f"\nhttps://kyokki.example/receipt/{receipt.id}"
+        )
+        assert telegram.edited_markups == [messages.EMPTY_REPLY_MARKUP]
+
+    async def test_duplicate_confirm_tap_is_graceful_and_does_not_double_stock(
+        self, session_factory, db_session, sample_category
+    ):
+        milk = ProductMaster(
+            id=uuid4(),
+            canonical_name="Maito",
+            category="dairy",
+            storage_type="refrigerator",
+            default_shelf_life_days=7,
+            unit_type="volume",
+            default_unit="dl",
+        )
+        db_session.add(milk)
+        await db_session.flush()
+        receipt = Receipt(
+            id=uuid4(),
+            image_path=f"data/receipts/{uuid4()}.pdf",
+            store_chain="s-group",
+            purchase_date=date(2026, 12, 20),
+            processing_status=ReceiptStatus.COMPLETED,
+            items_extracted=1,
+            items_matched=1,
+            ocr_structured={
+                "method": "text",
+                "lines": [
+                    {
+                        "name": "MAITO",
+                        "quantity": 10,
+                        "unit": "dl",
+                        "category": "dairy",
+                        "product_id": str(milk.id),
+                        "product_name": "Maito",
+                        "resolution": {
+                            "source": "name",
+                            "verified": True,
+                            "suggestion": None,
+                        },
+                    }
+                ],
+            },
+        )
+        db_session.add(receipt)
+        await db_session.commit()
+
+        telegram = FakeTelegram()
+        handler, _ = _handler(telegram, session_factory)
+
+        with (
+            patch(
+                "app.services.receipt_confirm.broadcast_inventory_update",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "app.services.min_stock.broadcast_shopping_list_update",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await handler.handle_update(
+                _callback_update(ALLOWED, f"rc:{receipt.id.hex}", callback_id="cb-1")
+            )
+            await handler.handle_update(
+                _callback_update(ALLOWED, f"rc:{receipt.id.hex}", callback_id="cb-2")
+            )
+
+        inv_count = (
+            await db_session.execute(select(func.count()).select_from(InventoryItem))
+        ).scalar_one()
+        assert inv_count == 1
+        assert telegram.answered_callbacks[1] == (
+            "cb-2",
+            messages.callback_already_confirmed_text(),
+        )
+        assert "Vahvistettu varastoon." in telegram.edited[1][2]
+        assert telegram.edited_markups[1] == messages.EMPTY_REPLY_MARKUP
+
+    async def test_confirm_callback_refuses_receipt_with_suggestion_or_unmatched_line(
+        self, session_factory, db_session, sample_category
+    ):
+        receipt = Receipt(
+            id=uuid4(),
+            image_path=f"data/receipts/{uuid4()}.pdf",
+            store_chain="s-group",
+            processing_status=ReceiptStatus.COMPLETED,
+            items_extracted=1,
+            items_matched=0,
+            ocr_structured={
+                "method": "text",
+                "lines": [
+                    {
+                        "name": "OUTO MAITO",
+                        "quantity": 1,
+                        "unit": "pcs",
+                        "category": "dairy",
+                        "resolution": {
+                            "source": "none",
+                            "verified": False,
+                            "suggestion": {
+                                "product_id": str(uuid4()),
+                                "product_name": "Maito",
+                                "reason": "selected",
+                            },
+                        },
+                    }
+                ],
+            },
+        )
+        db_session.add(receipt)
+        await db_session.commit()
+
+        telegram = FakeTelegram()
+        handler, _ = _handler(telegram, session_factory)
+
+        await handler.handle_update(_callback_update(ALLOWED, f"rc:{receipt.id.hex}"))
+
+        refreshed = await db_session.get(Receipt, receipt.id, populate_existing=True)
+        assert refreshed is not None
+        assert refreshed.processing_status == ReceiptStatus.COMPLETED
+        inv_count = (
+            await db_session.execute(select(func.count()).select_from(InventoryItem))
+        ).scalar_one()
+        assert inv_count == 0
+        assert telegram.answered_callbacks == [
+            ("cb-1", messages.callback_needs_ipad_text())
+        ]
+        assert telegram.edited[0][2].endswith("Tarkista iPadilla.")
+        assert telegram.edited_markups == [messages.EMPTY_REPLY_MARKUP]
+
+    async def test_confirm_callback_for_deleted_receipt_clears_buttons(
+        self, session_factory
+    ):
+        telegram = FakeTelegram()
+        handler, _ = _handler(telegram, session_factory)
+        missing_id = uuid4()
+
+        await handler.handle_update(_callback_update(ALLOWED, f"rc:{missing_id.hex}"))
+
+        assert telegram.answered_callbacks == [
+            ("cb-1", messages.callback_deleted_text())
+        ]
+        assert telegram.edited[0][2].startswith("Kuitti poistettiin.")
+        assert telegram.edited_markups == [messages.EMPTY_REPLY_MARKUP]
+
+    async def test_callback_from_stranger_chat_is_ignored(
+        self, session_factory, db_session, sample_category
+    ):
+        milk = ProductMaster(
+            id=uuid4(),
+            canonical_name="Maito",
+            category="dairy",
+            storage_type="refrigerator",
+            default_shelf_life_days=7,
+            unit_type="volume",
+            default_unit="dl",
+        )
+        db_session.add(milk)
+        await db_session.flush()
+        receipt = Receipt(
+            id=uuid4(),
+            image_path=f"data/receipts/{uuid4()}.pdf",
+            store_chain="s-group",
+            processing_status=ReceiptStatus.COMPLETED,
+            items_extracted=1,
+            items_matched=1,
+            ocr_structured={
+                "method": "text",
+                "lines": [
+                    {
+                        "name": "MAITO",
+                        "quantity": 10,
+                        "unit": "dl",
+                        "category": "dairy",
+                        "product_id": str(milk.id),
+                        "product_name": "Maito",
+                        "resolution": {
+                            "source": "alias",
+                            "verified": True,
+                            "suggestion": None,
+                        },
+                    }
+                ],
+            },
+        )
+        db_session.add(receipt)
+        await db_session.commit()
+
+        telegram = FakeTelegram()
+        handler, _ = _handler(telegram, session_factory)
+
+        await handler.handle_update(_callback_update(STRANGER, f"rc:{receipt.id.hex}"))
+
+        refreshed = await db_session.get(Receipt, receipt.id, populate_existing=True)
+        assert refreshed is not None
+        assert refreshed.processing_status == ReceiptStatus.COMPLETED
+        assert telegram.answered_callbacks == []
+        assert telegram.edited == []
+
+    async def test_dismiss_to_ipad_callback_clears_buttons_and_leaves_receipt_completed(
+        self, session_factory, db_session, sample_category
+    ):
+        milk = ProductMaster(
+            id=uuid4(),
+            canonical_name="Maito",
+            category="dairy",
+            storage_type="refrigerator",
+            default_shelf_life_days=7,
+            unit_type="volume",
+            default_unit="dl",
+        )
+        db_session.add(milk)
+        await db_session.flush()
+        receipt = Receipt(
+            id=uuid4(),
+            image_path=f"data/receipts/{uuid4()}.pdf",
+            store_chain="s-group",
+            processing_status=ReceiptStatus.COMPLETED,
+            items_extracted=1,
+            items_matched=1,
+            ocr_structured={
+                "method": "text",
+                "lines": [
+                    {
+                        "name": "MAITO",
+                        "quantity": 10,
+                        "unit": "dl",
+                        "category": "dairy",
+                        "product_id": str(milk.id),
+                        "product_name": "Maito",
+                        "resolution": {
+                            "source": "alias",
+                            "verified": True,
+                            "suggestion": None,
+                        },
+                    }
+                ],
+            },
+        )
+        db_session.add(receipt)
+        await db_session.commit()
+
+        telegram = FakeTelegram()
+        handler, _ = _handler(
+            telegram, session_factory, public_url="https://kyokki.example"
+        )
+
+        await handler.handle_update(_callback_update(ALLOWED, f"rr:{receipt.id.hex}"))
+
+        refreshed = await db_session.get(Receipt, receipt.id, populate_existing=True)
+        assert refreshed is not None
+        assert refreshed.processing_status == ReceiptStatus.COMPLETED
+        assert telegram.answered_callbacks == [
+            ("cb-1", messages.callback_dismissed_text())
+        ]
+        assert "Tarkista iPadilla." in telegram.edited[0][2]
+        assert telegram.edited[0][2].endswith(
+            f"\nhttps://kyokki.example/receipt/{receipt.id}"
+        )
+        assert telegram.edited_markups == [messages.EMPTY_REPLY_MARKUP]
+
+    async def test_malformed_or_unknown_callback_data_is_answered_safely(
+        self, session_factory
+    ):
+        telegram = FakeTelegram()
+        handler, _ = _handler(telegram, session_factory)
+
+        await handler.handle_update(
+            _callback_update(ALLOWED, "rc:not-a-uuid", callback_id="cb-1")
+        )
+        await handler.handle_update(
+            _callback_update(ALLOWED, "xx:1234", callback_id="cb-2")
+        )
+
+        assert telegram.answered_callbacks == [
+            ("cb-1", messages.callback_invalid_text()),
+            ("cb-2", messages.callback_invalid_text()),
+        ]
+        assert telegram.edited == []
+
+    async def test_edit_error_after_confirm_does_not_fail_the_handler(
+        self, session_factory, db_session, sample_category
+    ):
+        class EditFails(FakeTelegram):
+            async def edit_message_text(
+                self, chat_id, message_id, text, reply_markup=None
+            ):
+                raise TelegramError("Telegram editMessageText failed: message too old")
+
+        milk = ProductMaster(
+            id=uuid4(),
+            canonical_name="Maito",
+            category="dairy",
+            storage_type="refrigerator",
+            default_shelf_life_days=7,
+            unit_type="volume",
+            default_unit="dl",
+        )
+        db_session.add(milk)
+        await db_session.flush()
+        receipt = Receipt(
+            id=uuid4(),
+            image_path=f"data/receipts/{uuid4()}.pdf",
+            store_chain="s-group",
+            processing_status=ReceiptStatus.COMPLETED,
+            items_extracted=1,
+            items_matched=1,
+            ocr_structured={
+                "method": "text",
+                "lines": [
+                    {
+                        "name": "MAITO",
+                        "quantity": 10,
+                        "unit": "dl",
+                        "category": "dairy",
+                        "product_id": str(milk.id),
+                        "product_name": "Maito",
+                        "resolution": {
+                            "source": "alias",
+                            "verified": True,
+                            "suggestion": None,
+                        },
+                    }
+                ],
+            },
+        )
+        db_session.add(receipt)
+        await db_session.commit()
+
+        telegram = EditFails()
+        handler, _ = _handler(telegram, session_factory)
+
+        with (
+            patch(
+                "app.services.receipt_confirm.broadcast_inventory_update",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "app.services.min_stock.broadcast_shopping_list_update",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await handler.handle_update(
+                _callback_update(ALLOWED, f"rc:{receipt.id.hex}")
+            )
+
+        refreshed = await db_session.get(Receipt, receipt.id, populate_existing=True)
+        assert refreshed is not None
+        assert refreshed.processing_status == ReceiptStatus.CONFIRMED
+        assert telegram.answered_callbacks == [
+            ("cb-1", "Vahvistettu varastoon (1 tuote).")
+        ]

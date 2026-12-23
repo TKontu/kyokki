@@ -63,19 +63,45 @@ class TelegramClient:
         payload: dict[str, Any] = {
             "offset": offset,
             "timeout": poll_seconds,
-            "allowed_updates": ["message"],
+            "allowed_updates": ["message", "callback_query"],
         }
         return list(await self._call("getUpdates", payload) or [])
 
-    async def send_message(self, chat_id: int, text: str) -> int:
-        result = await self._call("sendMessage", {"chat_id": chat_id, "text": text})
+    async def send_message(
+        self,
+        chat_id: int,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> int:
+        payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        result = await self._call("sendMessage", payload)
         return int(result["message_id"])
 
-    async def edit_message_text(self, chat_id: int, message_id: int, text: str) -> None:
-        await self._call(
-            "editMessageText",
-            {"chat_id": chat_id, "message_id": message_id, "text": text},
-        )
+    async def edit_message_text(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text,
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        await self._call("editMessageText", payload)
+
+    async def answer_callback_query(
+        self, callback_query_id: str, text: str | None = None
+    ) -> None:
+        payload: dict[str, Any] = {"callback_query_id": callback_query_id}
+        if text is not None:
+            payload["text"] = text
+        await self._call("answerCallbackQuery", payload)
 
     async def get_file(self, file_id: str) -> dict[str, Any]:
         return dict(await self._call("getFile", {"file_id": file_id}))
