@@ -70,7 +70,7 @@ Starts when Phase 1 is done. The three tracks touch mostly separate code, so the
 | MS1 | Telegram bot replies and commands in Finnish (all replies are English today) | S | merged (#244); not yet seen on the homelab |
 | MS2 | Plain messages about shopping: "lisää maitoa ja leipää", "mitä kauppalistalla on?", "ostin maidon" | M | merged (#267); not yet seen on the homelab |
 | MS3 | Plain questions about stock: "onko meillä maitoa?", "mikä vanhenee?" | M | merged (#269); not yet seen on the homelab |
-| CL1 | Confirm a fully matched receipt from Telegram | M | after RV1, ruling D5 |
+| CL1 | Confirm a fully matched receipt from Telegram | M | merged (#271); not yet seen on the homelab |
 | RC6, AG8 | Substitutions; recipe commands for the agent | M | merged (#256 RC6; #254 AG8, #258 AG8b swaps CLI/skill, #262 AG8c import CLI/skill); not yet seen on the homelab |
 
 **Already there:** the shopping screen, generate from low stock and run-out, restock ticks items bought,
@@ -81,8 +81,8 @@ and the bot's `/list`, `/add`, `/bought` and `/used`.
 - **D4 (`MS2`–`MS3`):** Telegram bot may use the local model to understand plain Finnish messages for choosing existing commands only; repeats what it understood, applies with undo, asks when unclear, product names resolve by exact key.
 - **SL2:** when food is taken out of the freezer, restore the date it had before if moved back the same day, else cap expiry at most 3 days.
 
-**Rulings needed (operator)**
-- **D5** May the bot confirm a receipt where every line matched by an exact key, without the iPad?
+**Ruled (operator, 2026-12-23)**, recorded in Decisions Log:
+- **D5 (`CL1`):** Telegram bot may confirm a receipt where every line matched by an exact key, without the iPad.
 
 ### Not now
 Android (on hold), Q18-S3 icons, CL4 shared catalog, barcode and GS1 scanning, meal plans, meal
@@ -3182,3 +3182,5 @@ only from the fridge view; fridge-to-recipes entry stays part of later RC7 incre
 **Ticking a shopping item bought offers to add it to stock, never automatically (operator, 2026-12-22, D3 / SH1, #265)** — Ticking an item bought on `/shopping` never auto-adds to stock (a receipt would add the same food again). Instead it shows a dismissible inline offer while keeping the Undo toast, and bought rows expose an add-to-stock action opening the shared `AddItemSheet` pre-filled.
 
 **Telegram bot may use the local model for plain Finnish messages onto existing commands (operator, 2026-12-22, D4 / MS2–MS3, #267, #269)** — Plain Finnish messages are classified via the local model into existing commands only (no arbitrary writes or product creation). The bot repeats what it understood in Finnish, applies shopping changes with `/peru` undo, answers stock/expiring questions read-only, asks when unclear, and still resolves product names by exact key.
+
+**Telegram bot may confirm a fully exact-key matched receipt (operator, 2026-12-23, D5 / CL1, #271)** — When every food line on a completed, non-heuristic receipt matched by an exact key (`alias` or `name`, no uncertain suggestions), Telegram offers one-tap inline confirmation (`Vahvista varastoon`) alongside `Tarkista iPadilla`. Confirmation re-checks eligibility at click time, runs `receipt_confirm.confirm_receipt` + `min_stock.after_stock_increase`, and clears the buttons; receipts with any unmatched or uncertain line remain iPad-only.
