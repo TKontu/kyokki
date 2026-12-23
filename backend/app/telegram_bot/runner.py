@@ -136,6 +136,7 @@ async def run(settings: Settings) -> None:
         session_factory=AsyncSessionLocal,
         notifier=notifier,
         allowed_chat_ids=settings.TELEGRAM_ALLOWED_CHAT_IDS,
+        public_url=settings.KYOKKI_PUBLIC_URL,
     )
     logger.info(
         "Telegram bot started",

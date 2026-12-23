@@ -2,20 +2,23 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from datetime import datetime
+from typing import Any, Protocol, cast
 from uuid import UUID
 
 import httpx
 
 from app.core.logging import get_logger
-from app.schemas.receipt import ReceiptResponse
-from app.services import gpuqueue, receipt_queue
+from app.models.receipt import Receipt
+from app.schemas.receipt import ConfirmedItemCreate, ReceiptResponse, ReceiptStatus
+from app.services import gpuqueue, min_stock, receipt_confirm, receipt_queue
 from app.services.llm_http import LLMAuthError
 from app.services.receipt_ingest import (
     ALLOWED_CONTENT_TYPES,
     UnsupportedReceiptType,
     ingest_receipt_file,
 )
+from app.services.runout import TZ
 from app.telegram_bot import messages
 from app.telegram_bot.client import MAX_FILE_BYTES, TelegramError
 from app.telegram_bot.commands import Commands, SessionFactory
@@ -29,10 +32,23 @@ logger = get_logger(__name__)
 
 
 class BotApi(Protocol):
-    async def send_message(self, chat_id: int, text: str) -> int: ...
+    async def send_message(
+        self,
+        chat_id: int,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> int: ...
 
     async def edit_message_text(
-        self, chat_id: int, message_id: int, text: str
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None: ...
+
+    async def answer_callback_query(
+        self, callback_query_id: str, text: str | None = None
     ) -> None: ...
 
     async def get_file(self, file_id: str) -> dict[str, Any]: ...
@@ -60,6 +76,7 @@ class BotHandler:
         notifier: Notifier,
         allowed_chat_ids: Iterable[int],
         nl_classifier: NLClassifier | None = None,
+        public_url: str | None = None,
     ):
         self.client = client
         self.session_factory = session_factory
@@ -67,8 +84,14 @@ class BotHandler:
         self.allowed_chat_ids = frozenset(allowed_chat_ids)
         self.commands = Commands(session_factory)
         self.nl_classifier: NLClassifier = nl_classifier or classify_shopping_message
+        self.public_url = public_url
 
     async def handle_update(self, update: dict[str, Any]) -> None:
+        callback_query = update.get("callback_query")
+        if isinstance(callback_query, dict):
+            await self._handle_callback_query(callback_query)
+            return
+
         message = update.get("message")
         if not isinstance(message, dict):
             return
@@ -99,6 +122,289 @@ class BotHandler:
             await self.client.send_message(chat_id, reply)
             return
         await self._receive(chat_id, incoming)
+
+    async def _handle_callback_query(self, callback_query: dict[str, Any]) -> None:
+        callback_query_id = callback_query.get("id")
+        message = callback_query.get("message")
+        chat_id = (
+            (message.get("chat") or {}).get("id") if isinstance(message, dict) else None
+        )
+        message_id = message.get("message_id") if isinstance(message, dict) else None
+        if not isinstance(chat_id, int):
+            return
+        if chat_id not in self.allowed_chat_ids:
+            logger.warning(
+                "Callback query from a chat not in the allowlist",
+                extra={"chat_id": chat_id},
+            )
+            return
+        if not isinstance(callback_query_id, str) or not callback_query_id:
+            return
+        raw_message_id = message_id if isinstance(message_id, int) else None
+
+        data = callback_query.get("data")
+        if not isinstance(data, str) or ":" not in data:
+            await self._safe_answer_callback(
+                callback_query_id, messages.callback_invalid_text()
+            )
+            return
+        action, raw_id = data.split(":", 1)
+        if action not in ("rc", "rr"):
+            await self._safe_answer_callback(
+                callback_query_id, messages.callback_invalid_text()
+            )
+            return
+        try:
+            receipt_id = UUID(hex=raw_id)
+        except ValueError:
+            await self._safe_answer_callback(
+                callback_query_id, messages.callback_invalid_text()
+            )
+            return
+
+        if action == "rr":
+            await self._handle_dismiss_to_ipad(
+                callback_query_id, chat_id, raw_message_id, receipt_id
+            )
+            return
+        await self._handle_confirm_receipt(
+            callback_query_id, chat_id, raw_message_id, receipt_id
+        )
+
+    async def _handle_dismiss_to_ipad(
+        self,
+        callback_query_id: str,
+        chat_id: int,
+        message_id: int | None,
+        receipt_id: UUID,
+    ) -> None:
+        async with self.session_factory() as db:
+            receipt = await db.get(Receipt, receipt_id, populate_existing=True)
+            response = (
+                ReceiptResponse.model_validate(receipt) if receipt is not None else None
+            )
+        if response is None:
+            text = messages.failure_text("the receipt was deleted")
+        else:
+            text = messages.with_review_link(
+                messages.result_text(response, allow_telegram_confirm=False),
+                self.public_url,
+                receipt_id,
+            )
+        await self._safe_answer_callback(
+            callback_query_id, messages.callback_dismissed_text()
+        )
+        await self._safe_edit_message(
+            chat_id, message_id, text, reply_markup=messages.EMPTY_REPLY_MARKUP
+        )
+
+    async def _handle_confirm_receipt(
+        self,
+        callback_query_id: str,
+        chat_id: int,
+        message_id: int | None,
+        receipt_id: UUID,
+    ) -> None:
+        async with self.session_factory() as db:
+            receipt = await db.get(Receipt, receipt_id, populate_existing=True)
+            if receipt is None:
+                await self._safe_answer_callback(
+                    callback_query_id, messages.callback_deleted_text()
+                )
+                await self._safe_edit_message(
+                    chat_id,
+                    message_id,
+                    messages.failure_text("the receipt was deleted"),
+                    reply_markup=messages.EMPTY_REPLY_MARKUP,
+                )
+                return
+            response = ReceiptResponse.model_validate(receipt)
+            if response.processing_status == ReceiptStatus.CONFIRMED:
+                await self._safe_answer_callback(
+                    callback_query_id, messages.callback_already_confirmed_text()
+                )
+                await self._safe_edit_message(
+                    chat_id,
+                    message_id,
+                    messages.with_review_link(
+                        messages.result_text(response, allow_telegram_confirm=False),
+                        self.public_url,
+                        receipt_id,
+                    ),
+                    reply_markup=messages.EMPTY_REPLY_MARKUP,
+                )
+                return
+            if response.processing_status != ReceiptStatus.COMPLETED:
+                await self._safe_answer_callback(
+                    callback_query_id, messages.callback_not_ready_text()
+                )
+                await self._safe_edit_message(
+                    chat_id,
+                    message_id,
+                    messages.receipt_not_ready_text(),
+                    reply_markup=messages.EMPTY_REPLY_MARKUP,
+                )
+                return
+            if not messages.is_telegram_confirmable(response):
+                await self._safe_answer_callback(
+                    callback_query_id, messages.callback_needs_ipad_text()
+                )
+                await self._safe_edit_message(
+                    chat_id,
+                    message_id,
+                    messages.with_review_link(
+                        messages.result_text(response, allow_telegram_confirm=False),
+                        self.public_url,
+                        receipt_id,
+                    ),
+                    reply_markup=messages.EMPTY_REPLY_MARKUP,
+                )
+                return
+
+            purchase_date = response.purchase_date or datetime.now(TZ).date()
+            food_items = [item for item in response.items if not item.non_food]
+            confirmed_items = [
+                ConfirmedItemCreate(
+                    line_id=item.line_id if item.line_id else None,
+                    index=None if item.line_id else item.index,
+                    product_id=item.product_id,
+                    accepted_suggestion=False,
+                    untouched_suggestion=False,
+                    name=None,
+                    category=None,
+                    quantity=item.quantity,
+                    unit=item.unit,
+                    purchase_date=purchase_date,
+                    expiry_date=None,
+                    location=None,
+                )
+                for item in food_items
+            ]
+            non_food_indexes = [item.index for item in response.items if item.non_food]
+
+            try:
+                result = await receipt_confirm.confirm_receipt(
+                    db, receipt_id, confirmed_items, non_food_indexes
+                )
+            except receipt_confirm.ReceiptAlreadyConfirmed:
+                await self._safe_answer_callback(
+                    callback_query_id, messages.callback_already_confirmed_text()
+                )
+                confirmed_view = response.model_copy(
+                    update={"processing_status": ReceiptStatus.CONFIRMED}
+                )
+                await self._safe_edit_message(
+                    chat_id,
+                    message_id,
+                    messages.with_review_link(
+                        messages.result_text(
+                            confirmed_view, allow_telegram_confirm=False
+                        ),
+                        self.public_url,
+                        receipt_id,
+                    ),
+                    reply_markup=messages.EMPTY_REPLY_MARKUP,
+                )
+                return
+            except receipt_confirm.ReceiptNotFound:
+                await self._safe_answer_callback(
+                    callback_query_id, messages.callback_deleted_text()
+                )
+                await self._safe_edit_message(
+                    chat_id,
+                    message_id,
+                    messages.failure_text("the receipt was deleted"),
+                    reply_markup=messages.EMPTY_REPLY_MARKUP,
+                )
+                return
+            except receipt_confirm.ReceiptNotConfirmable:
+                await self._safe_answer_callback(
+                    callback_query_id, messages.callback_not_ready_text()
+                )
+                await self._safe_edit_message(
+                    chat_id,
+                    message_id,
+                    messages.receipt_not_ready_text(),
+                    reply_markup=messages.EMPTY_REPLY_MARKUP,
+                )
+                return
+            except receipt_confirm.InvalidConfirmItem as exc:
+                logger.warning(
+                    "Telegram receipt confirmation rejected",
+                    extra={
+                        "receipt_id": str(receipt_id),
+                        "chat_id": chat_id,
+                        "error": str(exc),
+                    },
+                )
+                await self._safe_answer_callback(
+                    callback_query_id, messages.callback_invalid_text()
+                )
+                await self._safe_edit_message(
+                    chat_id,
+                    message_id,
+                    messages.with_review_link(
+                        messages.receipt_confirm_failed_text(),
+                        self.public_url,
+                        receipt_id,
+                    ),
+                    reply_markup=messages.EMPTY_REPLY_MARKUP,
+                )
+                return
+
+            await min_stock.after_stock_increase(
+                db,
+                [cast(UUID, product.id) for _item, product in result.inventory_items],
+            )
+
+        logger.info(
+            "Receipt confirmed from Telegram",
+            extra={
+                "receipt_id": str(receipt_id),
+                "chat_id": chat_id,
+                "items_created": result.items_created,
+            },
+        )
+        await self._safe_answer_callback(
+            callback_query_id, messages.callback_confirmed_text(result.items_created)
+        )
+        await self._safe_edit_message(
+            chat_id,
+            message_id,
+            messages.with_review_link(
+                messages.receipt_confirmed_text(response, result.items_created),
+                self.public_url,
+                receipt_id,
+            ),
+            reply_markup=messages.EMPTY_REPLY_MARKUP,
+        )
+
+    async def _safe_answer_callback(
+        self, callback_query_id: str, text: str | None = None
+    ) -> None:
+        try:
+            await self.client.answer_callback_query(callback_query_id, text=text)
+        except TelegramError as exc:
+            logger.warning("Could not answer callback query", extra={"error": str(exc)})
+
+    async def _safe_edit_message(
+        self,
+        chat_id: int,
+        message_id: int | None,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        if message_id is None:
+            return
+        try:
+            await self.client.edit_message_text(
+                chat_id, message_id, text, reply_markup=reply_markup
+            )
+        except TelegramError as exc:
+            logger.warning(
+                "Could not edit receipt message",
+                extra={"chat_id": chat_id, "error": str(exc)},
+            )
 
     async def _handle_plain_text(self, chat_id: int, text: str) -> str:
         try:

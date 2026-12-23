@@ -201,16 +201,68 @@ def _short(name: str) -> str:
     return name if len(name) <= MAX_NAME_CHARS else name[: MAX_NAME_CHARS - 1] + "…"
 
 
-def result_text(receipt: ReceiptResponse) -> str:
-    """E.g. ``S-ryhmä, 2.1.2026: 49 tuotetta, 3 tunnistettu. Uudet: A, B, … (+38). Tarkista iPadilla.``"""
+EMPTY_REPLY_MARKUP: dict[str, Any] = {"inline_keyboard": []}
+_EXACT_MATCH_SOURCES = frozenset({"alias", "name"})
+
+
+def is_telegram_confirmable(receipt: ReceiptResponse) -> bool:
+    """True iff every food line matched by an exact key and the receipt can be confirmed from Telegram."""
+    if receipt.processing_status != ReceiptStatus.COMPLETED:
+        return False
+    if receipt.extraction_method == "heuristic":
+        return False
+    food_items = [item for item in receipt.items if not item.non_food]
+    if not food_items:
+        return False
+    return all(
+        item.product_id is not None
+        and item.match_source in _EXACT_MATCH_SOURCES
+        and item.suggestion is None
+        and item.quantity > 0
+        for item in food_items
+    )
+
+
+def receipt_confirm_markup(receipt_id: UUID) -> dict[str, Any]:
+    """Inline keyboard offering one-tap confirmation or iPad review (CL1)."""
+    return {
+        "inline_keyboard": [
+            [
+                {
+                    "text": "Vahvista varastoon",
+                    "callback_data": f"rc:{receipt_id.hex}",
+                },
+                {
+                    "text": "Tarkista iPadilla",
+                    "callback_data": f"rr:{receipt_id.hex}",
+                },
+            ]
+        ]
+    }
+
+
+def _receipt_summary_line(receipt: ReceiptResponse) -> str:
     items = receipt.items
     matched = sum(1 for item in items if item.product_id is not None)
     noun = "tuote" if len(items) == 1 else "tuotetta"
-    lines = [
-        f"{_store(receipt)}, {_date(receipt)}: {len(items)} {noun}, {matched} tunnistettu."
-    ]
+    return (
+        f"{_store(receipt)}, {_date(receipt)}: {len(items)} {noun}, "
+        f"{matched} tunnistettu."
+    )
 
-    new_names = [_short(item.name) for item in items if item.product_id is None]
+
+def result_text(
+    receipt: ReceiptResponse, *, allow_telegram_confirm: bool = True
+) -> str:
+    """E.g. ``S-ryhmä, 2.1.2026: 49 tuotetta, 3 tunnistettu. Uudet: A, B, … (+38). Tarkista iPadilla.``"""
+    items = receipt.items
+    lines = [_receipt_summary_line(receipt)]
+
+    new_names = [
+        _short(item.name)
+        for item in items
+        if item.product_id is None and not item.non_food
+    ]
     if new_names:
         shown = ", ".join(new_names[:MAX_NEW_NAMES])
         rest = len(new_names) - MAX_NEW_NAMES
@@ -221,8 +273,61 @@ def result_text(receipt: ReceiptResponse) -> str:
             "Luettu ilman tekoälymallia; nimet ovat kuitin mukaisia. "
             "Yritä uudelleen iPadilla, kun malli on taas käytettävissä."
         )
-    lines.append("Tarkista iPadilla.")
+    if receipt.processing_status == ReceiptStatus.CONFIRMED:
+        lines.append("Vahvistettu varastoon.")
+    elif allow_telegram_confirm and is_telegram_confirmable(receipt):
+        lines.append(
+            "Kaikki rivit tunnistettu. Vahvista varastoon alta tai tarkista iPadilla."
+        )
+    else:
+        lines.append("Tarkista iPadilla.")
     return "\n".join(lines)[:TELEGRAM_TEXT_LIMIT]
+
+
+def receipt_confirmed_text(receipt: ReceiptResponse, items_created: int) -> str:
+    noun = "tuote" if items_created == 1 else "tuotetta"
+    lines = [
+        _receipt_summary_line(receipt),
+        f"Vahvistettu varastoon Telegramista ({items_created} {noun} lisätty).",
+    ]
+    return "\n".join(lines)[:TELEGRAM_TEXT_LIMIT]
+
+
+def receipt_not_ready_text() -> str:
+    return "Kuitti ei ole vielä valmis vahvistettavaksi."
+
+
+def receipt_confirm_failed_text() -> str:
+    return "Kuitin vahvistus epäonnistui. Tarkista kuitti iPadilla."
+
+
+def callback_confirmed_text(items_created: int) -> str:
+    noun = "tuote" if items_created == 1 else "tuotetta"
+    return f"Vahvistettu varastoon ({items_created} {noun})."
+
+
+def callback_already_confirmed_text() -> str:
+    return "Kuitti on jo vahvistettu."
+
+
+def callback_needs_ipad_text() -> str:
+    return "Kuitti vaatii tarkistuksen iPadilla."
+
+
+def callback_not_ready_text() -> str:
+    return "Kuitti ei ole vielä valmis."
+
+
+def callback_deleted_text() -> str:
+    return "Kuitti on poistettu."
+
+
+def callback_invalid_text() -> str:
+    return "Toiminto ei kelpaa tai epäonnistui."
+
+
+def callback_dismissed_text() -> str:
+    return "Tarkista kuitti iPadilla."
 
 
 def review_url(public_url: str | None, receipt_id: UUID) -> str | None:

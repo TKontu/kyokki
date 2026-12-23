@@ -117,7 +117,7 @@ async def test_deleted_receipt_is_reported_and_forgotten(db_session, session_fac
 
 async def test_edit_failure_falls_back_to_a_new_message(db_session, session_factory):
     class NoEdit(FakeTelegram):
-        async def edit_message_text(self, chat_id, message_id, text):
+        async def edit_message_text(self, chat_id, message_id, text, reply_markup=None):
             raise TelegramError(
                 "Telegram editMessageText failed: message to edit not found"
             )
@@ -299,10 +299,10 @@ async def test_a_failed_send_to_one_chat_does_not_block_the_others(
     db_session, session_factory
 ):
     class OneChatDown(FakeTelegram):
-        async def send_message(self, chat_id, text):
+        async def send_message(self, chat_id, text, reply_markup=None):
             if chat_id == 2002:
                 raise TelegramError("Telegram sendMessage failed: chat not found")
-            return await super().send_message(chat_id, text)
+            return await super().send_message(chat_id, text, reply_markup=reply_markup)
 
     telegram = OneChatDown()
     notifier = ResultNotifier(telegram, session_factory, chat_ids=[1001, 2002])
@@ -361,7 +361,7 @@ class NoEdit(FakeTelegram):
         super().__init__()
         self.attempts = 0
 
-    async def edit_message_text(self, chat_id, message_id, text):
+    async def edit_message_text(self, chat_id, message_id, text, reply_markup=None):
         self.attempts += 1
         raise TelegramError(
             "Telegram editMessageText failed: message to edit not found"
@@ -587,3 +587,141 @@ async def test_one_poll_reads_the_wait_once_and_only_for_a_queued_receipt(
 
     assert wait.redis.reads == [WAIT_KEY]
     assert sorted(message for _, message, _ in telegram.edited) == [55, 56, 57]
+
+
+# CL1: inline confirm buttons for fully exact-key matched completed receipts.
+
+
+def _exact_matched_lines() -> list[dict]:
+    return [
+        {
+            "name": "KEVYTMAITO",
+            "generic_name": "Maito",
+            "quantity": 1,
+            "category": "dairy",
+            "product_id": str(uuid4()),
+            "product_name": "Maito",
+            "resolution": {"source": "alias", "verified": True, "suggestion": None},
+        },
+        {
+            "name": "MUOVIKASSI",
+            "quantity": 1,
+            "category": "other",
+            "non_food": True,
+        },
+    ]
+
+
+async def test_exact_key_matched_completed_receipt_attaches_inline_buttons(
+    db_session, session_factory
+):
+    receipt = await _receipt(
+        db_session,
+        ReceiptStatus.COMPLETED,
+        ocr_structured={"method": "text", "lines": _exact_matched_lines()},
+        items_extracted=2,
+        items_matched=1,
+    )
+    telegram = FakeTelegram()
+    notifier = ResultNotifier(telegram, session_factory)
+    await notifier.watch(receipt.id, chat_id=1001, message_id=55)
+
+    assert await notifier.check_once() == 1
+
+    assert len(telegram.edited) == 1
+    assert "Vahvista varastoon alta" in telegram.edited[0][2]
+    assert telegram.edited_markups[0] == {
+        "inline_keyboard": [
+            [
+                {
+                    "text": "Vahvista varastoon",
+                    "callback_data": f"rc:{receipt.id.hex}",
+                },
+                {
+                    "text": "Tarkista iPadilla",
+                    "callback_data": f"rr:{receipt.id.hex}",
+                },
+            ]
+        ]
+    }
+
+
+async def test_exact_key_matched_receipt_fallback_send_preserves_inline_buttons(
+    db_session, session_factory
+):
+    receipt = await _receipt(
+        db_session,
+        ReceiptStatus.COMPLETED,
+        ocr_structured={"method": "text", "lines": _exact_matched_lines()},
+        items_extracted=2,
+        items_matched=1,
+    )
+    telegram = NoEdit()
+    notifier = ResultNotifier(telegram, session_factory)
+    await notifier.watch(receipt.id, chat_id=1001, message_id=55)
+
+    assert await notifier.check_once() == 1
+
+    assert len(telegram.sent) == 1
+    assert telegram.sent_markups[0] is not None
+    assert (
+        telegram.sent_markups[0]["inline_keyboard"][0][0]["callback_data"]
+        == f"rc:{receipt.id.hex}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "structured"),
+    [
+        (
+            ReceiptStatus.COMPLETED,
+            {"method": "text", "lines": LINES},
+        ),
+        (
+            ReceiptStatus.COMPLETED,
+            {
+                "method": "text",
+                "lines": [
+                    {
+                        "name": "KEVYTMAITO",
+                        "quantity": 1,
+                        "category": "dairy",
+                        "resolution": {
+                            "source": "none",
+                            "verified": False,
+                            "suggestion": {
+                                "product_id": str(uuid4()),
+                                "product_name": "Maito",
+                                "reason": "selected",
+                            },
+                        },
+                    }
+                ],
+            },
+        ),
+        (
+            ReceiptStatus.COMPLETED,
+            {"method": "heuristic", "lines": _exact_matched_lines()},
+        ),
+        (
+            ReceiptStatus.FAILED,
+            None,
+        ),
+    ],
+)
+async def test_ineligible_receipt_omits_inline_buttons(
+    db_session, session_factory, status, structured
+):
+    receipt = await _receipt(
+        db_session,
+        status,
+        ocr_structured=structured,
+        error="Receipt processing failed" if status == ReceiptStatus.FAILED else None,
+    )
+    telegram = FakeTelegram()
+    notifier = ResultNotifier(telegram, session_factory)
+    await notifier.watch(receipt.id, chat_id=1001, message_id=55)
+
+    assert await notifier.check_once() == 1
+
+    assert telegram.edited_markups == [None]
